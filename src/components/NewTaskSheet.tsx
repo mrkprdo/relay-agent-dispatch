@@ -1,0 +1,349 @@
+import { useEffect, useState, type FormEvent } from "react"
+import type {
+  AttachmentInput as AttachmentInputData,
+  PublicSettings,
+  ServerModel,
+  Task,
+  TaskEffort,
+} from "../../shared/types"
+import { api } from "../api"
+import { effortOptions, variantsFor } from "../lib/models"
+import { AttachmentInput, toAttachmentInput, type StagedAttachment } from "./AttachmentInput"
+import { Icon } from "./Icon"
+import { Sheet } from "./Sheet"
+
+const INHERIT = "__inherit"
+const MODEL_DEFAULT = "__default"
+
+function effortValue(value: string | null | undefined): string {
+  if (value === undefined) return INHERIT
+  return value ?? MODEL_DEFAULT
+}
+
+function effortOverride(value: string): string | null | undefined {
+  if (value === INHERIT) return undefined
+  if (value === MODEL_DEFAULT) return null
+  return value
+}
+
+function isVariant(value: string): boolean {
+  return value !== INHERIT && value !== MODEL_DEFAULT
+}
+
+interface NewTaskSheetProps {
+  open: boolean
+  task: Task | null
+  settings: PublicSettings
+  canStartNow: boolean
+  startNowHint?: string
+  onClose: () => void
+  onSubmit: (
+    title: string,
+    brief: string,
+    startNow: boolean,
+    effort: TaskEffort,
+    quickShot: boolean,
+    attachments: AttachmentInputData[],
+    removedAttachmentIDs: string[],
+  ) => Promise<void>
+}
+
+export function NewTaskSheet({
+  open,
+  task,
+  settings,
+  canStartNow,
+  startNowHint,
+  onClose,
+  onSubmit,
+}: NewTaskSheetProps) {
+  const [title, setTitle] = useState("")
+  const [brief, setBrief] = useState("")
+  const [harnessEffort, setHarnessEffort] = useState(INHERIT)
+  const [subagentEffort, setSubagentEffort] = useState(INHERIT)
+  const [quickShot, setQuickShot] = useState(false)
+  const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
+  const [removedAttachmentIDs, setRemovedAttachmentIDs] = useState<string[]>([])
+  const [models, setModels] = useState<ServerModel[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setTitle(task?.title ?? "")
+    setBrief(task?.brief ?? "")
+    setHarnessEffort(effortValue(task?.effort?.harness))
+    setSubagentEffort(effortValue(task?.effort?.subagent))
+    setQuickShot(task?.quickShot === true)
+    setStagedAttachments([])
+    setRemovedAttachmentIDs([])
+    setError(null)
+    setSubmitting(false)
+  }, [open, task])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setCatalogLoading(true)
+    api
+      .models()
+      .then((next) => {
+        if (!cancelled) setModels(next)
+      })
+      .catch(() => {
+        if (!cancelled) setModels([])
+      })
+      .finally(() => {
+        if (!cancelled) setCatalogLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, settings?.projectPath])
+
+  async function submit(startNow: boolean, event?: FormEvent) {
+    event?.preventDefault()
+    if (submitting) return
+    if (!title.trim()) {
+      setError("Give the job a short title.")
+      return
+    }
+    if (!brief.trim()) {
+      setError("Describe what needs to change.")
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    const effort: TaskEffort = {}
+    const harness = effortOverride(harnessEffort)
+    const subagent = effortOverride(subagentEffort)
+    if (harness !== undefined) effort.harness = harness
+    if (subagent !== undefined) effort.subagent = subagent
+    try {
+      await onSubmit(
+        title.trim(),
+        brief.trim(),
+        task ? false : startNow,
+        effort,
+        quickShot,
+        stagedAttachments.map(toAttachmentInput),
+        removedAttachmentIDs,
+      )
+      onClose()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not save the job")
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const harnessVariants = variantsFor(models, settings?.harnessModel ?? null)
+  const subagentVariants = variantsFor(models, settings?.subagentModel ?? null)
+  const harnessOptions = isVariant(harnessEffort)
+    ? effortOptions(harnessVariants, harnessEffort)
+    : harnessVariants
+  const subagentOptions = isVariant(subagentEffort)
+    ? effortOptions(subagentVariants, subagentEffort)
+    : subagentVariants
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title={task ? "Edit job" : "New job"}
+      meta={task ? `Job ${String(task.seq).padStart(2, "0")}` : "Dispatch now or add to the queue"}
+      size="lg"
+      variant="dialog"
+      footer={
+        <>
+          <span className="sheet__hint">
+            <kbd className="kbd kbd--wide">Ctrl</kbd>
+            <span>+</span>
+            <kbd className="kbd">Enter</kbd>
+            <span>to queue</span>
+          </span>
+          <div className="sheet__actions">
+            <button className="button button--ghost" onClick={onClose} type="button">
+              Cancel
+            </button>
+            {task ? (
+              <button
+                className="button button--primary"
+                type="button"
+                onClick={() => void submit(false)}
+                disabled={submitting}
+              >
+                <Icon
+                  name={submitting ? "loader" : "edit"}
+                  size={14}
+                  className={submitting ? "spin" : ""}
+                />
+                Save changes
+              </button>
+            ) : (
+              <>
+                <button
+                  className="button button--tonal"
+                  type="button"
+                  onClick={() => void submit(false)}
+                  disabled={submitting}
+                >
+                  <Icon name="queue" size={14} />
+                  Add to queue
+                </button>
+                <button
+                  className="button button--primary"
+                  type="button"
+                  onClick={() => void submit(true)}
+                  disabled={submitting || !canStartNow}
+                  title={startNowHint}
+                >
+                  <Icon
+                    name={submitting ? "loader" : "play"}
+                    size={14}
+                    className={submitting ? "spin" : ""}
+                  />
+                  Start now
+                </button>
+              </>
+            )}
+          </div>
+        </>
+      }
+    >
+      <form className="form" onSubmit={(event) => void submit(false, event)}>
+        <label className="field">
+          <span className="field__label">Title</span>
+          <input
+            className="input"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Fix the auth redirect loop"
+            autoFocus
+            maxLength={120}
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">Brief</span>
+          <span className="field__help">
+            {quickShot
+              ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed."
+              : "Describe the outcome, constraints, and how to know it is done. The harness turns this into subtasks and attaches the repository brief."}
+          </span>
+          <textarea
+            className="textarea"
+            value={brief}
+            onChange={(event) => setBrief(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault()
+                void submit(false)
+              }
+            }}
+            placeholder={
+              quickShot
+                ? "Example: Why does a fresh login bounce between /login and /dashboard? Point to the exact code path."
+                : "Example: Users are bounced between /login and /dashboard after signing in.\n\n- Reproduce the loop\n- Fix the cookie/session handling\n- Add a regression test\n\nDone when a fresh login reaches the dashboard and the suite passes."
+            }
+            rows={12}
+          />
+        </label>
+        <AttachmentInput
+          existing={task?.attachments ?? []}
+          removedExistingIDs={removedAttachmentIDs}
+          onRemovedExistingChange={setRemovedAttachmentIDs}
+          staged={stagedAttachments}
+          onStagedChange={setStagedAttachments}
+          disabled={submitting}
+        />
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={quickShot}
+            onChange={(event) => setQuickShot(event.target.checked)}
+          />
+          <span className="check-row__text">
+            <span className="check-row__label">Quick shot</span>
+            <span className="check-row__desc">
+              Direct LLM query and response only — skips the project scan, plan, subtasks,
+              verification, and worktree merge.
+            </span>
+          </span>
+        </label>
+        <div className="grid grid--2">
+          <label className="field">
+            <span className="field__label">Harness effort</span>
+            <select
+              className="select"
+              value={harnessEffort}
+              onChange={(event) => setHarnessEffort(event.target.value)}
+              disabled={quickShot || !settings?.harnessModel}
+            >
+              <option value={INHERIT}>
+                Use settings{settings?.harnessEffort ? ` (${settings.harnessEffort})` : ""}
+              </option>
+              <option value={MODEL_DEFAULT}>Model default</option>
+              {harnessOptions.map((variant) => (
+                <option key={variant} value={variant}>
+                  {variant}
+                  {!harnessVariants.includes(variant) ? " (saved)" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="field__hint">
+              {quickShot
+                ? "Not used for quick shots — there is no harness step."
+                : !settings?.harnessModel
+                ? "Choose a harness model in Settings to override effort."
+                : catalogLoading
+                  ? "Loading effort levels…"
+                  : harnessVariants.length === 0
+                    ? isVariant(harnessEffort)
+                      ? "This model did not report effort levels. The saved value may fail."
+                      : "This model does not expose effort levels."
+                    : "Overrides Settings for recon and planning in this job."}
+            </span>
+          </label>
+          <label className="field">
+            <span className="field__label">Subagent effort</span>
+            <select
+              className="select"
+              value={subagentEffort}
+              onChange={(event) => setSubagentEffort(event.target.value)}
+              disabled={!settings?.subagentModel}
+            >
+              <option value={INHERIT}>
+                Use settings{settings?.subagentEffort ? ` (${settings.subagentEffort})` : ""}
+              </option>
+              <option value={MODEL_DEFAULT}>Model default</option>
+              {subagentOptions.map((variant) => (
+                <option key={variant} value={variant}>
+                  {variant}
+                  {!subagentVariants.includes(variant) ? " (saved)" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="field__hint">
+              {!settings?.subagentModel
+                ? "Choose a subagent model in Settings to override effort."
+                : catalogLoading
+                  ? "Loading effort levels…"
+                  : subagentVariants.length === 0
+                    ? isVariant(subagentEffort)
+                      ? "This model did not report effort levels. The saved value may fail."
+                      : "This model does not expose effort levels."
+                    : "Overrides Settings for subtasks and the verifier in this job."}
+            </span>
+          </label>
+        </div>
+        {error ? (
+          <div className="inline-error">
+            <Icon name="alert" size={15} />
+            {error}
+          </div>
+        ) : null}
+      </form>
+    </Sheet>
+  )
+}

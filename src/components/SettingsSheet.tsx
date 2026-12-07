@@ -1,0 +1,1237 @@
+import { useEffect, useMemo, useState } from "react"
+import type {
+  AppState,
+  ConnectionStatus,
+  ModelChoice,
+  ServerAgent,
+  ServerModel,
+  TelegramTestResult,
+  UpdateFeedType,
+  UpdateSettingsInput,
+} from "../../shared/types"
+import { api } from "../api"
+import { formatCost, formatRelative } from "../lib/format"
+import {
+  effortOptions,
+  modelKey,
+  parseModelKey,
+  variantsFor,
+} from "../lib/models"
+import { isTelegramToken } from "../../shared/telegram"
+import { shortHash, type UpdateHashPayload } from "../../shared/updates"
+import { useRelayUpdates } from "../lib/useRelayUpdates"
+import { SOURCE_COLORS, useTheme, type ThemeMode } from "../theme"
+import { ConfirmDialog } from "./ConfirmDialog"
+import { FolderPicker } from "./FolderPicker"
+import { Icon } from "./Icon"
+import { Sheet } from "./Sheet"
+import { Switch } from "./Switch"
+
+interface SettingsSheetProps {
+  open: boolean
+  state: AppState
+  onClose: () => void
+  onSaved: (state: AppState) => void
+  onError: (message: string) => void
+}
+
+type UpdateCheckState =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "current"; version: string }
+  | { kind: "available"; version: string }
+  | { kind: "error"; message: string }
+
+interface FormState {
+  updateFeedType: UpdateFeedType
+  updateFeedDir: string
+  updateFeedUrl: string
+  serverUrl: string
+  password: string
+  projectPath: string
+  maxParallel: number
+  maxConcurrentJobs: number
+  maxSubtasks: number
+  harnessModel: string
+  subagentModel: string
+  harnessEffort: string
+  subagentEffort: string
+  harnessAgent: string
+  subagentAgent: string
+  autoApprove: boolean
+  autoRun: boolean
+  allowQuestions: boolean
+  verify: boolean
+  stopOnFailure: boolean
+  telegramToken: string
+  telegramChatIDs: string
+  telegramNotify: boolean
+  telegramRemoveToken: boolean
+}
+
+function fromState(state: AppState): FormState {
+  const settings = state.settings
+  return {
+    updateFeedType: settings.updateFeedType,
+    updateFeedDir: settings.updateFeedDir,
+    updateFeedUrl: settings.updateFeedUrl,
+    serverUrl: settings.serverUrl ?? "",
+    password: "",
+    projectPath: settings.projectPath,
+    maxParallel: settings.maxParallel,
+    maxConcurrentJobs: settings.maxConcurrentJobs,
+    maxSubtasks: settings.maxSubtasks,
+    harnessModel: modelKey(settings.harnessModel),
+    subagentModel: modelKey(settings.subagentModel),
+    harnessEffort: settings.harnessEffort ?? settings.harnessModel?.variant ?? "",
+    subagentEffort: settings.subagentEffort ?? settings.subagentModel?.variant ?? "",
+    harnessAgent: settings.harnessAgent,
+    subagentAgent: settings.subagentAgent,
+    autoApprove: settings.autoApprove,
+    autoRun: settings.autoRun,
+    allowQuestions: settings.allowQuestions,
+    verify: settings.verify,
+    stopOnFailure: settings.stopOnFailure,
+    telegramToken: "",
+    telegramChatIDs: settings.telegramChatIDs.join(", "),
+    telegramNotify: settings.telegramNotify,
+    telegramRemoveToken: false,
+  }
+}
+
+export function SettingsSheet({
+  open,
+  state,
+  onClose,
+  onSaved,
+  onError,
+}: SettingsSheetProps) {
+  const [form, setForm] = useState<FormState>(() => fromState(state))
+  const [models, setModels] = useState<ServerModel[]>([])
+  const [agents, setAgents] = useState<ServerAgent[]>([])
+  const [catalogLoading, setCatalogLoading] = useState(false)
+  const [catalogError, setCatalogError] = useState<string | null>(null)
+  const [folderOpen, setFolderOpen] = useState(false)
+  const [resetOpen, setResetOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
+  const [testResult, setTestResult] = useState<ConnectionStatus | null>(null)
+  const [testing, setTesting] = useState(false)
+  const [telegramTest, setTelegramTest] = useState<TelegramTestResult | null>(null)
+  const [telegramTesting, setTelegramTesting] = useState(false)
+  const [updateCheck, setUpdateCheck] = useState<UpdateCheckState>({ kind: "idle" })
+  const [hashStatus, setHashStatus] = useState<UpdateHashPayload | null>(null)
+  const updatesApi = useRelayUpdates()
+  const theme = useTheme()
+
+  useEffect(() => {
+    if (!open) return
+    setForm(fromState(state))
+    setFormError(null)
+    setUpdateCheck({ kind: "idle" })
+    setHashStatus(null)
+    setTestResult(null)
+    setTelegramTest(null)
+    setFolderOpen(false)
+  }, [open])
+
+  useEffect(() => {
+    if (!updatesApi) return
+    const offAvailable = updatesApi.onUpdateAvailable((info) => {
+      setUpdateCheck({ kind: "available", version: info.version })
+    })
+    const offNotAvailable = updatesApi.onUpdateNotAvailable((info) => {
+      setUpdateCheck({ kind: "current", version: info.version })
+    })
+    const offError = updatesApi.onUpdateError((info) => {
+      setUpdateCheck({ kind: "error", message: info.message })
+    })
+    const offHash = updatesApi.onUpdateHashStatus((info) => {
+      setHashStatus(info)
+    })
+    return () => {
+      offAvailable()
+      offNotAvailable()
+      offError()
+      offHash()
+    }
+  }, [updatesApi])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    setCatalogLoading(true)
+    setCatalogError(null)
+    Promise.all([api.models(), api.agents()])
+      .then(([nextModels, nextAgents]) => {
+        if (cancelled) return
+        setModels(nextModels)
+        setAgents(nextAgents)
+      })
+      .catch((caught: unknown) => {
+        if (cancelled) return
+        setCatalogError(caught instanceof Error ? caught.message : "Could not load models")
+      })
+      .finally(() => {
+        if (!cancelled) setCatalogLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, state.settings.projectPath])
+
+  const grouped = useMemo(() => {
+    const map = new Map<string, ServerModel[]>()
+    for (const model of models) {
+      const list = map.get(model.providerName) ?? []
+      list.push(model)
+      map.set(model.providerName, list)
+    }
+    return [...map.entries()]
+  }, [models])
+
+  function checkForUpdates(): void {
+    const feedDirty =
+      form.updateFeedType !== state.settings.updateFeedType ||
+      form.updateFeedDir.trim() !== state.settings.updateFeedDir.trim() ||
+      form.updateFeedUrl.trim().replace(/\/+$/, "") !==
+        state.settings.updateFeedUrl.trim().replace(/\/+$/, "")
+    if (feedDirty) {
+      setUpdateCheck({
+        kind: "error",
+        message: "Save your feed settings first, then check again.",
+      })
+      return
+    }
+    if (!updatesApi) {
+      setUpdateCheck({
+        kind: "error",
+        message: "Update checks are only available in the Electron app.",
+      })
+      return
+    }
+    setUpdateCheck({ kind: "checking" })
+    updatesApi.checkNow()
+  }
+
+  function patch(next: Partial<FormState>) {
+    setForm((current) => ({ ...current, ...next }))
+  }
+
+  async function testConnection() {
+    setTesting(true)
+    setTestResult(null)
+    try {
+      const result = await api.testConnection(
+        form.serverUrl.trim() || null,
+        form.password.trim() ? form.password.trim() : undefined,
+      )
+      setTestResult({ ...result, checkedAt: Date.now() })
+    } catch (caught) {
+      setTestResult({
+        ok: false,
+        url: form.serverUrl || null,
+        version: null,
+        source: form.serverUrl ? "manual" : null,
+        error: caught instanceof Error ? caught.message : "Connection failed",
+        checkedAt: Date.now(),
+      })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  async function save() {
+    if (saving) return
+    if (!form.projectPath.trim()) {
+      setFormError("Choose a project folder before saving.")
+      return
+    }
+    let chatIDs: string[]
+    try {
+      chatIDs = parseChatIDs(form.telegramChatIDs)
+    } catch (caught) {
+      setFormError(caught instanceof Error ? caught.message : "Invalid Telegram chat IDs")
+      return
+    }
+    if (
+      !form.telegramRemoveToken &&
+      form.telegramToken.trim() &&
+      !isTelegramToken(form.telegramToken)
+    ) {
+      setFormError("Bot token format looks invalid. Copy the token from @BotFather.")
+      return
+    }
+    if (
+      form.updateFeedType === "remote" &&
+      form.updateFeedUrl.trim() &&
+      !/^https?:\/\//i.test(form.updateFeedUrl.trim())
+    ) {
+      setFormError("Update feed URL must start with http:// or https://.")
+      return
+    }
+    setSaving(true)
+    setFormError(null)
+    const url = form.serverUrl.trim()
+    const payload: UpdateSettingsInput = {
+      projectPath: form.projectPath.trim(),
+      maxParallel: form.maxParallel,
+      maxConcurrentJobs: form.maxConcurrentJobs,
+      maxSubtasks: form.maxSubtasks,
+      harnessModel: parseModelKey(form.harnessModel),
+      subagentModel: parseModelKey(form.subagentModel),
+      harnessEffort: form.harnessModel ? form.harnessEffort || null : null,
+      subagentEffort: form.subagentModel ? form.subagentEffort || null : null,
+      harnessAgent: form.harnessAgent.trim(),
+      subagentAgent: form.subagentAgent.trim(),
+      autoApprove: form.autoApprove,
+      autoRun: form.autoRun,
+      allowQuestions: form.allowQuestions,
+      verify: form.verify,
+      stopOnFailure: form.stopOnFailure,
+      telegramChatIDs: chatIDs,
+      telegramNotify: form.telegramNotify,
+      updateFeedType: form.updateFeedType,
+      updateFeedDir: form.updateFeedDir.trim(),
+      updateFeedUrl: form.updateFeedUrl.trim().replace(/\/+$/, ""),
+    }
+    if (form.telegramRemoveToken) {
+      payload.telegramToken = null
+    } else if (form.telegramToken.trim()) {
+      payload.telegramToken = form.telegramToken.trim()
+    }
+    if (!url) {
+      payload.serverUrl = null
+      payload.serverPassword = null
+    } else {
+      payload.serverUrl = url
+      if (form.password.trim()) payload.serverPassword = form.password.trim()
+    }
+    try {
+      const next = await api.updateSettings(payload)
+      onSaved(next)
+      onClose()
+    } catch (caught) {
+      setFormError(caught instanceof Error ? caught.message : "Could not save settings")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function testTelegram(send: boolean) {
+    if (telegramTesting) return
+    let chatIDs: string[]
+    try {
+      chatIDs = parseChatIDs(form.telegramChatIDs)
+    } catch (caught) {
+      setTelegramTest({
+        ok: false,
+        botUsername: null,
+        sent: 0,
+        error: caught instanceof Error ? caught.message : "Invalid Telegram chat IDs",
+      })
+      return
+    }
+    setTelegramTesting(true)
+    setTelegramTest(null)
+    try {
+      if (form.telegramToken.trim() && !isTelegramToken(form.telegramToken)) {
+        setTelegramTest({
+          ok: false,
+          botUsername: null,
+          sent: 0,
+          error: "Bot token format looks invalid. Copy the token from @BotFather.",
+        })
+        return
+      }
+      const result = await api.testTelegram({
+        token: form.telegramToken.trim() || undefined,
+        chatIDs,
+        send,
+      })
+      setTelegramTest(result)
+    } catch (caught) {
+      setTelegramTest({
+        ok: false,
+        botUsername: null,
+        sent: 0,
+        error: caught instanceof Error ? caught.message : "Could not reach Telegram",
+      })
+    } finally {
+      setTelegramTesting(false)
+    }
+  }
+
+  function reset() {
+    setResetOpen(true)
+  }
+
+  async function confirmReset() {
+    setResetOpen(false)
+    try {
+      const next = await api.resetSettings()
+      onSaved(next)
+      onClose()
+    } catch (caught) {
+      onError(caught instanceof Error ? caught.message : "Could not reset settings")
+    }
+  }
+
+  const selectedHarness = parseModelKey(form.harnessModel)
+  const selectedSubagent = parseModelKey(form.subagentModel)
+  const harnessVariants = variantsFor(models, selectedHarness)
+  const subagentVariants = variantsFor(models, selectedSubagent)
+  const harnessEffortDisabled =
+    !selectedHarness || (harnessVariants.length === 0 && !form.harnessEffort)
+  const subagentEffortDisabled =
+    !selectedSubagent || (subagentVariants.length === 0 && !form.subagentEffort)
+  const harnessKnown = models.some(
+    (model) => model.providerID === selectedHarness?.providerID && model.id === selectedHarness?.id,
+  )
+  const subagentKnown = models.some(
+    (model) => model.providerID === selectedSubagent?.providerID && model.id === selectedSubagent?.id,
+  )
+  const projectScanned =
+    state.project && state.project.path === form.projectPath && state.project.brief
+      ? state.project
+      : null
+
+  return (
+    <>
+      <Sheet
+        open={open}
+        onClose={onClose}
+        title="Settings"
+        meta="Agent runtime and queue behavior"
+        size="lg"
+        disableEscape={folderOpen || resetOpen}
+        footer={
+          <div className="sheet__actions sheet__actions--spread">
+            <button className="text-button text-button--danger" onClick={reset} type="button">
+              Reset defaults
+            </button>
+            <div className="sheet__actions">
+              <button className="button button--ghost" onClick={onClose} type="button">
+                Cancel
+              </button>
+              <button className="button button--primary" onClick={() => void save()} disabled={saving}>
+                <Icon name={saving ? "loader" : "check"} size={14} className={saving ? "spin" : ""} />
+                Save settings
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="settings">
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>OpenCode service</h3>
+              </div>
+              <StatusPill result={testResult} connection={state.connection} />
+            </header>
+            <p className="section-note">
+              Relay talks to the local OpenCode V2 HTTP API. Leave the URL empty to discover the
+              running service automatically.
+            </p>
+            <div className="grid grid--2">
+              <label className="field">
+                <span className="field__label">Server URL</span>
+                <input
+                  className="input"
+                  value={form.serverUrl}
+                  onChange={(event) => patch({ serverUrl: event.target.value })}
+                  placeholder={
+                    state.connection.url
+                      ? `Auto → ${state.connection.url}`
+                      : "Auto-discover local service"
+                  }
+                  spellCheck={false}
+                />
+              </label>
+              <label className="field">
+                <span className="field__label">Password</span>
+                <input
+                  className="input"
+                  type="password"
+                  value={form.password}
+                  onChange={(event) => patch({ password: event.target.value })}
+                  placeholder={state.settings.hasPassword ? "Stored — leave blank to keep" : "Optional"}
+                  autoComplete="off"
+                />
+              </label>
+            </div>
+            <div className="settings__row">
+              <button className="button button--ghost button--small" onClick={() => void testConnection()} disabled={testing}>
+                <Icon name={testing ? "loader" : "link"} size={13} className={testing ? "spin" : ""} />
+                Test connection
+              </button>
+              <button
+                className="text-button"
+                type="button"
+                onClick={() => {
+                  patch({ serverUrl: "", password: "" })
+                  setTestResult(null)
+                }}
+              >
+                Use discovered local service
+              </button>
+              {state.connection.url ? (
+                <span className="mono-note">{state.connection.url}</span>
+              ) : null}
+            </div>
+            {testResult?.error ? (
+              <div className="inline-error">
+                <Icon name="alert" size={15} />
+                {testResult.error}
+              </div>
+            ) : null}
+            {testResult?.ok ? (
+              <div className="inline-ok">
+                <Icon name="check" size={15} />
+                Connected{testResult.version ? ` to OpenCode ${testResult.version}` : ""}
+              </div>
+            ) : null}
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>Telegram remote control</h3>
+              </div>
+              <span
+                className={`pill ${
+                  state.telegram.running && !state.telegram.lastError
+                    ? "pill--good"
+                    : state.telegram.enabled
+                      ? "pill--bad"
+                      : "pill--idle"
+                }`}
+                title={state.telegram.lastError ?? undefined}
+              >
+                <span className="pill__dot" />
+                {state.telegram.lastError
+                  ? "Error"
+                  : state.telegram.running
+                    ? "Online"
+                    : state.telegram.enabled
+                      ? "Connecting"
+                      : "Off"}
+              </span>
+            </header>
+            <p className="section-note">
+              Relay polls Telegram directly, so no webhook, public URL, or tunnel is needed. Only the
+              chat IDs listed here can control the queue.
+            </p>
+            <div className="grid grid--2">
+              <label className="field">
+                <span className="field__label">Bot token</span>
+                <input
+                  className="input"
+                  type="password"
+                  value={form.telegramToken}
+                  onChange={(event) => patch({ telegramToken: event.target.value })}
+                  placeholder={
+                    state.settings.hasTelegramToken
+                      ? "Stored — leave blank to keep"
+                      : "From @BotFather"
+                  }
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <span className="field__hint">
+                  {form.telegramRemoveToken
+                    ? "The stored token will be removed when you save."
+                    : state.settings.hasTelegramToken
+                      ? "A token is stored. Enter a new one to replace it."
+                      : "Create a bot with @BotFather and paste its token."}
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">Allowed chat IDs</span>
+                <input
+                  className="input"
+                  value={form.telegramChatIDs}
+                  onChange={(event) => patch({ telegramChatIDs: event.target.value })}
+                  placeholder="123456789, -1001234567890"
+                  spellCheck={false}
+                />
+                <span className="field__hint">
+                  Comma separated. Message the bot and send /id to learn a chat ID.
+                </span>
+              </label>
+            </div>
+            <div className="settings__row">
+              <button
+                className="button button--ghost button--small"
+                onClick={() => void testTelegram(false)}
+                disabled={telegramTesting}
+              >
+                <Icon
+                  name={telegramTesting ? "loader" : "link"}
+                  size={13}
+                  className={telegramTesting ? "spin" : ""}
+                />
+                Test bot
+              </button>
+              <button
+                className="button button--ghost button--small"
+                onClick={() => void testTelegram(true)}
+                disabled={telegramTesting || !form.telegramChatIDs.trim()}
+              >
+                <Icon name="message" size={13} />
+                Send test message
+              </button>
+              {state.settings.hasTelegramToken ? (
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={() =>
+                    patch({
+                      telegramRemoveToken: !form.telegramRemoveToken,
+                      telegramToken: "",
+                    })
+                  }
+                >
+                  {form.telegramRemoveToken ? "Keep stored token" : "Remove stored token"}
+                </button>
+              ) : null}
+              {state.telegram.botUsername ? (
+                <span className="mono-note">@{state.telegram.botUsername}</span>
+              ) : null}
+            </div>
+            {form.telegramRemoveToken ? (
+              <div className="inline-warn">
+                <Icon name="alert" size={15} />
+                Saving removes the bot token. Relay stops listening to Telegram until you add one
+                again.
+              </div>
+            ) : null}
+            {state.telegram.lastError && !telegramTest ? (
+              <div className="inline-error">
+                <Icon name="alert" size={15} />
+                {state.telegram.lastError}
+              </div>
+            ) : null}
+            {telegramTest?.error ? (
+              <div className="inline-error">
+                <Icon name="alert" size={15} />
+                {telegramTest.error}
+              </div>
+            ) : null}
+            {telegramTest?.ok ? (
+              <div className="inline-ok">
+                <Icon name="check" size={15} />
+                Bot{telegramTest.botUsername ? ` @${telegramTest.botUsername}` : ""} verified
+                {telegramTest.sent > 0
+                  ? ` · test message sent to ${telegramTest.sent} chat(s)`
+                  : ""}
+              </div>
+            ) : null}
+            <div className="switch-list">
+              <Switch
+                label="Job notifications"
+                description="Send a message when a job starts and finishes. Approval requests and agent questions are always sent."
+                checked={form.telegramNotify}
+                onChange={(value) => patch({ telegramNotify: value })}
+              />
+            </div>
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>App updates</h3>
+              </div>
+            </header>
+            <p className="section-note">
+              The installed desktop app checks this feed on startup and every six hours, and prompts
+              before downloading. This only affects the Electron app; the web app never self-updates.
+            </p>
+            <div className="segmented segmented--full" role="group" aria-label="Update feed type">
+              <button
+                className={`segmented__item${form.updateFeedType === "local" ? " is-selected" : ""}`}
+                onClick={() => patch({ updateFeedType: "local" })}
+                aria-pressed={form.updateFeedType === "local"}
+                type="button"
+              >
+                {form.updateFeedType === "local" ? <Icon name="check" size={16} /> : null}
+                Local folder
+              </button>
+              <button
+                className={`segmented__item${form.updateFeedType === "remote" ? " is-selected" : ""}`}
+                onClick={() => patch({ updateFeedType: "remote" })}
+                aria-pressed={form.updateFeedType === "remote"}
+                type="button"
+              >
+                {form.updateFeedType === "remote" ? <Icon name="check" size={16} /> : null}
+                Online URL
+              </button>
+            </div>
+            {form.updateFeedType === "local" ? (
+              <label className="field">
+                <span className="field__label">Update folder</span>
+                <input
+                  className="input"
+                  value={form.updateFeedDir}
+                  onChange={(event) => patch({ updateFeedDir: event.target.value })}
+                  placeholder="Default updates folder"
+                  spellCheck={false}
+                />
+                <span className="field__hint">
+                  Folder holding latest.yml, the installer, and its .blockmap — for example a local
+                  git repo you keep published artifacts in. Leave empty for the default updates
+                  folder.
+                </span>
+              </label>
+            ) : (
+              <label className="field">
+                <span className="field__label">Update feed URL</span>
+                <input
+                  className="input"
+                  value={form.updateFeedUrl}
+                  onChange={(event) => patch({ updateFeedUrl: event.target.value })}
+                  placeholder="https://github.com/owner/repo/releases/latest/download"
+                  spellCheck={false}
+                />
+                <span className="field__hint">
+                  Base URL serving latest.yml, the installer, and its .blockmap. For GitHub
+                  releases, use https://github.com/owner/repo/releases/latest/download.
+                </span>
+              </label>
+            )}
+            <div className="update-check">
+              <button
+                type="button"
+                className="button button--outlined"
+                onClick={checkForUpdates}
+                disabled={updateCheck.kind === "checking"}
+              >
+                <Icon
+                  name="retry"
+                  size={14}
+                  className={updateCheck.kind === "checking" ? "spin" : ""}
+                />
+                {updateCheck.kind === "checking" ? "Checking…" : "Check now"}
+              </button>
+              {updateCheck.kind === "checking" ? (
+                <span className="update-check__status" role="status">
+                  Checking the update feed…
+                </span>
+              ) : updateCheck.kind === "current" ? (
+                <span
+                  className="update-check__status update-check__status--ok"
+                  role="status"
+                >
+                  <Icon name="check-circle" size={14} />
+                  You’re up to date{updateCheck.version ? ` (Relay ${updateCheck.version})` : ""}.
+                </span>
+              ) : updateCheck.kind === "available" ? (
+                <span
+                  className="update-check__status update-check__status--ok"
+                  role="status"
+                >
+                  <Icon name="check-circle" size={14} />
+                  Relay {updateCheck.version} is available — use the prompt to download it.
+                </span>
+              ) : updateCheck.kind === "error" ? (
+                <span
+                  className="update-check__status update-check__status--error"
+                  role="alert"
+                >
+                  <Icon name="alert-circle" size={14} />
+                  {updateCheck.message}
+                </span>
+              ) : null}
+            </div>
+            {hashStatus && (hashStatus.currentHash || hashStatus.feedHash) ? (
+              <div className="update-hash" role="status">
+                <span className="update-hash__label">Build hash</span>
+                <code
+                  className="update-hash__code"
+                  title={hashStatus.currentHash ?? undefined}
+                >
+                  {shortHash(hashStatus.currentHash)}
+                </code>
+                <Icon name="arrow-right" size={14} className="update-hash__arrow" />
+                <code
+                  className="update-hash__code"
+                  title={hashStatus.feedHash ?? undefined}
+                >
+                  {shortHash(hashStatus.feedHash)}
+                </code>
+                {hashStatus.currentHash && hashStatus.feedHash ? (
+                  hashStatus.currentHash === hashStatus.feedHash ? (
+                    <span className="update-hash__verdict is-same">same</span>
+                  ) : (
+                    <span className="update-hash__verdict is-different">different</span>
+                  )
+                ) : null}
+              </div>
+            ) : null}
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>Project folder</h3>
+              </div>
+            </header>
+            <div className="path-field">
+              <Icon name="folder" size={15} />
+              <input
+                className="path-field__input"
+                value={form.projectPath}
+                readOnly
+                placeholder="No folder selected"
+              />
+              <button className="button button--ghost button--small" onClick={() => setFolderOpen(true)}>
+                Browse…
+              </button>
+            </div>
+            <p className="section-note">
+              {projectScanned
+                ? `Repository brief cached ${formatRelative(projectScanned.scannedAt)}. Rescan from the top bar after big changes.`
+                : "The first job scans this repository once and reuses the brief for every job."}
+              {" "}Each project keeps its own queue, history, and cached brief. Every job runs in an
+              isolated worktree; successful work merges back into the checked-out branch.
+            </p>
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>Models and agents</h3>
+              </div>
+              <button
+                className="button button--ghost button--small"
+                onClick={() => {
+                  setCatalogLoading(true)
+                  setCatalogError(null)
+                  Promise.all([api.models(), api.agents()])
+                    .then(([nextModels, nextAgents]) => {
+                      setModels(nextModels)
+                      setAgents(nextAgents)
+                    })
+                    .catch((caught: unknown) =>
+                      setCatalogError(
+                        caught instanceof Error ? caught.message : "Could not load catalog",
+                      ),
+                    )
+                    .finally(() => setCatalogLoading(false))
+                }}
+                disabled={catalogLoading}
+              >
+                <Icon name={catalogLoading ? "loader" : "retry"} size={13} className={catalogLoading ? "spin" : ""} />
+                Refresh
+              </button>
+            </header>
+            {catalogError ? (
+              <div className="inline-error">
+                <Icon name="alert" size={15} />
+                {catalogError}
+              </div>
+            ) : null}
+            <div className="grid grid--2">
+              <label className="field">
+                <span className="field__label">Harness model</span>
+                <select
+                  className="select"
+                  value={form.harnessModel}
+                  onChange={(event) =>
+                    patch({ harnessModel: event.target.value, harnessEffort: "" })
+                  }
+                >
+                  <option value="">Server default</option>
+                  {selectedHarness && !harnessKnown ? (
+                    <option value={form.harnessModel}>
+                      {selectedHarness.providerID} / {selectedHarness.id} (saved)
+                    </option>
+                  ) : null}
+                  {grouped.map(([provider, list]) => (
+                    <optgroup key={provider} label={provider}>
+                      {list.map((model) => (
+                        <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
+                          {model.name}
+                          {model.free ? " · free" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <span className="field__hint">
+                  {describeModel(models, selectedHarness) ?? "Plans the job. A read-only agent is recommended."}
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">Harness effort</span>
+                <select
+                  className="select"
+                  value={form.harnessEffort}
+                  onChange={(event) => patch({ harnessEffort: event.target.value })}
+                  disabled={harnessEffortDisabled}
+                >
+                  <option value="">Model default</option>
+                  {effortOptions(harnessVariants, form.harnessEffort).map((variant) => (
+                    <option key={variant} value={variant}>
+                      {variant}
+                      {!harnessVariants.includes(variant) ? " (saved)" : ""}
+                    </option>
+                  ))}
+                </select>
+                <span className="field__hint">
+                  {!selectedHarness
+                    ? "Choose a harness model to use effort levels."
+                    : catalogLoading
+                      ? "Loading effort levels…"
+                      : harnessVariants.length === 0
+                        ? form.harnessEffort
+                          ? "This model did not report effort levels. The saved value may fail."
+                          : "This model does not expose effort levels."
+                        : "Reasoning effort for recon and planning."}
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">Subagent model</span>
+                <select
+                  className="select"
+                  value={form.subagentModel}
+                  onChange={(event) =>
+                    patch({ subagentModel: event.target.value, subagentEffort: "" })
+                  }
+                >
+                  <option value="">Server default</option>
+                  {selectedSubagent && !subagentKnown ? (
+                    <option value={form.subagentModel}>
+                      {selectedSubagent.providerID} / {selectedSubagent.id} (saved)
+                    </option>
+                  ) : null}
+                  {grouped.map(([provider, list]) => (
+                    <optgroup key={provider} label={provider}>
+                      {list.map((model) => (
+                        <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
+                          {model.name}
+                          {model.free ? " · free" : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <span className="field__hint">
+                  {describeModel(models, selectedSubagent) ?? "Runs the subtasks and the verifier."}
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">Subagent effort</span>
+                <select
+                  className="select"
+                  value={form.subagentEffort}
+                  onChange={(event) => patch({ subagentEffort: event.target.value })}
+                  disabled={subagentEffortDisabled}
+                >
+                  <option value="">Model default</option>
+                  {effortOptions(subagentVariants, form.subagentEffort).map((variant) => (
+                    <option key={variant} value={variant}>
+                      {variant}
+                      {!subagentVariants.includes(variant) ? " (saved)" : ""}
+                    </option>
+                  ))}
+                </select>
+                <span className="field__hint">
+                  {!selectedSubagent
+                    ? "Choose a subagent model to use effort levels."
+                    : catalogLoading
+                      ? "Loading effort levels…"
+                      : subagentVariants.length === 0
+                        ? form.subagentEffort
+                          ? "This model did not report effort levels. The saved value may fail."
+                          : "This model does not expose effort levels."
+                        : "Reasoning effort for subtasks and the verifier."}
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">Harness agent</span>
+                <input
+                  className="input"
+                  value={form.harnessAgent}
+                  onChange={(event) => patch({ harnessAgent: event.target.value })}
+                  list="agent-options"
+                  placeholder="plan"
+                  spellCheck={false}
+                />
+                <span className="field__hint">Leave as plan for read-only inspection and planning.</span>
+              </label>
+              <label className="field">
+                <span className="field__label">Subagent agent</span>
+                <input
+                  className="input"
+                  value={form.subagentAgent}
+                  onChange={(event) => patch({ subagentAgent: event.target.value })}
+                  list="agent-options"
+                  placeholder="build"
+                  spellCheck={false}
+                />
+                <span className="field__hint">Build has edit and shell access; permissions still apply.</span>
+              </label>
+            </div>
+            <datalist id="agent-options">
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name} · {agent.mode}
+                </option>
+              ))}
+            </datalist>
+            {agents.length === 0 && !catalogError ? (
+              <p className="section-note">
+                No agents were returned for this project. Relay falls back to the server default if a
+                configured agent is missing.
+              </p>
+            ) : null}
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>Limits</h3>
+              </div>
+            </header>
+            <div className="grid grid--2">
+              <label className="field">
+                <span className="field__label">
+                  Max parallel subagents <span className="field__value">{form.maxParallel}</span>
+                </span>
+                <input
+                  className="range"
+                  type="range"
+                  min={1}
+                  max={8}
+                  value={form.maxParallel}
+                  onChange={(event) => patch({ maxParallel: Number(event.target.value) })}
+                />
+                <span className="field__hint">Sessions that may edit the working tree at once.</span>
+              </label>
+              <label className="field">
+                <span className="field__label">
+                  Max concurrent jobs <span className="field__value">{form.maxConcurrentJobs}</span>
+                </span>
+                <input
+                  className="range"
+                  type="range"
+                  min={1}
+                  max={8}
+                  value={form.maxConcurrentJobs}
+                  onChange={(event) => patch({ maxConcurrentJobs: Number(event.target.value) })}
+                />
+                <span className="field__hint">
+                  Queued jobs start only when nothing else is running and wait for every job to
+                  finish; Start now and Run now fill the remaining slots. Separate jobs run in
+                  their own git worktrees, and verified work merges back into the checked-out
+                  branch when that checkout is clean.
+                </span>
+              </label>
+              <label className="field">
+                <span className="field__label">
+                  Max subtasks per job <span className="field__value">{form.maxSubtasks}</span>
+                </span>
+                <input
+                  className="range"
+                  type="range"
+                  min={1}
+                  max={12}
+                  value={form.maxSubtasks}
+                  onChange={(event) => patch({ maxSubtasks: Number(event.target.value) })}
+                />
+                <span className="field__hint">A hard cap on the harness plan; fewer is usually better.</span>
+              </label>
+            </div>
+            <div className="switch-list switch-list--spaced">
+              <Switch
+                label="Auto-run new jobs"
+                description="Start the queue automatically when a job is added and OpenCode is connected. The queue waits for every running job to finish before starting its next one. Start now still dispatches a job immediately; pausing the queue holds queued jobs until you run it again."
+                checked={form.autoRun}
+                onChange={(value) => patch({ autoRun: value })}
+              />
+            </div>
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>Autonomy</h3>
+              </div>
+            </header>
+            <div className="switch-list">
+              <Switch
+                label="Auto-approve permissions"
+                description="When on, subagents can read, edit, and run shell commands without asking. When off, edits and shell commands wait for your approval."
+                checked={form.autoApprove}
+                onChange={(value) => patch({ autoApprove: value })}
+              />
+              <Switch
+                label="Allow agent questions"
+                description="Let subagents and the verifier raise a question when a decision only you can make blocks them. The job waits until you answer. The read-only planner never asks."
+                checked={form.allowQuestions}
+                onChange={(value) => patch({ allowQuestions: value })}
+              />
+              <Switch
+                label="Verify with a fresh session"
+                description="After the subtasks finish, a new agent checks the working tree and fixes small gaps."
+                checked={form.verify}
+                onChange={(value) => patch({ verify: value })}
+              />
+              <Switch
+                label="Stop queue on failure"
+                description="Pause instead of continuing to the next queued job when a job fails."
+                checked={form.stopOnFailure}
+                onChange={(value) => patch({ stopOnFailure: value })}
+              />
+            </div>
+            {form.autoApprove ? (
+              <div className="inline-warn">
+                <Icon name="shield" size={15} />
+                Auto-approve is on. Permission prompts are answered automatically for every session.
+              </div>
+            ) : null}
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>Appearance</h3>
+              </div>
+            </header>
+            <p className="section-note">
+              Material color is generated from one source color. Changes apply immediately and
+              stay on this machine; the default follows the system.
+            </p>
+            <div className="segmented segmented--full" role="group" aria-label="Theme mode">
+              {(["system", "light", "dark"] as ThemeMode[]).map((mode) => (
+                <button
+                  key={mode}
+                  className={`segmented__item${theme.mode === mode ? " is-selected" : ""}`}
+                  onClick={() => theme.setMode(mode)}
+                  aria-pressed={theme.mode === mode}
+                >
+                  {theme.mode === mode ? <Icon name="check" size={16} /> : null}
+                  {mode === "system" ? "System" : mode === "light" ? "Light" : "Dark"}
+                </button>
+              ))}
+            </div>
+            <div className="swatches" role="group" aria-label="Source color">
+              {SOURCE_COLORS.map((color) => (
+                <button
+                  key={color.value}
+                  className={`swatch${theme.source === color.value ? " is-selected" : ""}`}
+                  style={{ backgroundColor: color.value }}
+                  onClick={() => theme.setSource(color.value)}
+                  aria-label={color.name}
+                  title={color.name}
+                  aria-pressed={theme.source === color.value}
+                />
+              ))}
+            </div>
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
+                <h3>About</h3>
+              </div>
+            </header>
+            <p className="section-note">
+              Created by Mark Prado. Relay is a local dispatch queue for OpenCode agents.
+            </p>
+            <div className="settings__row">
+              <a
+                className="button button--ghost button--small"
+                href="https://github.com/mrkprdo"
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Mark Prado on GitHub (@mrkprdo)"
+              >
+                <Icon name="external" size={13} />
+                @mrkprdo
+              </a>
+              <a
+                className="button button--ghost button--small"
+                href="https://www.linkedin.com/in/markanthonyprado"
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Mark Prado on LinkedIn"
+              >
+                <Icon name="external" size={13} />
+                Mark Prado
+              </a>
+            </div>
+          </section>
+
+          {formError ? (
+            <div className="inline-error">
+              <Icon name="alert" size={15} />
+              {formError}
+            </div>
+          ) : null}
+        </div>
+      </Sheet>
+
+      <FolderPicker
+        open={folderOpen}
+        initialPath={form.projectPath || state.settings.projectPath}
+        onClose={() => setFolderOpen(false)}
+        onSelect={(path) => patch({ projectPath: path })}
+      />
+
+      <ConfirmDialog
+        open={resetOpen}
+        title="Reset settings?"
+        message="Every setting will return to its default and the selected project will be cleared. Each project's jobs and history are kept in the project switcher."
+        confirmLabel="Reset defaults"
+        tone="danger"
+        onClose={() => setResetOpen(false)}
+        onConfirm={() => void confirmReset()}
+      />
+    </>
+  )
+}
+
+function parseChatIDs(value: string): string[] {
+  const ids = [
+    ...new Set(
+      value
+        .split(/[\s,;]+/)
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  ]
+  const invalid = ids.find((id) => !/^-?\d+$/.test(id))
+  if (invalid) {
+    throw new Error(`Telegram chat IDs must be numeric. Check "${invalid}".`)
+  }
+  return ids
+}
+
+function describeModel(models: ServerModel[], choice: ModelChoice | null): string | null {
+  if (!choice) return null
+  const model = models.find(
+    (item) => item.providerID === choice.providerID && item.id === choice.id,
+  )
+  if (!model) return null
+  return `${model.providerName} · ${Math.round(model.context / 1000)}k context · ${formatCost(model.costInput)}/${formatCost(model.costOutput)} per M tokens`
+}
+
+function StatusPill({
+  result,
+  connection,
+}: {
+  result: ConnectionStatus | null
+  connection: ConnectionStatus
+}) {
+  const active = result ?? connection
+  if (!active.checkedAt) return <span className="pill pill--idle">Not checked</span>
+  return (
+    <span className={`pill ${active.ok ? "pill--good" : "pill--bad"}`}>
+      <span className="pill__dot" />
+      {active.ok ? "Online" : "Offline"}
+    </span>
+  )
+}

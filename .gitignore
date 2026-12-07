@@ -1,0 +1,35 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+dist-electron/
+release/
+*.tsbuildinfo
+
+# local Relay state: settings, credentials, tasks, logs
+data/
+
+# secrets and local overrides
+.env
+.env.*
+!.env.example
+*.local.json
+*.pem
+*.key
+
+# local tooling and editor state
+.impeccable/
+.vscode/
+.idea/
+
+# logs and OS files
+*.log
+npm-debug.log*
+Thumbs.db
+.DS_Store
+
+# test artifacts
+coverage/
+playwright-report/
+test-results/

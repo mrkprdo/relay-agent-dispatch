@@ -1,0 +1,581 @@
+import { OpenCode, type OpenCodeClient } from "@opencode/client"
+import { Service } from "@opencode/client/service"
+import type {
+  AgentListOutput,
+  FormAnswer,
+  FormInfo,
+  PermissionRequest,
+  SessionInfo,
+  SessionMessageAssistant,
+} from "@opencode/client"
+import type {
+  ModelChoice,
+  ServerAgent,
+  ServerModel,
+  SessionUsage,
+  Settings,
+  TokenUsage,
+  Transcript,
+  TranscriptMessage,
+} from "../shared/types"
+import { zeroSessionUsage } from "../shared/usage"
+
+const POLL_MS = 1500
+const SESSION_TIMEOUT_MS = 60 * 60 * 1000
+const MAX_TRANSCRIPT_MESSAGES = 200
+
+export class CancelledError extends Error {
+  constructor() {
+    super("Run cancelled")
+    this.name = "CancelledError"
+  }
+}
+
+export function formatError(error: unknown): string {
+  if (error instanceof Error) return error.message
+  if (typeof error === "string") return error
+  if (error && typeof error === "object") {
+    const record = error as Record<string, unknown>
+    if (typeof record.message === "string" && record.message.trim()) {
+      return record.message
+    }
+    if (typeof record._tag === "string") return record._tag
+    try {
+      return JSON.stringify(error).slice(0, 600)
+    } catch {
+      return "Unknown error"
+    }
+  }
+  return String(error)
+}
+
+function basicAuth(password: string): string {
+  return `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
+}
+
+export interface ResolvedConnection {
+  url: string
+  headers: Record<string, string>
+  source: "auto" | "manual"
+  version: string | null
+}
+
+const AUTO_PERMISSIONS = [
+  { action: "*", resource: "*", effect: "allow" as const },
+  { action: "subagent", resource: "*", effect: "deny" as const },
+]
+
+const MANUAL_PERMISSIONS = [
+  { action: "read", resource: "*", effect: "allow" as const },
+  { action: "read", resource: "*.env", effect: "ask" as const },
+  { action: "read", resource: "*.env.*", effect: "ask" as const },
+  { action: "read", resource: "*.env.example", effect: "allow" as const },
+  { action: "glob", resource: "*", effect: "allow" as const },
+  { action: "grep", resource: "*", effect: "allow" as const },
+  { action: "shell", resource: "*", effect: "ask" as const },
+  { action: "edit", resource: "*", effect: "ask" as const },
+  { action: "webfetch", resource: "*", effect: "ask" as const },
+  { action: "websearch", resource: "*", effect: "ask" as const },
+  { action: "external_directory", resource: "*", effect: "ask" as const },
+  { action: "subagent", resource: "*", effect: "deny" as const },
+]
+
+const READONLY_PERMISSIONS = [
+  { action: "read", resource: "*", effect: "allow" as const },
+  { action: "read", resource: "*.env", effect: "deny" as const },
+  { action: "read", resource: "*.env.*", effect: "deny" as const },
+  { action: "read", resource: "*.env.example", effect: "allow" as const },
+  { action: "glob", resource: "*", effect: "allow" as const },
+  { action: "grep", resource: "*", effect: "allow" as const },
+  { action: "shell", resource: "*", effect: "deny" as const },
+  { action: "edit", resource: "*", effect: "deny" as const },
+  { action: "webfetch", resource: "*", effect: "deny" as const },
+  { action: "websearch", resource: "*", effect: "deny" as const },
+  { action: "external_directory", resource: "*", effect: "deny" as const },
+  { action: "subagent", resource: "*", effect: "deny" as const },
+  { action: "question", resource: "*", effect: "deny" as const },
+]
+
+export interface RunPromptOptions {
+  sessionID: string
+  text: string
+  files?: Array<{ uri: string; name?: string }>
+  signal?: AbortSignal
+  onPermissions?: (requests: PermissionRequest[]) => void
+  onInquiries?: (forms: FormInfo[]) => void
+  onUsage?: (usage: SessionUsage) => void
+}
+
+export interface RunResult {
+  outcome: "succeeded" | "failed" | "interrupted"
+  error: string | null
+  text: string
+  lastText: string
+  cost: number
+  tokens: TokenUsage
+}
+
+interface CreateSessionOptions {
+  title: string
+  directory: string
+  model: ModelChoice | null
+  agent: string
+  autoApprove: boolean
+  allowQuestions?: boolean
+  readOnly?: boolean
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+function sessionUsage(session: SessionInfo | null): SessionUsage {
+  if (!session) return zeroSessionUsage()
+  return {
+    cost: session.cost ?? 0,
+    tokens: {
+      input: session.tokens?.input ?? 0,
+      output: session.tokens?.output ?? 0,
+      reasoning: session.tokens?.reasoning ?? 0,
+      cacheRead: session.tokens?.cache?.read ?? 0,
+      cacheWrite: session.tokens?.cache?.write ?? 0,
+    },
+  }
+}
+
+function usageSince(current: SessionUsage, baseline: SessionUsage): SessionUsage {
+  return {
+    cost: Math.max(0, current.cost - baseline.cost),
+    tokens: {
+      input: Math.max(0, current.tokens.input - baseline.tokens.input),
+      output: Math.max(0, current.tokens.output - baseline.tokens.output),
+      reasoning: Math.max(0, current.tokens.reasoning - baseline.tokens.reasoning),
+      cacheRead: Math.max(0, current.tokens.cacheRead - baseline.tokens.cacheRead),
+      cacheWrite: Math.max(0, current.tokens.cacheWrite - baseline.tokens.cacheWrite),
+    },
+  }
+}
+
+function sameUsage(a: SessionUsage, b: SessionUsage): boolean {
+  return (
+    a.cost === b.cost &&
+    a.tokens.input === b.tokens.input &&
+    a.tokens.output === b.tokens.output &&
+    a.tokens.reasoning === b.tokens.reasoning &&
+    a.tokens.cacheRead === b.tokens.cacheRead &&
+    a.tokens.cacheWrite === b.tokens.cacheWrite
+  )
+}
+
+function assistantText(message: SessionMessageAssistant): string {
+  return message.content
+    .filter((part) => part.type === "text")
+    .map((part) => (part.type === "text" ? part.text : ""))
+    .filter(Boolean)
+    .join("\n")
+}
+
+export class Runtime {
+  private clientCache:
+    | { key: string; client: OpenCodeClient; resolved: ResolvedConnection }
+    | undefined
+  private discovered:
+    | { at: number; value: Awaited<ReturnType<typeof Service.discover>> }
+    | undefined
+
+  constructor(private readonly settings: () => Settings) {}
+
+  invalidate(): void {
+    this.clientCache = undefined
+    this.discovered = undefined
+  }
+
+  async resolve(force = false): Promise<ResolvedConnection> {
+    const settings = this.settings()
+    const now = Date.now()
+    if (!this.discovered || force || now - this.discovered.at > 4000) {
+      let value: Awaited<ReturnType<typeof Service.discover>> = undefined
+      try {
+        value = await Service.discover()
+      } catch {
+        value = undefined
+      }
+      this.discovered = { at: now, value }
+    }
+    const discovered = this.discovered.value
+
+    if (settings.serverUrl) {
+      const password =
+        settings.serverPassword ??
+        (discovered && discovered.url === settings.serverUrl
+          ? discovered.auth?.password
+          : undefined)
+      return {
+        url: settings.serverUrl,
+        headers: password ? { authorization: basicAuth(password) } : {},
+        source: "manual",
+        version: null,
+      }
+    }
+
+    if (!discovered) {
+      throw new Error(
+        "No local OpenCode service found. Start OpenCode, or set a server URL in settings.",
+      )
+    }
+
+    return {
+      url: discovered.url,
+      headers: Service.headers(discovered) ?? {},
+      source: "auto",
+      version: null,
+    }
+  }
+
+  async client(): Promise<OpenCodeClient> {
+    const resolved = await this.resolve()
+    const key = `${resolved.url}|${resolved.headers.authorization ?? ""}`
+    if (this.clientCache?.key === key) return this.clientCache.client
+    const client = OpenCode.make({ baseUrl: resolved.url, headers: resolved.headers })
+    this.clientCache = { key, client, resolved }
+    return client
+  }
+
+  async health(): Promise<{
+    ok: boolean
+    url: string | null
+    version: string | null
+    source: "auto" | "manual" | null
+    error: string | null
+  }> {
+    try {
+      const resolved = await this.resolve(true)
+      const client = await this.client()
+      const info = await client.server.info()
+      return {
+        ok: true,
+        url: resolved.url,
+        version: info.version,
+        source: resolved.source,
+        error: null,
+      }
+    } catch (error) {
+      let url: string | null = null
+      let source: "auto" | "manual" | null = null
+      try {
+        const settings = this.settings()
+        url = settings.serverUrl
+        source = settings.serverUrl ? "manual" : null
+      } catch {
+        url = null
+      }
+      return { ok: false, url, version: null, source, error: formatError(error) }
+    }
+  }
+
+  async listModels(directory: string): Promise<ServerModel[]> {
+    const client = await this.client()
+    const [models, providers] = await Promise.all([
+      client.model.list({ location: { directory } }),
+      client.provider.list({ location: { directory } }).catch(() => null),
+    ])
+    const providerNames = new Map<string, string>()
+    for (const provider of providers?.data ?? []) {
+      providerNames.set(provider.id, provider.name)
+    }
+    return models.data
+      .filter((model) => model.enabled !== false && (model.type ?? "chat") === "chat")
+      .map((model) => {
+        const cost = model.cost?.[0]
+        const input = cost?.input ?? 0
+        const output = cost?.output ?? 0
+        return {
+          id: model.id,
+          name: model.name,
+          providerID: model.providerID,
+          providerName: providerNames.get(model.providerID) ?? model.providerID,
+          context: model.limit.context,
+          output: model.limit.output,
+          costInput: input,
+          costOutput: output,
+          free: input === 0 && output === 0,
+          status: model.status,
+          variants: [
+            ...new Set((model.variants ?? []).map((variant) => variant.id)),
+          ],
+        }
+      })
+      .sort((a, b) => {
+        if (a.providerID !== b.providerID) return a.providerID.localeCompare(b.providerID)
+        return a.name.localeCompare(b.name)
+      })
+  }
+
+  async listAgents(directory: string): Promise<ServerAgent[]> {
+    const client = await this.client()
+    const agents: AgentListOutput = await client.agent.list({
+      location: { directory },
+    })
+    return agents.data
+      .filter((agent) => !agent.hidden)
+      .map((agent) => ({
+        id: agent.id,
+        name: agent.name,
+        mode: agent.mode,
+        description: agent.description ?? "",
+        model: agent.model ? `${agent.model.providerID}/${agent.model.id}` : null,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async createSession(options: CreateSessionOptions): Promise<SessionInfo> {
+    const client = await this.client()
+    const permissions = options.readOnly
+      ? READONLY_PERMISSIONS
+      : [
+          ...(options.autoApprove ? AUTO_PERMISSIONS : MANUAL_PERMISSIONS),
+          {
+            action: "question",
+            resource: "*",
+            effect: options.allowQuestions ? ("allow" as const) : ("deny" as const),
+          },
+        ]
+    const base = {
+      title: options.title,
+      location: { directory: options.directory },
+      ...(options.model
+        ? {
+            model: {
+              id: options.model.id,
+              providerID: options.model.providerID,
+              ...(options.model.variant ? { variant: options.model.variant } : {}),
+            },
+          }
+        : {}),
+      permissions,
+    }
+    const agent = options.agent.trim()
+    if (agent) {
+      try {
+        return await client.session.create({ ...base, agent })
+      } catch (error) {
+        const message = formatError(error).toLowerCase()
+        if (!message.includes("agent")) throw error
+      }
+    }
+    return client.session.create(base)
+  }
+
+  private async latestIdleID(client: OpenCodeClient, sessionID: string): Promise<string | null> {
+    const messages = await client.message.list({ sessionID, order: "desc", limit: 40 })
+    return messages.data.find((message) => message.type === "idle")?.id ?? null
+  }
+
+  async runPrompt(options: RunPromptOptions): Promise<RunResult> {
+    const client = await this.client()
+    const beforeIdle = await this.latestIdleID(client, options.sessionID)
+    const baseline = sessionUsage(
+      await client.session.get({ sessionID: options.sessionID }).catch(() => null),
+    )
+    let lastLive = zeroSessionUsage()
+    const issuedAt = Date.now()
+    await client.session.prompt({
+      sessionID: options.sessionID,
+      text: options.text,
+      ...(options.files && options.files.length > 0 ? { files: options.files } : {}),
+    })
+
+    let consecutiveErrors = 0
+    for (;;) {
+      if (options.signal?.aborted) {
+        await this.interrupt(options.sessionID)
+        throw new CancelledError()
+      }
+      if (Date.now() - issuedAt > SESSION_TIMEOUT_MS) {
+        await this.interrupt(options.sessionID)
+        throw new Error("Session timed out after 60 minutes")
+      }
+
+      await sleep(POLL_MS)
+
+      try {
+        const permissions = await client.permission.list({ sessionID: options.sessionID })
+        if (permissions.length > 0) {
+          if (this.settings().autoApprove) {
+            for (const request of permissions) {
+              await client.permission
+                .reply({
+                  sessionID: options.sessionID,
+                  requestID: request.id,
+                  decision: "once",
+                })
+                .catch(() => undefined)
+            }
+          } else {
+            options.onPermissions?.(permissions)
+          }
+        }
+      } catch {
+        consecutiveErrors += 1
+      }
+
+      try {
+        const forms = await client.session.form.list({ sessionID: options.sessionID })
+        options.onInquiries?.(forms)
+      } catch {}
+
+      if (options.onUsage) {
+        const current = await client.session
+          .get({ sessionID: options.sessionID })
+          .catch(() => null)
+        if (current) {
+          const live = usageSince(sessionUsage(current), baseline)
+          if (!sameUsage(live, lastLive)) {
+            lastLive = live
+            options.onUsage(live)
+          }
+        }
+      }
+
+      try {
+        const messages = await client.message.list({
+          sessionID: options.sessionID,
+          order: "desc",
+          limit: 80,
+        })
+        consecutiveErrors = 0
+        const idle = messages.data.find(
+          (message) => message.type === "idle" && message.id !== beforeIdle,
+        )
+        if (idle && idle.type === "idle") {
+          const session = await client.session.get({ sessionID: options.sessionID }).catch(
+            () => null,
+          )
+          const assistant = messages.data
+            .filter(
+              (message): message is SessionMessageAssistant =>
+                message.type === "assistant" &&
+                (message.time.created ?? 0) >= issuedAt - 1500,
+            )
+            .sort((a, b) => (a.time.created ?? 0) - (b.time.created ?? 0))
+          const texts = assistant.map(assistantText).filter(Boolean)
+          const usage = session ? usageSince(sessionUsage(session), baseline) : lastLive
+          return {
+            outcome: idle.outcome,
+            error: idle.error ? formatError(idle.error) : null,
+            text: texts.join("\n\n"),
+            lastText: texts.at(-1) ?? "",
+            cost: usage.cost,
+            tokens: usage.tokens,
+          }
+        }
+      } catch {
+        consecutiveErrors += 1
+      }
+
+      if (consecutiveErrors >= 8) {
+        throw new Error("Lost contact with the OpenCode server while waiting for the session")
+      }
+    }
+  }
+
+  async replyPermission(
+    sessionID: string,
+    requestID: string,
+    decision: "once" | "always" | "reject",
+  ): Promise<void> {
+    const client = await this.client()
+    await client.permission.reply({ sessionID, requestID, decision })
+  }
+
+  async replyInquiry(sessionID: string, formID: string, answer: FormAnswer): Promise<void> {
+    const client = await this.client()
+    await client.session.form.reply({ sessionID, formID, answer })
+  }
+
+  async interrupt(sessionID: string): Promise<void> {
+    try {
+      const client = await this.client()
+      await client.session.interrupt({ sessionID })
+    } catch {
+      return
+    }
+  }
+
+  async transcript(sessionID: string): Promise<Transcript> {
+    const client = await this.client()
+    const response = await client.message.list({
+      sessionID,
+      order: "asc",
+      limit: MAX_TRANSCRIPT_MESSAGES,
+    })
+    const messages: TranscriptMessage[] = []
+    for (const message of response.data) {
+      if (message.type === "user") {
+        messages.push({
+          id: message.id,
+          role: "user",
+          at: message.time.created,
+          text: message.text,
+          reasoning: "",
+          tools: [],
+        })
+        continue
+      }
+      if (message.type === "assistant") {
+        const text = message.content
+          .filter((part) => part.type === "text")
+          .map((part) => (part.type === "text" ? part.text : ""))
+          .filter(Boolean)
+          .join("\n")
+        const reasoning = message.content
+          .filter((part) => part.type === "reasoning")
+          .map((part) => (part.type === "reasoning" ? part.text : ""))
+          .filter(Boolean)
+          .join("\n")
+        const tools = message.content
+          .filter((part) => part.type === "tool")
+          .map((part) => {
+            const tool = part.type === "tool" ? part : null
+            if (!tool) return null
+            const state = tool.state
+            let input: string | null = null
+            if ("input" in state && state.input) {
+              input =
+                typeof state.input === "string"
+                  ? state.input
+                  : JSON.stringify(state.input).slice(0, 4000)
+            }
+            return {
+              id: tool.id,
+              name: tool.name,
+              status: state.status,
+              input,
+              error: "error" in state ? formatError(state.error) : null,
+            }
+          })
+          .filter((tool) => tool !== null)
+        messages.push({
+          id: message.id,
+          role: "assistant",
+          at: message.time.created,
+          text,
+          reasoning,
+          tools,
+        })
+        continue
+      }
+      if (message.type === "system") {
+        messages.push({
+          id: message.id,
+          role: "system",
+          at: message.time.created,
+          text: "text" in message ? String(message.text) : "System message",
+          reasoning: "",
+          tools: [],
+        })
+      }
+    }
+    return { sessionID, messages }
+  }
+}

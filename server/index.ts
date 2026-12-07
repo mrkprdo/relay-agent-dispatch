@@ -1,0 +1,831 @@
+import express, { type NextFunction, type Request, type Response } from "express"
+import { readdir, stat } from "node:fs/promises"
+import { dirname, join, resolve } from "node:path"
+import { homedir } from "node:os"
+import { existsSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import type {
+  CreateTaskInput,
+  DirectoryEntry,
+  DirectoryListing,
+  FollowUpTaskInput,
+  InquiryAnswer,
+  RetryTaskInput,
+  TerminalShellId,
+  UpdateSettingsInput,
+  UpdateTaskInput,
+} from "../shared/types"
+import { Engines } from "./engine"
+import { fetchProject, projectGitStatus, pushCurrentBranch } from "./git"
+import { formatError, Runtime } from "./opencode"
+import { listTerminalShells, TerminalSessions } from "./terminal"
+import { addLog, DATA_DIR, DEFAULT_SETTINGS, Store } from "./store"
+import { TelegramBot } from "./telegram"
+import { isTelegramToken } from "../shared/telegram"
+import { MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES } from "../shared/types"
+import { normalizeEffort } from "../shared/effort"
+import {
+  formatBytes,
+  prepareAttachments,
+  removeAttachmentFile,
+  saveAttachments,
+} from "./attachments"
+
+const PORT = Number(process.env.PORT ?? 4310)
+const HOST = process.env.HOST ?? "127.0.0.1"
+const ROOT = fileURLToPath(new URL("..", import.meta.url))
+
+const store = await Store.load()
+const runtime = new Runtime(() => store.settings)
+const engines = new Engines(store, runtime)
+const telegram = new TelegramBot(store, engines)
+const terminals = new TerminalSessions()
+
+function terminalCwd(): string {
+  return store.settings.projectPath || homedir()
+}
+
+function fail(message: string, status = 400): never {
+  const error = new Error(message)
+  ;(error as Error & { status?: number }).status = status
+  throw error
+}
+
+function normalizeUserPath(input: string): string {
+  let value = input.trim()
+  if (!value) return homedir()
+  if (value === "~") value = homedir()
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    value = resolve(homedir(), value.slice(2))
+  }
+  if (process.platform === "win32" && /^[A-Za-z]:$/.test(value)) value += "\\"
+  return resolve(value)
+}
+
+async function listRoots(): Promise<DirectoryEntry[]> {
+  if (process.platform !== "win32") return [{ name: "/", path: "/" }]
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("")
+  const checks = await Promise.all(
+    letters.map(async (letter) => {
+      const path = `${letter}:\\`
+      try {
+        const info = await stat(path)
+        return info.isDirectory() ? { name: `${letter}:`, path } : null
+      } catch {
+        return null
+      }
+    }),
+  )
+  return checks.filter((entry): entry is DirectoryEntry => entry !== null)
+}
+
+async function listDirectories(input: string): Promise<DirectoryListing> {
+  const path = normalizeUserPath(input)
+  const info = await stat(path).catch(() => null)
+  if (!info) fail(`Directory not found: ${path}`, 404)
+  if (!info.isDirectory()) fail(`Not a directory: ${path}`, 400)
+  const entries = await readdir(path, { withFileTypes: true })
+  const directories = entries
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => ({
+      name: entry.name,
+      path: resolve(path, entry.name),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+  const parentPath = dirname(path)
+  return {
+    path,
+    parent: parentPath === path ? null : parentPath,
+    entries: directories,
+    roots: await listRoots(),
+  }
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number): number {
+  const number = typeof value === "number" ? value : Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.min(max, Math.max(min, Math.round(number)))
+}
+
+function text(value: unknown, max: number): string {
+  return typeof value === "string" ? value.trim().slice(0, max) : ""
+}
+
+function attachmentsInput(value: unknown) {
+  try {
+    return prepareAttachments(value)
+  } catch (error) {
+    fail(formatError(error))
+  }
+}
+
+function isBusy(): boolean {
+  return engines.anyBusy()
+}
+
+function validateSettings(input: UpdateSettingsInput): void {
+  if ((input.serverUrl !== undefined || input.serverPassword !== undefined) && isBusy()) {
+    fail("Wait for running jobs before changing the OpenCode connection", 409)
+  }
+  if (input.maxParallel !== undefined) {
+    const value = Number(input.maxParallel)
+    if (!Number.isFinite(value) || value < 1 || value > 8) {
+      fail("Max parallel must be between 1 and 8")
+    }
+  }
+  if (input.maxConcurrentJobs !== undefined) {
+    const value = Number(input.maxConcurrentJobs)
+    if (!Number.isFinite(value) || value < 1 || value > 8) {
+      fail("Max concurrent jobs must be between 1 and 8")
+    }
+  }
+  if (input.maxSubtasks !== undefined) {
+    const value = Number(input.maxSubtasks)
+    if (!Number.isFinite(value) || value < 1 || value > 12) {
+      fail("Max subtasks must be between 1 and 12")
+    }
+  }
+  if (
+    input.telegramChatIDs !== undefined &&
+    (!Array.isArray(input.telegramChatIDs) ||
+      input.telegramChatIDs.some((id) => typeof id !== "string"))
+  ) {
+    fail("Telegram chat IDs must be an array of strings")
+  }
+  if (
+    input.telegramToken !== undefined &&
+    input.telegramToken !== null &&
+    typeof input.telegramToken !== "string"
+  ) {
+    fail("Telegram bot token must be a string")
+  }
+  if (
+    typeof input.telegramToken === "string" &&
+    input.telegramToken.trim() &&
+    !isTelegramToken(input.telegramToken)
+  ) {
+    fail("Telegram bot token format looks invalid. Copy the token from @BotFather.")
+  }
+  if (
+    input.updateFeedType !== undefined &&
+    input.updateFeedType !== "local" &&
+    input.updateFeedType !== "remote"
+  ) {
+    fail("Update feed type must be local or remote")
+  }
+  if (input.updateFeedDir !== undefined && typeof input.updateFeedDir !== "string") {
+    fail("Update feed folder must be a string")
+  }
+  if (input.updateFeedUrl !== undefined) {
+    if (typeof input.updateFeedUrl !== "string") {
+      fail("Update feed URL must be a string")
+    }
+    const url = input.updateFeedUrl.trim()
+    if (url && !/^https?:\/\//i.test(url)) {
+      fail("Update feed URL must start with http:// or https://")
+    }
+  }
+}
+
+async function applySettings(input: UpdateSettingsInput): Promise<void> {
+  validateSettings(input)
+  let nextProject: string | undefined
+  if (input.projectPath !== undefined) {
+    if (!input.projectPath.trim()) {
+      nextProject = ""
+    } else {
+      const path = normalizeUserPath(input.projectPath)
+      const info = await stat(path).catch(() => null)
+      if (!info || !info.isDirectory()) fail(`Project directory not found: ${path}`)
+      nextProject = path
+    }
+  }
+
+  const previousUrl = store.settings.serverUrl
+  const previousPassword = store.settings.serverPassword
+
+  if (nextProject !== undefined) {
+    store.activateProject(nextProject)
+    if (nextProject) engines.engineFor(nextProject)
+  }
+
+  store.update((state) => {
+    const settings = state.settings
+    if (input.serverUrl !== undefined) {
+      const url = input.serverUrl?.trim().replace(/\/+$/, "")
+      settings.serverUrl = url || null
+    }
+    if (input.serverPassword !== undefined) {
+      settings.serverPassword = input.serverPassword?.trim() || null
+    }
+    if (input.maxParallel !== undefined) {
+      settings.maxParallel = clamp(input.maxParallel, 1, 8, settings.maxParallel)
+    }
+    if (input.maxConcurrentJobs !== undefined) {
+      settings.maxConcurrentJobs = clamp(
+        input.maxConcurrentJobs,
+        1,
+        8,
+        settings.maxConcurrentJobs,
+      )
+    }
+    if (input.maxSubtasks !== undefined) {
+      settings.maxSubtasks = clamp(input.maxSubtasks, 1, 12, settings.maxSubtasks)
+    }
+    if (input.harnessModel !== undefined) {
+      settings.harnessModel = input.harnessModel
+      if (input.harnessEffort === undefined) settings.harnessEffort = null
+    }
+    if (input.subagentModel !== undefined) {
+      settings.subagentModel = input.subagentModel
+      if (input.subagentEffort === undefined) settings.subagentEffort = null
+    }
+    if (input.harnessEffort !== undefined) {
+      settings.harnessEffort = settings.harnessModel
+        ? text(input.harnessEffort, 40) || null
+        : null
+    }
+    if (input.subagentEffort !== undefined) {
+      settings.subagentEffort = settings.subagentModel
+        ? text(input.subagentEffort, 40) || null
+        : null
+    }
+    if (input.harnessAgent !== undefined) {
+      settings.harnessAgent = text(input.harnessAgent, 80)
+    }
+    if (input.subagentAgent !== undefined) {
+      settings.subagentAgent = text(input.subagentAgent, 80)
+    }
+    if (input.autoApprove !== undefined) settings.autoApprove = input.autoApprove === true
+    if (input.autoRun !== undefined) settings.autoRun = input.autoRun === true
+    if (input.allowQuestions !== undefined) {
+      settings.allowQuestions = input.allowQuestions === true
+    }
+    if (input.verify !== undefined) settings.verify = input.verify === true
+    if (input.stopOnFailure !== undefined) {
+      settings.stopOnFailure = input.stopOnFailure === true
+    }
+    if (input.telegramToken !== undefined) {
+      settings.telegramToken = input.telegramToken?.trim() || null
+    }
+    if (input.telegramChatIDs !== undefined) {
+      settings.telegramChatIDs = [
+        ...new Set(
+          input.telegramChatIDs
+            .map((id) => String(id).trim())
+            .filter((id) => id.length > 0),
+        ),
+      ].slice(0, 20)
+    }
+    if (input.telegramNotify !== undefined) {
+      settings.telegramNotify = input.telegramNotify === true
+    }
+    if (input.updateFeedType !== undefined) {
+      settings.updateFeedType = input.updateFeedType === "remote" ? "remote" : "local"
+    }
+    if (input.updateFeedDir !== undefined) {
+      settings.updateFeedDir = text(input.updateFeedDir, 1000)
+    }
+    if (input.updateFeedUrl !== undefined) {
+      settings.updateFeedUrl = text(input.updateFeedUrl, 1000).replace(/\/+$/, "")
+    }
+  })
+
+  if (
+    store.settings.serverUrl !== previousUrl ||
+    store.settings.serverPassword !== previousPassword
+  ) {
+    runtime.invalidate()
+    await engines.refreshConnection()
+  }
+  engines.autoStartAll()
+  telegram.sync()
+}
+
+const app = express()
+app.use(express.json({ limit: "32mb" }))
+
+app.get("/api/state", (_req, res) => {
+  res.json(store.toPublic())
+})
+
+function activeProjectPath(): string {
+  const path = store.settings.projectPath
+  if (!path) fail("Choose a project first")
+  return path
+}
+
+app.get("/api/git/status", async (_req, res) => {
+  res.json(await projectGitStatus(activeProjectPath()))
+})
+
+app.post("/api/git/fetch", async (_req, res) => {
+  const path = activeProjectPath()
+  try {
+    await fetchProject(path)
+  } catch (error) {
+    fail(formatError(error), 409)
+  }
+  res.json(await projectGitStatus(path))
+})
+
+app.post("/api/git/push", async (_req, res) => {
+  const path = activeProjectPath()
+  if (engines.active?.isBusy) {
+    fail("Wait for running jobs to finish before pushing", 409)
+  }
+  let pushed: { branch: string; upstream: string }
+  try {
+    pushed = await pushCurrentBranch(path)
+  } catch (error) {
+    fail(formatError(error), 409)
+  }
+  res.json({ ...pushed, status: await projectGitStatus(path) })
+})
+
+const TERMINAL_SHELL_IDS: TerminalShellId[] = ["powershell", "cmd", "gitbash", "wsl"]
+
+app.get("/api/terminal/shells", async (_req, res) => {
+  res.json({
+    shells: await listTerminalShells(),
+    current: terminals.peek(terminalCwd())?.shellId ?? "powershell",
+  })
+})
+
+app.get("/api/terminal/events", (req, res) => {
+  const requested = req.query.shell
+  const shellId =
+    typeof requested === "string" &&
+    (TERMINAL_SHELL_IDS as string[]).includes(requested)
+      ? (requested as TerminalShellId)
+      : undefined
+  const session = terminals.sessionFor(terminalCwd(), shellId)
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  })
+  const send = (event: unknown): void => {
+    res.write(`data: ${JSON.stringify(event)}\n\n`)
+  }
+  send({
+    type: "replay",
+    data: session.history(),
+    cwd: session.cwd,
+    shell: session.shellLabel,
+    shellId: session.shellId,
+    running: session.running,
+  })
+  const unsubscribe = session.subscribe(send)
+  const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000)
+  req.on("close", () => {
+    clearInterval(heartbeat)
+    unsubscribe()
+  })
+})
+
+app.post("/api/terminal/input", (req, res) => {
+  const data = (req.body ?? {}) as { data?: unknown }
+  if (typeof data.data !== "string") fail("Terminal input must be text")
+  if (data.data.length > 64_000) fail("Terminal input is too large")
+  const session = terminals.sessionFor(terminalCwd())
+  if (!session.write(data.data)) fail("The terminal shell is not running", 409)
+  res.status(202).json({ ok: true })
+})
+
+app.post("/api/terminal/restart", (req, res) => {
+  const body = (req.body ?? {}) as { shell?: unknown }
+  let shellId: TerminalShellId | undefined
+  if (body.shell !== undefined) {
+    if (
+      typeof body.shell !== "string" ||
+      !(TERMINAL_SHELL_IDS as string[]).includes(body.shell)
+    ) {
+      fail("Unknown terminal shell")
+    }
+    shellId = body.shell as TerminalShellId
+  }
+  const cwd = terminalCwd()
+  const existing = terminals.peek(cwd)
+  if (existing) {
+    existing.restart(cwd, shellId)
+  } else {
+    terminals.sessionFor(cwd, shellId)
+  }
+  res.json({ ok: true })
+})
+
+app.get("/api/events", (req, res) => {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+  })
+  const send = (state: unknown): void => {
+    res.write(`data: ${JSON.stringify(state)}\n\n`)
+  }
+  send(store.toPublic())
+  const unsubscribe = store.subscribe(send)
+  const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000)
+  req.on("close", () => {
+    clearInterval(heartbeat)
+    unsubscribe()
+  })
+})
+
+app.put("/api/settings", async (req, res) => {
+  await applySettings(req.body as UpdateSettingsInput)
+  res.json(store.toPublic())
+})
+
+app.post("/api/settings/reset", async (_req, res) => {
+  if (isBusy()) fail("Wait for the running job before resetting settings", 409)
+  store.activateProject("")
+  store.update((state) => {
+    state.settings = { ...DEFAULT_SETTINGS }
+  })
+  runtime.invalidate()
+  await engines.refreshConnection()
+  engines.autoStartAll()
+  telegram.start()
+  res.json(store.toPublic())
+})
+
+app.post("/api/telegram/test", async (req, res) => {
+  const body = (req.body ?? {}) as {
+    token?: unknown
+    chatIDs?: unknown
+    send?: unknown
+  }
+  const token = typeof body.token === "string" ? body.token.trim() : undefined
+  const chatIDs = Array.isArray(body.chatIDs)
+    ? body.chatIDs
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+    : undefined
+  res.json(
+    await telegram.test({
+      token: token || undefined,
+      chatIDs,
+      send: body.send === true,
+    }),
+  )
+})
+
+app.get("/api/fs", async (req, res) => {
+  const path = typeof req.query.path === "string" ? req.query.path : ""
+  res.json(await listDirectories(path))
+})
+
+app.get("/api/opencode/health", async (_req, res) => {
+  await engines.refreshConnection()
+  engines.autoStartAll()
+  res.json(store.toPublic().connection)
+})
+
+app.post("/api/opencode/test", async (req, res) => {
+  const body = req.body as {
+    serverUrl?: string | null
+    serverPassword?: string
+  }
+  const serverUrl = body.serverUrl?.trim().replace(/\/+$/, "") || null
+  const password =
+    body.serverPassword !== undefined
+      ? body.serverPassword.trim() || null
+      : serverUrl === store.settings.serverUrl
+        ? store.settings.serverPassword
+        : null
+  const probe = new Runtime(() => ({
+    ...store.settings,
+    serverUrl,
+    serverPassword: password,
+  }))
+  const health = await probe.health()
+  res.json({
+    ok: health.ok,
+    url: health.url,
+    version: health.version,
+    source: health.source,
+    error: health.error,
+    checkedAt: Date.now(),
+  })
+})
+
+app.get("/api/opencode/models", async (_req, res) => {
+  const path = store.settings.projectPath
+  if (!path) fail("Set a project directory first")
+  res.json(await runtime.listModels(path))
+})
+
+app.get("/api/opencode/agents", async (_req, res) => {
+  const path = store.settings.projectPath
+  if (!path) fail("Set a project directory first")
+  res.json(await runtime.listAgents(path))
+})
+
+app.post("/api/tasks", async (req, res) => {
+  const body = req.body as CreateTaskInput
+  const brief = text(body.brief, 20000)
+  const title = text(body.title, 120) || brief.split(/\r?\n/)[0]?.slice(0, 120) || ""
+  if (!brief) fail("A job brief is required")
+  if (!title) fail("A job title is required")
+  const attachments = attachmentsInput(body.attachments)
+  const engine = engines.requireActive()
+  const effort = normalizeEffort(body.effort)
+  const task =
+    body.startNow === true
+      ? await engine.createTaskNow(title, brief, effort, body.quickShot === true, attachments)
+      : await engine.createQueuedTask(title, brief, effort, body.quickShot === true, attachments)
+  res.status(201).json({ state: store.toPublic(), taskID: task.id })
+})
+
+app.patch("/api/tasks/:taskID", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (task.status !== "queued") fail("Only queued jobs can be edited", 409)
+  const body = req.body as UpdateTaskInput
+  const prepared = attachmentsInput(body.attachments)
+  const removeIDs: string[] = []
+  if (body.removeAttachmentIDs !== undefined) {
+    if (
+      !Array.isArray(body.removeAttachmentIDs) ||
+      body.removeAttachmentIDs.some((id) => typeof id !== "string")
+    ) {
+      fail("removeAttachmentIDs must be an array of strings")
+    }
+    for (const id of body.removeAttachmentIDs as string[]) {
+      if (!task.attachments.some((attachment) => attachment.id === id)) {
+        fail("Attachment not found", 404)
+      }
+      if (!removeIDs.includes(id)) removeIDs.push(id)
+    }
+  }
+  const kept = task.attachments.filter((attachment) => !removeIDs.includes(attachment.id))
+  if (kept.length + prepared.length > MAX_ATTACHMENTS) {
+    fail(`Attach at most ${MAX_ATTACHMENTS} files`)
+  }
+  const totalBytes =
+    kept.reduce((sum, attachment) => sum + attachment.size, 0) +
+    prepared.reduce((sum, attachment) => sum + attachment.meta.size, 0)
+  if (totalBytes > MAX_TOTAL_ATTACHMENT_BYTES) {
+    fail(`Attachments total more than ${formatBytes(MAX_TOTAL_ATTACHMENT_BYTES)}; remove some files`)
+  }
+  let nextTitle: string | undefined
+  if (body.title !== undefined) {
+    nextTitle = text(body.title, 120)
+    if (!nextTitle) fail("A job title is required")
+  }
+  let nextBrief: string | undefined
+  if (body.brief !== undefined) {
+    nextBrief = text(body.brief, 20000)
+    if (!nextBrief) fail("A job brief is required")
+  }
+  await saveAttachments(task.id, prepared)
+  if (nextTitle !== undefined) task.title = nextTitle
+  if (nextBrief !== undefined) task.brief = nextBrief
+  if (body.attachments !== undefined || removeIDs.length > 0) {
+    task.attachments = [...kept, ...prepared.map((attachment) => attachment.meta)]
+  }
+  if (body.effort !== undefined) {
+    task.effort = normalizeEffort(body.effort)
+  }
+  if (body.quickShot !== undefined) {
+    task.quickShot = body.quickShot === true
+  }
+  addLog(task, "info", "Job edited")
+  store.update(() => undefined)
+  await Promise.allSettled(removeIDs.map((id) => removeAttachmentFile(task.id, id)))
+  res.json(store.toPublic())
+})
+
+app.delete("/api/tasks/:taskID", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { engine, task } = found
+  if (task.status === "planning" || task.status === "running" || task.status === "reviewing") {
+    fail("Cancel the running job before removing it", 409)
+  }
+  await engine.deleteTask(task.id)
+  res.json(store.toPublic())
+})
+
+app.post("/api/tasks/reorder", (req, res) => {
+  const ids = (req.body as { ids?: unknown }).ids
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+    fail("Expected an array of job ids")
+  }
+  engines.requireActive().reorderTasks(ids as string[])
+  res.json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/run", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  await found.engine.queueTaskNow(req.params.taskID)
+  res.status(202).json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/retry", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const body = (req.body ?? {}) as RetryTaskInput
+  const worktree = body.worktree === "continue" ? "continue" : "new"
+  await found.engine.retryTask(
+    req.params.taskID,
+    body.startNow === true,
+    worktree,
+    body.continueSessions === true,
+  )
+  res.status(202).json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/follow-up", async (req, res) => {
+  const body = (req.body ?? {}) as FollowUpTaskInput
+  if (typeof body.sessionID !== "string" || !body.sessionID.trim()) {
+    fail("sessionID is required")
+  }
+  const prompt = text(body.text, 20000)
+  if (!prompt) fail("A follow-up message is required")
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const attachments = attachmentsInput(body.attachments)
+  await found.engine.followUpTask(req.params.taskID, body.sessionID.trim(), prompt, {
+    quickShot: body.quickShot === true,
+    attachments,
+  })
+  res.status(202).json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/cancel", (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  found.engine.cancelTask(req.params.taskID)
+  res.json(store.toPublic())
+})
+
+app.post("/api/runner/start", (_req, res) => {
+  const engine = engines.requireActive()
+  void engine.startQueue()
+  res.status(202).json(store.toPublic())
+})
+
+app.post("/api/runner/pause", (_req, res) => {
+  const engine = engines.active
+  if (!engine) fail("Set a project directory first")
+  engine.pauseQueue()
+  res.json(store.toPublic())
+})
+
+app.post("/api/project/rescan", async (_req, res) => {
+  await engines.requireActive().rescanProject()
+  res.status(202).json(store.toPublic())
+})
+
+app.delete("/api/projects", async (req, res) => {
+  const path = typeof req.query.path === "string" ? req.query.path.trim() : ""
+  if (!path) fail("Project path is required")
+  if (!store.record(path)) fail("Project not found", 404)
+  const removed = await engines.removeProject(path)
+  if (!removed) fail("Stop this project's running jobs before removing it", 409)
+  terminals.remove(path)
+  res.json(store.toPublic())
+})
+
+app.get("/api/sessions/:sessionID/transcript", async (req, res) => {
+  res.json(await runtime.transcript(req.params.sessionID))
+})
+
+app.post("/api/permissions/:requestID/reply", async (req, res) => {
+  const body = req.body as {
+    sessionID?: string
+    decision?: "once" | "always" | "reject"
+  }
+  if (!body.sessionID) fail("sessionID is required")
+  if (!body.decision || !["once", "always", "reject"].includes(body.decision)) {
+    fail("decision must be once, always, or reject")
+  }
+  const engine = engines.primary()
+  if (!engine) fail("Set a project directory first")
+  await engine.replyPermission(body.sessionID, req.params.requestID, body.decision)
+  res.json(store.toPublic())
+})
+
+app.post("/api/inquiries/:inquiryID/reply", async (req, res) => {
+  const body = req.body as {
+    sessionID?: string
+    answer?: Record<string, unknown>
+  }
+  if (!body.sessionID) fail("sessionID is required")
+  if (!body.answer || typeof body.answer !== "object" || Array.isArray(body.answer)) {
+    fail("answer must be an object keyed by field")
+  }
+  const answer: InquiryAnswer = {}
+  for (const [key, value] of Object.entries(body.answer)) {
+    if (
+      typeof value === "string" ||
+      typeof value === "boolean" ||
+      (typeof value === "number" && Number.isFinite(value))
+    ) {
+      answer[key] = value
+      continue
+    }
+    if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+      answer[key] = value
+      continue
+    }
+    fail(`Invalid answer for field "${key}"`)
+  }
+  const inquiry = store.state.pendingInquiries.find(
+    (item) => item.id === req.params.inquiryID && item.sessionID === body.sessionID,
+  )
+  const found = inquiry ? engines.findTask(inquiry.taskID) : null
+  if (!found) fail("This question is no longer pending", 404)
+  await found.engine.replyInquiry(body.sessionID, req.params.inquiryID, answer)
+  res.json(store.toPublic())
+})
+
+app.post("/api/shutdown", (req, res) => {
+  const ip = req.ip ?? ""
+  const loopback = ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1"
+  if (!loopback) {
+    res.status(403).json({ error: "Shutdown is only available from this machine" })
+    return
+  }
+  res.status(202).json({ ok: true })
+  setTimeout(() => void shutdown("shutdown"), 25)
+})
+
+app.use("/api", (_req, res) => {
+  res.status(404).json({ error: "API route not found" })
+})
+
+const defaultUpdatesDir = process.env.RELAY_UPDATE_DIR
+  ? resolve(process.env.RELAY_UPDATE_DIR)
+  : join(DATA_DIR, "updates")
+app.use("/updates", (req, res, next) => {
+  const configured = store.settings.updateFeedDir.trim()
+  const dir = configured ? resolve(configured) : defaultUpdatesDir
+  express.static(dir, { fallthrough: false })(req, res, next)
+})
+
+const clientDist = process.env.RELAY_CLIENT_DIR
+  ? resolve(process.env.RELAY_CLIENT_DIR)
+  : join(ROOT, "dist", "client")
+if (existsSync(clientDist)) {
+  app.use(express.static(clientDist))
+  app.use((req, res, next) => {
+    if (req.method !== "GET") return next()
+    res.sendFile(join(clientDist, "index.html"))
+  })
+}
+
+app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const status =
+    error && typeof error === "object" && "status" in error
+      ? Number((error as { status?: number }).status) || 500
+      : 500
+  const message = formatError(error)
+  if (status >= 500) console.error(error)
+  res.status(status).json({ error: message })
+})
+
+telegram.start()
+await engines.start()
+
+const server = app.listen(PORT, HOST, () => {
+  console.log(`Relay server listening on http://${HOST}:${PORT}`)
+  console.log(
+    store.settings.projectPath
+      ? `Project: ${store.settings.projectPath}`
+      : "No project selected yet",
+  )
+})
+
+server.on("error", (error) => {
+  console.error(`Could not start Relay on ${HOST}:${PORT}: ${formatError(error)}`)
+  process.exit(1)
+})
+
+let shuttingDown = false
+
+async function shutdown(signal: string): Promise<void> {
+  if (shuttingDown) return
+  shuttingDown = true
+  console.log(`\n${signal} received, shutting down`)
+  terminals.disposeAll()
+  telegram.shutdown()
+  server.close()
+  await engines.shutdown()
+  process.exit(0)
+}
+
+process.on("exit", () => terminals.terminateAll())
+
+process.on("SIGINT", () => void shutdown("SIGINT"))
+process.on("SIGTERM", () => void shutdown("SIGTERM"))
+

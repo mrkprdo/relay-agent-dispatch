@@ -1,0 +1,501 @@
+export type TaskStatus =
+  | "queued"
+  | "planning"
+  | "running"
+  | "reviewing"
+  | "done"
+  | "failed"
+  | "cancelled"
+
+export type SubtaskStatus =
+  | "pending"
+  | "running"
+  | "done"
+  | "failed"
+  | "blocked"
+  | "cancelled"
+
+export type VerificationStatus =
+  | "skipped"
+  | "pending"
+  | "running"
+  | "passed"
+  | "failed"
+
+export interface ModelChoice {
+  providerID: string
+  id: string
+  variant?: string
+  label?: string
+}
+
+export type UpdateFeedType = "local" | "remote"
+
+export interface Settings {
+  updateFeedType: UpdateFeedType
+  updateFeedDir: string
+  updateFeedUrl: string
+  serverUrl: string | null
+  serverPassword: string | null
+  projectPath: string
+  maxParallel: number
+  maxConcurrentJobs: number
+  maxSubtasks: number
+  harnessModel: ModelChoice | null
+  subagentModel: ModelChoice | null
+  harnessEffort: string | null
+  subagentEffort: string | null
+  harnessAgent: string
+  subagentAgent: string
+  autoApprove: boolean
+  autoRun: boolean
+  allowQuestions: boolean
+  verify: boolean
+  stopOnFailure: boolean
+  telegramToken: string | null
+  telegramChatIDs: string[]
+  telegramNotify: boolean
+}
+
+export interface PublicSettings
+  extends Omit<Settings, "serverPassword" | "telegramToken"> {
+  hasPassword: boolean
+  hasTelegramToken: boolean
+}
+
+export interface TelegramStatus {
+  enabled: boolean
+  running: boolean
+  botUsername: string | null
+  lastError: string | null
+  updatedAt: number | null
+}
+
+export interface TelegramTestResult {
+  ok: boolean
+  botUsername: string | null
+  sent: number
+  error: string | null
+}
+
+export interface PlanSubtask {
+  id: string
+  title: string
+  instructions: string
+  acceptance: string
+  files: string[]
+  dependsOn: string[]
+}
+
+export interface TaskPlan {
+  task: string
+  context: string
+  subtasks: PlanSubtask[]
+  verify: string | null
+}
+
+export interface TaskEffort {
+  harness?: string | null
+  subagent?: string | null
+}
+
+export interface TokenUsage {
+  input: number
+  output: number
+  reasoning: number
+  cacheRead: number
+  cacheWrite: number
+}
+
+export interface SessionUsage {
+  cost: number
+  tokens: TokenUsage
+}
+
+export interface Subtask extends PlanSubtask {
+  status: SubtaskStatus
+  sessionID: string | null
+  result: string | null
+  error: string | null
+  cost: number
+  tokens: TokenUsage
+  startedAt: number | null
+  finishedAt: number | null
+}
+
+export interface Verification {
+  status: VerificationStatus
+  sessionID: string | null
+  summary: string | null
+  error: string | null
+  cost: number
+  tokens: TokenUsage
+  startedAt: number | null
+  finishedAt: number | null
+}
+
+export type FollowUpStatus = "running" | "done" | "failed"
+
+export const MAX_ATTACHMENTS = 10
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+export const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024
+
+export interface TaskAttachment {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
+export interface AttachmentInput {
+  name: string
+  mime: string
+  data: string
+}
+
+export interface FollowUp {
+  id: string
+  at: number
+  sessionID: string
+  source: string
+  text: string
+  attachments?: TaskAttachment[]
+  quickShot?: boolean
+  status: FollowUpStatus
+  result: string | null
+  error: string | null
+  cost: number
+  tokens: TokenUsage
+  startedAt: number
+  finishedAt: number | null
+}
+
+export type LogLevel = "info" | "success" | "warn" | "error"
+
+export interface LogEntry {
+  id: string
+  at: number
+  level: LogLevel
+  message: string
+  sessionID?: string
+}
+
+export type WorktreeStatus = "active" | "ready" | "merged" | "failed"
+
+export type WorktreeMode = "new" | "continue"
+
+export interface TaskWorktree {
+  repoRoot: string
+  path: string
+  workspace: string
+  branch: string
+  baseBranch: string
+  status: WorktreeStatus
+  error: string | null
+  warning: string | null
+}
+
+export interface GitChange {
+  status: string
+  path: string
+}
+
+export interface GitStatus {
+  repoRoot: string
+  branch: string | null
+  detached: boolean
+  upstream: string | null
+  ahead: number
+  behind: number
+  changeCount: number
+  changes: GitChange[]
+  remoteUrl: string | null
+  error: string | null
+  checkedAt: number
+}
+
+export interface GitPushResult {
+  branch: string
+  upstream: string
+  status: GitStatus
+}
+
+export interface Task {
+  id: string
+  seq: number
+  title: string
+  brief: string
+  attachments: TaskAttachment[]
+  effort: TaskEffort
+  quickShot?: boolean
+  status: TaskStatus
+  createdAt: number
+  startedAt: number | null
+  finishedAt: number | null
+  harnessSessionID: string | null
+  worktree: TaskWorktree | null
+  worktreeMode?: WorktreeMode
+  continueSessions?: boolean
+  plan: TaskPlan | null
+  subtasks: Subtask[]
+  followUps: FollowUp[]
+  verification: Verification
+  summary: string | null
+  error: string | null
+  logs: LogEntry[]
+  cost: number
+  tokens: TokenUsage
+  harnessUsage?: SessionUsage
+  reconUsage?: SessionUsage
+}
+
+export interface ProjectContext {
+  path: string
+  brief: string
+  scannedAt: number
+  reconSessionID: string | null
+  scanning: boolean
+  error: string | null
+}
+
+export interface RunnerState {
+  running: boolean
+  currentTaskID: string | null
+  paused: boolean
+}
+
+export interface PendingPermission {
+  id: string
+  sessionID: string
+  taskID: string | null
+  action: string
+  resources: string[]
+  message: string | null
+  at: number
+}
+
+export type InquiryFieldType =
+  | "string"
+  | "number"
+  | "integer"
+  | "boolean"
+  | "multiselect"
+  | "external"
+
+export interface InquiryOption {
+  value: string
+  label: string
+  description: string | null
+}
+
+export interface InquiryCondition {
+  key: string
+  op: "eq" | "neq"
+  value: string | number | boolean
+}
+
+export interface InquiryField {
+  key: string
+  title: string
+  description: string | null
+  type: InquiryFieldType
+  required: boolean
+  hidden: boolean
+  when: InquiryCondition[]
+  options: InquiryOption[]
+  custom: boolean
+  placeholder: string | null
+  format: string | null
+  min: number | null
+  max: number | null
+  minLength: number | null
+  maxLength: number | null
+  minItems: number | null
+  maxItems: number | null
+  url: string | null
+  defaultValue: string | number | boolean | string[] | null
+}
+
+export interface PendingInquiry {
+  id: string
+  sessionID: string
+  taskID: string
+  source: string
+  title: string
+  fields: InquiryField[]
+  at: number
+}
+
+export type InquiryAnswer = Record<string, string | number | boolean | string[]>
+
+export interface ConnectionStatus {
+  ok: boolean
+  url: string | null
+  version: string | null
+  source: "auto" | "manual" | null
+  error: string | null
+  checkedAt: number | null
+}
+
+export interface ProjectSummary {
+  path: string
+  taskCount: number
+  queued: number
+  active: number
+  done: number
+  failed: number
+  pendingPermissions: number
+  pendingInquiries: number
+  paused: boolean
+  scannedAt: number | null
+  lastActiveAt: number
+  isActive: boolean
+}
+
+export interface AppState {
+  settings: PublicSettings
+  tasks: Task[]
+  project: ProjectContext | null
+  projects: ProjectSummary[]
+  runner: RunnerState
+  pendingPermissions: PendingPermission[]
+  pendingInquiries: PendingInquiry[]
+  connection: ConnectionStatus
+  telegram: TelegramStatus
+  revision: number
+}
+
+export interface ServerModel {
+  id: string
+  name: string
+  providerID: string
+  providerName: string
+  context: number
+  output: number
+  costInput: number
+  costOutput: number
+  free: boolean
+  status: string
+  variants: string[]
+}
+
+export interface ServerAgent {
+  id: string
+  name: string
+  mode: string
+  description: string
+  model: string | null
+}
+
+export interface TranscriptTool {
+  id: string
+  name: string
+  status: string
+  input: string | null
+  error: string | null
+}
+
+export interface TranscriptMessage {
+  id: string
+  role: "user" | "assistant" | "system"
+  at: number
+  text: string
+  reasoning: string
+  tools: TranscriptTool[]
+}
+
+export interface Transcript {
+  sessionID: string
+  messages: TranscriptMessage[]
+}
+
+export interface DirectoryEntry {
+  name: string
+  path: string
+}
+
+export interface DirectoryListing {
+  path: string
+  parent: string | null
+  entries: DirectoryEntry[]
+  roots: DirectoryEntry[]
+}
+
+export interface CreateTaskInput {
+  title: string
+  brief: string
+  attachments?: AttachmentInput[]
+  startNow?: boolean
+  effort?: TaskEffort
+  quickShot?: boolean
+}
+
+export interface FollowUpTaskInput {
+  sessionID: string
+  text: string
+  attachments?: AttachmentInput[]
+  quickShot?: boolean
+}
+
+export interface RetryTaskInput {
+  startNow?: boolean
+  worktree?: WorktreeMode
+  continueSessions?: boolean
+}
+
+export interface UpdateTaskInput {
+  title?: string
+  brief?: string
+  attachments?: AttachmentInput[]
+  removeAttachmentIDs?: string[]
+  effort?: TaskEffort
+  quickShot?: boolean
+}
+
+export type TerminalShellId = "powershell" | "cmd" | "gitbash" | "wsl"
+
+export interface TerminalShellInfo {
+  id: TerminalShellId
+  label: string
+  available: boolean
+  detail: string | null
+}
+
+export type TerminalServerEvent =
+  | {
+      type: "replay"
+      data: string
+      cwd: string
+      shell: string
+      shellId: TerminalShellId
+      running: boolean
+    }
+  | { type: "output"; data: string }
+  | { type: "started"; cwd: string; shell: string; shellId: TerminalShellId }
+  | { type: "exit"; code: number | null }
+
+export interface UpdateSettingsInput {
+  updateFeedType?: UpdateFeedType
+  updateFeedDir?: string
+  updateFeedUrl?: string
+  serverUrl?: string | null
+  serverPassword?: string | null
+  projectPath?: string
+  maxParallel?: number
+  maxConcurrentJobs?: number
+  maxSubtasks?: number
+  harnessModel?: ModelChoice | null
+  subagentModel?: ModelChoice | null
+  harnessEffort?: string | null
+  subagentEffort?: string | null
+  harnessAgent?: string
+  subagentAgent?: string
+  autoApprove?: boolean
+  autoRun?: boolean
+  allowQuestions?: boolean
+  verify?: boolean
+  stopOnFailure?: boolean
+  telegramToken?: string | null
+  telegramChatIDs?: string[]
+  telegramNotify?: boolean
+}

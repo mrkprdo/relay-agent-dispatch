@@ -1,0 +1,639 @@
+import { realpathSync } from "node:fs"
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { randomUUID } from "node:crypto"
+import { join, resolve } from "node:path"
+import { fileURLToPath } from "node:url"
+import type {
+  AppState,
+  LogEntry,
+  LogLevel,
+  ProjectContext,
+  ProjectSummary,
+  PublicSettings,
+  RunnerState,
+  Settings,
+  Task,
+  TaskAttachment,
+  TaskEffort,
+  TaskWorktree,
+  TelegramStatus,
+} from "../shared/types"
+import { normalizeEffort } from "../shared/effort"
+import {
+  normalizeSessionUsage,
+  normalizeTokenUsage,
+  zeroTokenUsage,
+} from "../shared/usage"
+
+export interface ProjectRecord {
+  path: string
+  tasks: Task[]
+  project: ProjectContext | null
+  runner: RunnerState
+  lastActiveAt: number
+}
+
+export interface InternalState {
+  settings: Settings
+  projects: Record<string, ProjectRecord>
+  pendingPermissions: AppState["pendingPermissions"]
+  pendingInquiries: AppState["pendingInquiries"]
+  connection: AppState["connection"]
+  telegram: TelegramStatus
+  orphanedSessionIDs: string[]
+  revision: number
+}
+
+function newTelegramStatus(): TelegramStatus {
+  return {
+    enabled: false,
+    running: false,
+    botUsername: null,
+    lastError: null,
+    updatedAt: null,
+  }
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  updateFeedType: "local",
+  updateFeedDir: "",
+  updateFeedUrl: "",
+  serverUrl: null,
+  serverPassword: null,
+  projectPath: "",
+  maxParallel: 3,
+  maxConcurrentJobs: 3,
+  maxSubtasks: 6,
+  harnessModel: null,
+  subagentModel: null,
+  harnessEffort: null,
+  subagentEffort: null,
+  harnessAgent: "plan",
+  subagentAgent: "build",
+  autoApprove: true,
+  autoRun: true,
+  allowQuestions: false,
+  verify: true,
+  stopOnFailure: false,
+  telegramToken: null,
+  telegramChatIDs: [],
+  telegramNotify: true,
+}
+
+const ROOT = fileURLToPath(new URL("..", import.meta.url))
+export const DATA_DIR = resolve(process.env.RELAY_DATA_DIR ?? join(ROOT, "data"))
+const STATE_FILE = join(DATA_DIR, "state.json")
+
+export function newID(prefix: string): string {
+  return `${prefix}_${randomUUID().replaceAll("-", "").slice(0, 14)}`
+}
+
+export function projectKey(path: string): string {
+  if (!path) return ""
+  let canonical = resolve(path)
+  try {
+    canonical = realpathSync.native(path)
+  } catch {
+    canonical = resolve(path)
+  }
+  return process.platform === "win32" ? canonical.toLowerCase() : canonical
+}
+
+function newRunner(): RunnerState {
+  return { running: false, currentTaskID: null, paused: false }
+}
+
+function createProjectRecord(
+  path: string,
+  tasks: Task[] = [],
+  project: ProjectContext | null = null,
+): ProjectRecord {
+  return {
+    path,
+    tasks,
+    project,
+    runner: newRunner(),
+    lastActiveAt: Date.now(),
+  }
+}
+
+function summarizeProject(
+  record: ProjectRecord,
+  pendingPermissions: AppState["pendingPermissions"],
+  pendingInquiries: AppState["pendingInquiries"],
+  isActive: boolean,
+): ProjectSummary {
+  const taskIDs = new Set(record.tasks.map((task) => task.id))
+  return {
+    path: record.path,
+    taskCount: record.tasks.length,
+    queued: record.tasks.filter((task) => task.status === "queued").length,
+    active: record.tasks.filter((task) =>
+      ["planning", "running", "reviewing"].includes(task.status),
+    ).length,
+    done: record.tasks.filter((task) => task.status === "done").length,
+    failed: record.tasks.filter((task) => task.status === "failed").length,
+    pendingPermissions: pendingPermissions.filter(
+      (item) => item.taskID !== null && taskIDs.has(item.taskID),
+    ).length,
+    pendingInquiries: pendingInquiries.filter((item) => taskIDs.has(item.taskID)).length,
+    paused: record.runner.paused,
+    scannedAt: record.project?.brief ? record.project.scannedAt : null,
+    lastActiveAt: record.lastActiveAt,
+    isActive,
+  }
+}
+
+export function createTask(
+  seq: number,
+  title: string,
+  brief: string,
+  effort: TaskEffort = {},
+  quickShot = false,
+  attachments: TaskAttachment[] = [],
+): Task {
+  return {
+    id: newID("tsk"),
+    seq,
+    title,
+    brief,
+    attachments,
+    effort: normalizeEffort(effort),
+    quickShot: quickShot === true,
+    status: "queued",
+    createdAt: Date.now(),
+    startedAt: null,
+    finishedAt: null,
+    harnessSessionID: null,
+    worktree: null,
+    plan: null,
+    subtasks: [],
+    followUps: [],
+    verification: {
+      status: "skipped",
+      sessionID: null,
+      summary: null,
+      error: null,
+      cost: 0,
+      tokens: zeroTokenUsage(),
+      startedAt: null,
+      finishedAt: null,
+    },
+    summary: null,
+    error: null,
+    logs: [],
+    cost: 0,
+    tokens: zeroTokenUsage(),
+  }
+}
+
+export function addLog(
+  task: Task,
+  level: LogLevel,
+  message: string,
+  sessionID?: string,
+): LogEntry {
+  const entry: LogEntry = {
+    id: newID("log"),
+    at: Date.now(),
+    level,
+    message,
+    ...(sessionID ? { sessionID } : {}),
+  }
+  task.logs.push(entry)
+  if (task.logs.length > 400) task.logs.splice(0, task.logs.length - 400)
+  return entry
+}
+
+function publicSettings(settings: Settings): PublicSettings {
+  const { serverPassword, telegramToken, ...rest } = settings
+  return {
+    ...rest,
+    hasPassword: Boolean(serverPassword),
+    hasTelegramToken: Boolean(telegramToken),
+  }
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === "number" ? value : Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n)))
+}
+
+function normalizeSettings(raw: Partial<Settings> | undefined): Settings {
+  const base = { ...DEFAULT_SETTINGS, ...raw }
+  const harnessEffort =
+    typeof base.harnessEffort === "string" && base.harnessEffort.trim()
+      ? base.harnessEffort.trim().slice(0, 40)
+      : (base.harnessModel?.variant ?? null)
+  const subagentEffort =
+    typeof base.subagentEffort === "string" && base.subagentEffort.trim()
+      ? base.subagentEffort.trim().slice(0, 40)
+      : (base.subagentModel?.variant ?? null)
+  return {
+    ...base,
+    updateFeedType: base.updateFeedType === "remote" ? "remote" : "local",
+    updateFeedDir:
+      typeof base.updateFeedDir === "string" ? base.updateFeedDir.trim().slice(0, 1000) : "",
+    updateFeedUrl:
+      typeof base.updateFeedUrl === "string"
+        ? base.updateFeedUrl.trim().replace(/\/+$/, "").slice(0, 1000)
+        : "",
+    serverUrl: base.serverUrl ? String(base.serverUrl).replace(/\/+$/, "") : null,
+    serverPassword: base.serverPassword ? String(base.serverPassword) : null,
+    projectPath: typeof base.projectPath === "string" ? base.projectPath : "",
+    maxParallel: clampInt(base.maxParallel, 1, 8, DEFAULT_SETTINGS.maxParallel),
+    maxConcurrentJobs: clampInt(
+      base.maxConcurrentJobs,
+      1,
+      8,
+      DEFAULT_SETTINGS.maxConcurrentJobs,
+    ),
+    maxSubtasks: clampInt(base.maxSubtasks, 1, 12, DEFAULT_SETTINGS.maxSubtasks),
+    harnessAgent: String(base.harnessAgent ?? ""),
+    subagentAgent: String(base.subagentAgent ?? ""),
+    autoApprove: base.autoApprove !== false,
+    autoRun: base.autoRun !== false,
+    allowQuestions: base.allowQuestions === true,
+    verify: base.verify !== false,
+    stopOnFailure: base.stopOnFailure === true,
+    harnessModel: base.harnessModel ?? null,
+    subagentModel: base.subagentModel ?? null,
+    harnessEffort: base.harnessModel ? harnessEffort : null,
+    subagentEffort: base.subagentModel ? subagentEffort : null,
+    telegramToken: base.telegramToken ? String(base.telegramToken).trim() || null : null,
+    telegramChatIDs: Array.isArray(base.telegramChatIDs)
+      ? [
+          ...new Set(
+            base.telegramChatIDs
+              .map((id) => String(id).trim())
+              .filter((id) => id.length > 0),
+          ),
+        ].slice(0, 20)
+      : [],
+    telegramNotify: base.telegramNotify !== false,
+  }
+}
+
+type LegacyTaskWorktree = TaskWorktree & {
+  mergeStatus?: "none" | "pending" | "merging" | "merged" | "failed"
+  mergeError?: string | null
+  mergeSessionID?: string | null
+}
+
+function normalizeAttachments(value: unknown): TaskAttachment[] {
+  if (!Array.isArray(value)) return []
+  return value.filter(
+    (item): item is TaskAttachment =>
+      Boolean(item) &&
+      typeof item === "object" &&
+      typeof (item as TaskAttachment).id === "string" &&
+      typeof (item as TaskAttachment).name === "string" &&
+      typeof (item as TaskAttachment).mime === "string" &&
+      typeof (item as TaskAttachment).size === "number",
+  )
+}
+
+function recoverTasks(tasks: Task[]): {
+  tasks: Task[]
+  orphanedSessionIDs: string[]
+} {
+  const orphanedSessionIDs: string[] = []
+  for (const task of tasks) {
+    if (!Array.isArray(task.followUps)) task.followUps = []
+    task.attachments = normalizeAttachments(task.attachments)
+    task.effort = normalizeEffort(task.effort)
+    task.quickShot = task.quickShot === true
+    task.tokens = normalizeTokenUsage(task.tokens)
+    task.harnessUsage = normalizeSessionUsage(task.harnessUsage)
+    task.reconUsage = normalizeSessionUsage(task.reconUsage)
+    if (task.verification) {
+      task.verification.tokens = normalizeTokenUsage(task.verification.tokens)
+      task.verification.cost =
+        typeof task.verification.cost === "number" &&
+        Number.isFinite(task.verification.cost) &&
+        task.verification.cost > 0
+          ? task.verification.cost
+          : 0
+    }
+    for (const subtask of task.subtasks ?? []) {
+      subtask.tokens = normalizeTokenUsage(subtask.tokens)
+    }
+    for (const followUp of task.followUps) {
+      followUp.attachments = normalizeAttachments(followUp.attachments)
+      followUp.quickShot = followUp.quickShot === true
+      followUp.tokens = normalizeTokenUsage(followUp.tokens)
+    }
+    if (task.worktree === undefined) task.worktree = null
+    if (task.worktree) {
+      const worktree = task.worktree as LegacyTaskWorktree
+      if (worktree.mergeSessionID) {
+        orphanedSessionIDs.push(worktree.mergeSessionID)
+      }
+      if (!worktree.status) {
+        worktree.status =
+          worktree.mergeStatus === "failed"
+            ? "failed"
+            : worktree.mergeStatus === "pending" || worktree.mergeStatus === "merging"
+              ? "active"
+              : "ready"
+      }
+      if (worktree.error === undefined) {
+        worktree.error = worktree.mergeError ?? null
+      }
+      if (worktree.warning === undefined) {
+        worktree.warning = null
+      }
+      delete worktree.mergeStatus
+      delete worktree.mergeError
+      delete worktree.mergeSessionID
+    }
+    for (const followUp of task.followUps) {
+      if (followUp.status !== "running") continue
+      followUp.status = "failed"
+      followUp.error = "Interrupted by a server restart"
+      followUp.finishedAt = followUp.finishedAt ?? Date.now()
+      if (followUp.sessionID) orphanedSessionIDs.push(followUp.sessionID)
+    }
+    if (["planning", "running", "reviewing"].includes(task.status)) {
+      task.status = "failed"
+      task.finishedAt = task.finishedAt ?? Date.now()
+      task.error = task.error ?? "Interrupted by a server restart"
+      addLog(task, "warn", "Run interrupted by a server restart")
+      if (task.harnessSessionID) orphanedSessionIDs.push(task.harnessSessionID)
+    }
+    for (const subtask of task.subtasks) {
+      if (subtask.status === "running") {
+        subtask.status = "failed"
+        subtask.error = "Interrupted by a server restart"
+        subtask.finishedAt = subtask.finishedAt ?? Date.now()
+        if (subtask.sessionID) orphanedSessionIDs.push(subtask.sessionID)
+      }
+    }
+    if (task.verification.status === "running") {
+      task.verification.status = "failed"
+      task.verification.error = "Interrupted by a server restart"
+      task.verification.finishedAt = task.verification.finishedAt ?? Date.now()
+      if (task.verification.sessionID) orphanedSessionIDs.push(task.verification.sessionID)
+    }
+    if (
+      task.status === "done" &&
+      task.verification.status === "failed" &&
+      task.worktree?.status === "ready"
+    ) {
+      task.status = "failed"
+      task.error =
+        task.error ?? "Verification failed; the branch is left unmerged for review."
+    } else if (task.status === "done" && task.worktree?.status === "failed") {
+      task.status = "failed"
+      task.error =
+        task.error ??
+        `Handoff failed: ${task.worktree.error ?? "the branch was not merged"}; the branch is left unmerged for review.`
+    }
+  }
+  return { tasks, orphanedSessionIDs: [...new Set(orphanedSessionIDs)] }
+}
+
+interface LegacyState {
+  tasks?: Task[]
+  project?: ProjectContext | null
+}
+
+export class Store {
+  state: InternalState
+  private listeners = new Set<(state: AppState) => void>()
+  private internalListeners = new Set<(state: InternalState) => void>()
+  private saveTimer: NodeJS.Timeout | null = null
+  private saving: Promise<void> | null = null
+  private dirty = false
+
+  private constructor(state: InternalState) {
+    this.state = state
+  }
+
+  static async load(): Promise<Store> {
+    await mkdir(DATA_DIR, { recursive: true })
+    let parsed: Partial<InternalState> & LegacyState = {}
+    try {
+      parsed = JSON.parse(await readFile(STATE_FILE, "utf8")) as Partial<InternalState> &
+        LegacyState
+    } catch {
+      parsed = {}
+    }
+    const settings = normalizeSettings(parsed.settings)
+    const projects: Record<string, ProjectRecord> = {}
+    const orphaned = new Set<string>()
+    const savedProjects =
+      parsed.projects && typeof parsed.projects === "object" ? parsed.projects : {}
+
+    for (const value of Object.values(savedProjects)) {
+      if (!value || typeof value !== "object") continue
+      const record = value as ProjectRecord
+      const path = typeof record.path === "string" ? record.path.trim() : ""
+      if (!path) continue
+      const recovered = recoverTasks(Array.isArray(record.tasks) ? record.tasks : [])
+      for (const sessionID of recovered.orphanedSessionIDs) orphaned.add(sessionID)
+      const project = record.project ?? null
+      if (project) project.scanning = false
+      const key = projectKey(path)
+      const existing = projects[key]
+      const tasks = new Map<string, Task>()
+      for (const task of [...(existing?.tasks ?? []), ...recovered.tasks]) {
+        tasks.set(task.id, task)
+      }
+      projects[key] = {
+        path,
+        tasks: [...tasks.values()],
+        project: project ?? existing?.project ?? null,
+        runner: newRunner(),
+        lastActiveAt:
+          typeof record.lastActiveAt === "number" ? record.lastActiveAt : Date.now(),
+      }
+    }
+
+    const activeKey = projectKey(settings.projectPath)
+    if (activeKey && !projects[activeKey]) {
+      const legacy = recoverTasks(Array.isArray(parsed.tasks) ? parsed.tasks : [])
+      for (const sessionID of legacy.orphanedSessionIDs) orphaned.add(sessionID)
+      const project = parsed.project ?? null
+      if (project) project.scanning = false
+      projects[activeKey] = createProjectRecord(settings.projectPath, legacy.tasks, project)
+    } else if (activeKey && projects[activeKey]) {
+      settings.projectPath = projects[activeKey].path
+    }
+
+    const state: InternalState = {
+      settings,
+      projects,
+      pendingPermissions: [],
+      pendingInquiries: [],
+      connection: parsed.connection ?? {
+        ok: false,
+        url: null,
+        version: null,
+        source: null,
+        error: null,
+        checkedAt: null,
+      },
+      telegram: {
+        ...newTelegramStatus(),
+        enabled: Boolean(settings.telegramToken),
+      },
+      orphanedSessionIDs: [...orphaned],
+      revision: 0,
+    }
+    return new Store(state)
+  }
+
+  get settings(): Settings {
+    return this.state.settings
+  }
+
+  get activeKey(): string {
+    return projectKey(this.state.settings.projectPath)
+  }
+
+  get active(): ProjectRecord | null {
+    const key = this.activeKey
+    return key ? (this.state.projects[key] ?? null) : null
+  }
+
+  record(path: string): ProjectRecord | null {
+    const key = projectKey(path)
+    return key ? (this.state.projects[key] ?? null) : null
+  }
+
+  ensureProject(path: string): ProjectRecord {
+    const existing = this.record(path)
+    if (existing) return existing
+    const key = projectKey(path)
+    if (!key) throw new Error("A project path is required")
+    const record = createProjectRecord(path)
+    this.update((state) => {
+      state.projects[key] = record
+    })
+    return record
+  }
+
+  toPublic(): AppState {
+    const activeKey = this.activeKey
+    const active = this.active
+    const projects = Object.entries(this.state.projects)
+      .map(([key, record]) =>
+        summarizeProject(
+          record,
+          this.state.pendingPermissions,
+          this.state.pendingInquiries,
+          key === activeKey,
+        ),
+      )
+      .sort((a, b) => {
+        if (a.isActive !== b.isActive) return a.isActive ? -1 : 1
+        return b.lastActiveAt - a.lastActiveAt
+      })
+    return {
+      settings: publicSettings(this.state.settings),
+      tasks: active?.tasks ?? [],
+      project: active?.project ?? null,
+      projects,
+      runner: active?.runner ?? newRunner(),
+      pendingPermissions: this.state.pendingPermissions,
+      pendingInquiries: this.state.pendingInquiries,
+      connection: this.state.connection,
+      telegram: this.state.telegram,
+      revision: this.state.revision,
+    }
+  }
+
+  update(mutator: (state: InternalState) => void): void {
+    mutator(this.state)
+    this.state.revision += 1
+    this.scheduleSave()
+    const snapshot = this.toPublic()
+    for (const listener of this.listeners) listener(snapshot)
+    for (const listener of this.internalListeners) listener(this.state)
+  }
+
+  activateProject(path: string): void {
+    this.update((state) => {
+      state.settings.projectPath = path
+      const key = projectKey(path)
+      if (!key) return
+      const record = state.projects[key]
+      if (record) {
+        record.path = path
+        record.lastActiveAt = Date.now()
+        return
+      }
+      state.projects[key] = createProjectRecord(path)
+    })
+  }
+
+  removeProject(path: string): boolean {
+    const key = projectKey(path)
+    const record = this.state.projects[key]
+    if (!record) return false
+    const taskIDs = new Set(record.tasks.map((task) => task.id))
+    const reconSessionID = record.project?.reconSessionID ?? null
+    const wasActive = key === this.activeKey
+    this.update((state) => {
+      delete state.projects[key]
+      state.pendingPermissions = state.pendingPermissions.filter(
+        (item) =>
+          item.sessionID !== reconSessionID &&
+          (item.taskID === null || !taskIDs.has(item.taskID)),
+      )
+      state.pendingInquiries = state.pendingInquiries.filter(
+        (item) => !taskIDs.has(item.taskID),
+      )
+      if (wasActive) state.settings.projectPath = ""
+    })
+    return true
+  }
+
+  subscribe(listener: (state: AppState) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  subscribeInternal(listener: (state: InternalState) => void): () => void {
+    this.internalListeners.add(listener)
+    return () => this.internalListeners.delete(listener)
+  }
+
+  private scheduleSave(): void {
+    this.dirty = true
+    if (this.saveTimer) return
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
+      void this.flush()
+    }, 250)
+  }
+
+  async flush(): Promise<void> {
+    if (this.saving) {
+      await this.saving
+      if (!this.dirty) return
+    }
+    this.dirty = false
+    const payload = JSON.stringify(
+      {
+        settings: this.state.settings,
+        projects: this.state.projects,
+        connection: this.state.connection,
+        revision: this.state.revision,
+      },
+      null,
+      2,
+    )
+    this.saving = (async () => {
+      const tmp = `${STATE_FILE}.tmp`
+      await writeFile(tmp, payload, "utf8")
+      await rename(tmp, STATE_FILE)
+    })().finally(() => {
+      this.saving = null
+    })
+    await this.saving
+    if (this.dirty) this.scheduleSave()
+  }
+}

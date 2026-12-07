@@ -1,0 +1,749 @@
+import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
+import { existsSync } from "node:fs"
+import { realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { isAbsolute, join, relative, resolve } from "node:path"
+import type {
+  GitChange,
+  GitStatus,
+  TaskWorktree,
+  WorktreeMode,
+} from "../shared/types"
+
+interface GitResult {
+  stdout: string
+  stderr: string
+}
+
+interface GitFailure extends Error {
+  stdout?: string
+  stderr?: string
+  code?: number | string
+}
+
+function git(cwd: string, args: string[]): Promise<GitResult> {
+  return new Promise((resolvePromise, reject) => {
+    execFile(
+      "git",
+      args,
+      {
+        cwd,
+        windowsHide: true,
+        maxBuffer: 20 * 1024 * 1024,
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: "0",
+          GCM_INTERACTIVE: "never",
+        },
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          const failure = error as GitFailure
+          failure.stdout = stdout
+          failure.stderr = stderr
+          reject(failure)
+          return
+        }
+        resolvePromise({ stdout, stderr })
+      },
+    )
+  })
+}
+
+async function tryGit(cwd: string, args: string[]): Promise<GitResult | null> {
+  try {
+    return await git(cwd, args)
+  } catch {
+    return null
+  }
+}
+
+export interface RepoInfo {
+  root: string
+  relative: string
+  branch: string
+}
+
+async function canonicalPath(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
+export async function inspectRepo(path: string): Promise<RepoInfo | null> {
+  try {
+    const projectPath = await canonicalPath(path)
+    const rootResult = await git(projectPath, ["rev-parse", "--show-toplevel"])
+    const root = await canonicalPath(rootResult.stdout.trim())
+    const branchResult = await git(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"])
+    const branch = branchResult.stdout.trim()
+    if (!root || !branch || branch === "HEAD") return null
+    const rel = relative(root, projectPath)
+    return { root, relative: rel === "" ? "" : rel, branch }
+  } catch {
+    return null
+  }
+}
+
+const WORKTREE_BASE = join(tmpdir(), "relay-worktrees")
+
+export class WorktreeBusyError extends Error {
+  constructor(
+    readonly path: string,
+    options?: { cause?: unknown },
+  ) {
+    super(`Worktree is still in use by another process: ${path}`, options)
+    this.name = "WorktreeBusyError"
+  }
+}
+
+function isManagedWorktree(path: string): boolean {
+  const rel = relative(WORKTREE_BASE, resolve(path))
+  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
+}
+
+function isLockError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code
+  return code === "EBUSY" || code === "EPERM" || code === "EACCES"
+}
+
+function stopProcessesUsing(path: string): Promise<void> {
+  if (process.platform !== "win32") return Promise.resolve()
+  return canonicalPath(path).then((canonical) => {
+    const roots = new Set([resolve(path), canonical])
+    const conditions = [...roots].map((root) => {
+      const escaped = root.replace(/'/g, "''")
+      return `(($_.ExecutablePath -and ($_.ExecutablePath.Equals('${escaped}', [System.StringComparison]::OrdinalIgnoreCase) -or $_.ExecutablePath.StartsWith('${escaped}\\', [System.StringComparison]::OrdinalIgnoreCase))) -or ($_.CommandLine -and $_.CommandLine.IndexOf('${escaped}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0))`
+    })
+    const script = `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.ProcessId -ne ${process.pid} -and (${conditions.join(" -or ")}) } | ForEach-Object { taskkill.exe /PID $_.ProcessId /T /F | Out-Null }`
+    return new Promise<void>((resolvePromise) => {
+      execFile(
+        "powershell.exe",
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+        { windowsHide: true, timeout: 15_000 },
+        () => resolvePromise(),
+      )
+    })
+  })
+}
+
+async function removeTree(path: string): Promise<void> {
+  try {
+    await rm(path, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 })
+    return
+  } catch (error) {
+    if (!isLockError(error)) throw error
+  }
+  await stopProcessesUsing(path)
+  try {
+    await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+  } catch (error) {
+    if (isLockError(error)) {
+      throw new WorktreeBusyError(path, { cause: error })
+    }
+    throw error
+  }
+}
+
+function worktreeRoot(repoRoot: string, taskID: string): string {
+  const digest = createHash("sha1")
+    .update(process.platform === "win32" ? repoRoot.toLowerCase() : repoRoot)
+    .digest("hex")
+    .slice(0, 12)
+  return join(WORKTREE_BASE, digest, taskID)
+}
+
+interface RegisteredWorktree {
+  path: string
+  branch: string
+}
+
+async function registeredWorktrees(repoRoot: string): Promise<RegisteredWorktree[]> {
+  const listing = await tryGit(repoRoot, ["worktree", "list", "--porcelain"])
+  if (!listing) return []
+  const entries: RegisteredWorktree[] = []
+  for (const block of listing.stdout.split(/\r?\n\r?\n/)) {
+    const lines = block.split(/\r?\n/)
+    const pathLine = lines.find((line) => line.startsWith("worktree "))
+    const branchLine = lines.find((line) => line.startsWith("branch "))
+    if (!pathLine || !branchLine) continue
+    entries.push({
+      path: pathLine.slice(9).trim(),
+      branch: branchLine.slice(7).trim(),
+    })
+  }
+  return entries
+}
+
+async function removeRegisteredWorktree(repoRoot: string, branch: string): Promise<void> {
+  const ref = branch.startsWith("refs/heads/") ? branch : `refs/heads/${branch}`
+  for (const entry of await registeredWorktrees(repoRoot)) {
+    if (entry.branch !== ref) continue
+    await tryGit(repoRoot, ["worktree", "remove", "--force", entry.path])
+  }
+}
+
+function worktreeRecord(
+  repo: RepoInfo,
+  path: string,
+  branch: string,
+  warning: string | null = null,
+): TaskWorktree {
+  const workspace = repo.relative ? join(path, repo.relative) : path
+  return {
+    repoRoot: repo.root,
+    path,
+    workspace,
+    branch,
+    baseBranch: repo.branch,
+    status: "active",
+    error: null,
+    warning,
+  }
+}
+
+async function alternateWorktree(
+  repoRoot: string,
+  taskID: string,
+  reuseBranch: boolean,
+): Promise<{ path: string; branch: string }> {
+  for (let index = 2; index < 100; index += 1) {
+    const branch = reuseBranch ? `relay/${taskID}` : `relay/${taskID}-${index}`
+    const path = `${worktreeRoot(repoRoot, taskID)}-${index}`
+    if (existsSync(path)) continue
+    if (!reuseBranch) {
+      const existing = await tryGit(repoRoot, [
+        "rev-parse",
+        "--verify",
+        `refs/heads/${branch}`,
+      ])
+      if (existing) continue
+    }
+    return { path, branch }
+  }
+  throw new Error(`Could not find a free worktree path for ${taskID}`)
+}
+
+async function createFreshWorktree(
+  repo: RepoInfo,
+  path: string,
+  branch: string,
+): Promise<TaskWorktree> {
+  await removeRegisteredWorktree(repo.root, branch)
+  await removeTree(path)
+  await tryGit(repo.root, ["worktree", "prune"])
+  await tryGit(repo.root, ["branch", "-D", branch])
+  await git(repo.root, ["worktree", "add", "-b", branch, path, "HEAD"])
+  return worktreeRecord(repo, path, branch)
+}
+
+async function continueWorktree(repo: RepoInfo, taskID: string): Promise<TaskWorktree> {
+  const path = worktreeRoot(repo.root, taskID)
+  const branch = `relay/${taskID}`
+  const registered = (await registeredWorktrees(repo.root)).find(
+    (entry) => entry.branch === `refs/heads/${branch}`,
+  )
+  if (registered) {
+    const target = existsSync(path) ? path : registered.path
+    if (existsSync(target)) {
+      return worktreeRecord(
+        repo,
+        target,
+        branch,
+        `Continuing in the existing worktree at ${target}. Another process may still have files open there.`,
+      )
+    }
+  }
+  if (existsSync(path)) {
+    const inside = await tryGit(path, ["rev-parse", "--is-inside-work-tree"])
+    const current = await tryGit(path, ["rev-parse", "--abbrev-ref", "HEAD"])
+    if (inside?.stdout.trim() === "true" && current?.stdout.trim() === branch) {
+      return worktreeRecord(
+        repo,
+        path,
+        branch,
+        `Continuing in the existing worktree at ${path}. Another process may still have files open there.`,
+      )
+    }
+  }
+  const existingBranch = await tryGit(repo.root, [
+    "rev-parse",
+    "--verify",
+    `refs/heads/${branch}`,
+  ])
+  if (existingBranch) {
+    await removeRegisteredWorktree(repo.root, branch)
+    await tryGit(repo.root, ["worktree", "prune"])
+    const alternate = await alternateWorktree(repo.root, taskID, true)
+    const target = existsSync(path) ? alternate.path : path
+    await git(repo.root, ["worktree", "add", target, branch])
+    return worktreeRecord(
+      repo,
+      target,
+      branch,
+      `The existing worktree at ${path} could not be reopened, so Relay restored ${branch} at ${target} to continue the previous work.`,
+    )
+  }
+  return createWorktree(repo, taskID, "new")
+}
+
+function cleanOldWorktree(path: string): string {
+  return `The previous worktree at ${path} is still in use by another process, so Relay started a new worktree instead. Close any process using the old folder to clean it up.`
+}
+
+export async function createWorktree(
+  repo: RepoInfo,
+  taskID: string,
+  mode: WorktreeMode = "new",
+): Promise<TaskWorktree> {
+  if (mode === "continue") return continueWorktree(repo, taskID)
+  const path = worktreeRoot(repo.root, taskID)
+  const branch = `relay/${taskID}`
+  try {
+    return await createFreshWorktree(repo, path, branch)
+  } catch (error) {
+    if (!(error instanceof WorktreeBusyError)) throw error
+    const alternate = await alternateWorktree(repo.root, taskID, false)
+    await git(repo.root, [
+      "worktree",
+      "add",
+      "-b",
+      alternate.branch,
+      alternate.path,
+      "HEAD",
+    ])
+    return worktreeRecord(
+      repo,
+      alternate.path,
+      alternate.branch,
+      cleanOldWorktree(path),
+    )
+  }
+}
+
+export async function ensureWorktree(worktree: TaskWorktree): Promise<void> {
+  if (!isManagedWorktree(worktree.path)) {
+    throw new Error(`Refusing to use unmanaged worktree path: ${worktree.path}`)
+  }
+  if (existsSync(worktree.path)) return
+  const existing = await tryGit(worktree.repoRoot, ["rev-parse", "--verify", worktree.branch])
+  if (!existing) throw new Error(`Worktree branch is missing: ${worktree.branch}`)
+  await removeRegisteredWorktree(worktree.repoRoot, worktree.branch)
+  await tryGit(worktree.repoRoot, ["worktree", "prune"])
+  await git(worktree.repoRoot, ["worktree", "add", worktree.path, worktree.branch])
+}
+
+export async function commitWorktree(
+  worktree: TaskWorktree,
+  message: string,
+): Promise<boolean> {
+  if (!existsSync(worktree.path)) return false
+  await git(worktree.path, ["add", "-A"])
+  const status = await git(worktree.path, ["status", "--porcelain"])
+  if (!status.stdout.trim()) return false
+  await git(worktree.path, ["commit", "-m", message])
+  return true
+}
+
+export interface MergeResult {
+  merged: boolean
+  conflictFiles: string[]
+  stashedLocalChanges: boolean
+  localChangeConflicts: string[]
+  localChangeError: string | null
+}
+
+interface StashRestore {
+  conflicts: string[]
+  error: string | null
+}
+
+async function stashLocalChanges(repoRoot: string, message: string): Promise<boolean> {
+  const status = await git(repoRoot, ["status", "--porcelain"])
+  if (!status.stdout.trim()) return false
+  await git(repoRoot, [
+    "stash",
+    "push",
+    "--include-untracked",
+    "-m",
+    `relay-autostash: ${message}`,
+  ])
+  return true
+}
+
+async function restoreLocalChanges(repoRoot: string): Promise<StashRestore> {
+  try {
+    await git(repoRoot, ["stash", "pop"])
+    return { conflicts: [], error: null }
+  } catch (error) {
+    const conflicts = await unmergedFiles(repoRoot)
+    const detail = (error as GitFailure).stderr?.trim()
+    return {
+      conflicts,
+      error: conflicts.length > 0 ? null : detail || "Could not restore local changes",
+    }
+  }
+}
+
+const mergeQueues = new Map<string, Promise<unknown>>()
+
+function serializeMerge<T>(repoRoot: string, work: () => Promise<T>): Promise<T> {
+  const key = process.platform === "win32" ? repoRoot.toLowerCase() : repoRoot
+  const previous = mergeQueues.get(key) ?? Promise.resolve()
+  const result = previous.then(work, work)
+  mergeQueues.set(
+    key,
+    result.then(
+      () => undefined,
+      () => undefined,
+    ),
+  )
+  return result
+}
+
+export async function unmergedFiles(repoRoot: string): Promise<string[]> {
+  const result = await tryGit(repoRoot, ["diff", "--name-only", "--diff-filter=U"])
+  return (result?.stdout ?? "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+}
+
+export async function mergeWorktree(
+  worktree: TaskWorktree,
+  message: string,
+): Promise<MergeResult> {
+  return serializeMerge(worktree.repoRoot, async () => {
+    const current = await tryGit(worktree.repoRoot, [
+      "rev-parse",
+      "--abbrev-ref",
+      "HEAD",
+    ])
+    const currentBranch = current?.stdout.trim()
+    if (currentBranch !== worktree.baseBranch) {
+      throw new Error(
+        `The project checkout is on ${currentBranch || "an unknown branch"}, not ${worktree.baseBranch}`,
+      )
+    }
+    const stashedLocalChanges = await stashLocalChanges(
+      worktree.repoRoot,
+      message,
+    )
+    let restored: StashRestore = { conflicts: [], error: null }
+    try {
+      await git(worktree.repoRoot, [
+        "merge",
+        "--no-ff",
+        worktree.branch,
+        "-m",
+        message,
+      ])
+    } catch (error) {
+      const conflictFiles = await unmergedFiles(worktree.repoRoot)
+      const mergeHead = await tryGit(worktree.repoRoot, [
+        "rev-parse",
+        "-q",
+        "--verify",
+        "MERGE_HEAD",
+      ])
+      await tryGit(worktree.repoRoot, ["merge", "--abort"])
+      if (stashedLocalChanges) restored = await restoreLocalChanges(worktree.repoRoot)
+      if (conflictFiles.length === 0 && !mergeHead?.stdout.trim()) {
+        const detail = (error as GitFailure).stderr?.trim()
+        throw new Error(
+          [detail || "Git merge failed without leaving conflicts", restored.error]
+            .filter(Boolean)
+            .join(". "),
+        )
+      }
+      return {
+        merged: false,
+        conflictFiles,
+        stashedLocalChanges,
+        localChangeConflicts: restored.conflicts,
+        localChangeError: restored.error,
+      }
+    }
+    if (stashedLocalChanges) restored = await restoreLocalChanges(worktree.repoRoot)
+    return {
+      merged: true,
+      conflictFiles: [],
+      stashedLocalChanges,
+      localChangeConflicts: restored.conflicts,
+      localChangeError: restored.error,
+    }
+  })
+}
+
+export async function abortMerge(repoRoot: string): Promise<void> {
+  await tryGit(repoRoot, ["merge", "--abort"])
+}
+
+export async function isMerged(worktree: TaskWorktree): Promise<boolean> {
+  const result = await tryGit(worktree.repoRoot, [
+    "merge-base",
+    "--is-ancestor",
+    worktree.branch,
+    worktree.baseBranch,
+  ])
+  return Boolean(result)
+}
+
+const SHA256_OBJECT_FORMAT_ERROR =
+  "This repository uses the SHA-256 object format, which GitHub does not support. Convert the repository to SHA-1 before fetching or pushing."
+
+async function objectFormat(repoRoot: string): Promise<string> {
+  const shown = await tryGit(repoRoot, ["rev-parse", "--show-object-format"])
+  const format = shown?.stdout.trim().toLowerCase()
+  if (format) return format
+  const configured = await tryGit(repoRoot, [
+    "config",
+    "--get",
+    "extensions.objectformat",
+  ])
+  return configured?.stdout.trim().toLowerCase() || "sha1"
+}
+
+async function upstreamName(repoRoot: string): Promise<string | null> {
+  const result = await tryGit(repoRoot, [
+    "rev-parse",
+    "--abbrev-ref",
+    "--symbolic-full-name",
+    "@{u}",
+  ])
+  return result?.stdout.trim() || null
+}
+
+export interface BaseBranchGap {
+  upstream: string
+  ahead: number
+}
+
+export async function baseBranchGap(
+  worktree: TaskWorktree,
+): Promise<BaseBranchGap | null> {
+  const upstream = await upstreamName(worktree.repoRoot)
+  if (!upstream) return null
+  const count = await tryGit(worktree.repoRoot, [
+    "rev-list",
+    "--count",
+    "@{u}..HEAD",
+  ])
+  const ahead = Number(count?.stdout.trim() ?? "")
+  return { upstream, ahead: Number.isFinite(ahead) ? ahead : 0 }
+}
+
+interface StatusRepo {
+  root: string
+  branch: string
+}
+
+async function statusRepo(path: string): Promise<StatusRepo | null> {
+  const projectPath = await canonicalPath(path)
+  const rootResult = await tryGit(projectPath, ["rev-parse", "--show-toplevel"])
+  const root = rootResult?.stdout.trim()
+  if (!root) return null
+  const branchResult = await tryGit(projectPath, ["rev-parse", "--abbrev-ref", "HEAD"])
+  return {
+    root: await canonicalPath(root),
+    branch: branchResult?.stdout.trim() || "HEAD",
+  }
+}
+
+function parseChanges(text: string): { changes: GitChange[]; count: number } {
+  const changes: GitChange[] = []
+  let count = 0
+  for (const line of text.split(/\r?\n/)) {
+    if (!line) continue
+    count += 1
+    if (changes.length >= 200) continue
+    const status = line.slice(0, 2).trim() || "?"
+    const raw = line.slice(3)
+    const path = raw.includes(" -> ") ? raw.slice(raw.lastIndexOf(" -> ") + 4) : raw
+    changes.push({ status, path })
+  }
+  return { changes, count }
+}
+
+async function remoteUrl(repoRoot: string, branch: string): Promise<string | null> {
+  const configured = await tryGit(repoRoot, [
+    "config",
+    "--get",
+    `branch.${branch}.remote`,
+  ])
+  let remote = configured?.stdout.trim()
+  if (!remote || remote === ".") {
+    const names = await tryGit(repoRoot, ["remote"])
+    remote = names?.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean)
+  }
+  if (!remote) return null
+  const url = await tryGit(repoRoot, ["remote", "get-url", remote])
+  const value = url?.stdout.trim()
+  if (!value) return null
+  try {
+    const parsed = new URL(value)
+    if (parsed.username || parsed.password) {
+      parsed.username = "redacted"
+      parsed.password = ""
+      return parsed.toString()
+    }
+  } catch {
+    return value
+  }
+  return value
+}
+
+export async function projectGitStatus(path: string): Promise<GitStatus> {
+  const checkedAt = Date.now()
+  const repo = await statusRepo(path)
+  if (!repo) {
+    return {
+      repoRoot: path,
+      branch: null,
+      detached: false,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      changeCount: 0,
+      changes: [],
+      remoteUrl: null,
+      error: "Not a git repository",
+      checkedAt,
+    }
+  }
+  const format = await objectFormat(repo.root)
+  const statusResult = await tryGit(repo.root, [
+    "status",
+    "--porcelain=v1",
+    "-uall",
+  ])
+  const parsed = statusResult ? parseChanges(statusResult.stdout) : { changes: [], count: 0 }
+  const upstream = await upstreamName(repo.root)
+  let ahead = 0
+  let behind = 0
+  if (upstream) {
+    const counts = await tryGit(repo.root, [
+      "rev-list",
+      "--left-right",
+      "--count",
+      "@{u}...HEAD",
+    ])
+    const [left = 0, right = 0] = (counts?.stdout ?? "").trim().split(/\s+/).map(Number)
+    behind = Number.isFinite(left) ? left : 0
+    ahead = Number.isFinite(right) ? right : 0
+  }
+  return {
+    repoRoot: repo.root,
+    branch: repo.branch === "HEAD" ? null : repo.branch,
+    detached: repo.branch === "HEAD",
+    upstream,
+    ahead,
+    behind,
+    changeCount: parsed.count,
+    changes: parsed.changes,
+    remoteUrl: await remoteUrl(repo.root, repo.branch),
+    error:
+      format !== "sha1"
+        ? SHA256_OBJECT_FORMAT_ERROR
+        : statusResult
+          ? null
+          : "Could not read git status",
+    checkedAt,
+  }
+}
+
+export async function pushCurrentBranch(
+  path: string,
+): Promise<{ branch: string; upstream: string }> {
+  const repo = await statusRepo(path)
+  if (!repo) throw new Error("Not a git repository")
+  if ((await objectFormat(repo.root)) !== "sha1") {
+    throw new Error(SHA256_OBJECT_FORMAT_ERROR)
+  }
+  if (repo.branch === "HEAD") {
+    throw new Error("The checkout is detached. Check out a branch before pushing.")
+  }
+  const upstream = await upstreamName(repo.root)
+  if (!upstream) {
+    throw new Error(`No upstream is configured for ${repo.branch}`)
+  }
+  const mergeHead = await tryGit(repo.root, [
+    "rev-parse",
+    "-q",
+    "--verify",
+    "MERGE_HEAD",
+  ])
+  if (mergeHead?.stdout.trim()) {
+    throw new Error("A merge is in progress. Resolve it before pushing.")
+  }
+  const unmerged = await tryGit(repo.root, [
+    "diff",
+    "--name-only",
+    "--diff-filter=U",
+  ])
+  if (unmerged?.stdout.trim()) {
+    throw new Error("The checkout has unresolved conflicts. Resolve them before pushing.")
+  }
+  const remote = (
+    await tryGit(repo.root, ["config", "--get", `branch.${repo.branch}.remote`])
+  )?.stdout.trim()
+  const merge = (
+    await tryGit(repo.root, ["config", "--get", `branch.${repo.branch}.merge`])
+  )?.stdout.trim()
+  const args =
+    remote && remote !== "." && merge
+      ? ["push", remote, `HEAD:${merge}`]
+      : ["push"]
+  try {
+    await git(repo.root, args)
+  } catch (error) {
+    const detail = (error as GitFailure).stderr?.trim()
+    throw new Error(
+      `Could not push ${repo.branch} to ${upstream}${detail ? `: ${detail}` : ""}`,
+      { cause: error },
+    )
+  }
+  return { branch: repo.branch, upstream }
+}
+
+export async function fetchProject(path: string): Promise<void> {
+  const repo = await statusRepo(path)
+  if (!repo) throw new Error("Not a git repository")
+  if ((await objectFormat(repo.root)) !== "sha1") {
+    throw new Error(SHA256_OBJECT_FORMAT_ERROR)
+  }
+  const configured = await tryGit(repo.root, [
+    "config",
+    "--get",
+    `branch.${repo.branch}.remote`,
+  ])
+  const remote = configured?.stdout.trim()
+  const args =
+    remote && remote !== "." ? ["fetch", "--prune", remote] : ["fetch", "--prune"]
+  try {
+    await git(repo.root, args)
+  } catch (error) {
+    const detail = (error as GitFailure).stderr?.trim()
+    throw new Error(`Could not fetch from the remote${detail ? `: ${detail}` : ""}`, {
+      cause: error,
+    })
+  }
+}
+
+export async function removeWorktree(worktree: TaskWorktree): Promise<void> {
+  if (!isManagedWorktree(worktree.path)) return
+  await tryGit(worktree.repoRoot, ["worktree", "remove", "--force", worktree.path])
+  await removeTree(worktree.path)
+  await tryGit(worktree.repoRoot, ["worktree", "prune"])
+}
+
+export async function deleteWorktree(worktree: TaskWorktree): Promise<void> {
+  await removeWorktree(worktree)
+  await tryGit(worktree.repoRoot, ["branch", "-D", worktree.branch])
+}

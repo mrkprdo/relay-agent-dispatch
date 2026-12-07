@@ -1,0 +1,520 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { execFile, spawn } from "node:child_process"
+import { existsSync } from "node:fs"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+import {
+  abortMerge,
+  commitWorktree,
+  createWorktree,
+  deleteWorktree,
+  ensureWorktree,
+  fetchProject,
+  inspectRepo,
+  isMerged,
+  mergeWorktree,
+  projectGitStatus,
+  pushCurrentBranch,
+  removeWorktree,
+} from "./git"
+
+const run = promisify(execFile)
+
+async function git(cwd: string, ...args: string[]): Promise<string> {
+  const result = await run("git", args, { cwd })
+  return result.stdout
+}
+
+test("keeps job work in worktrees without changing the project checkout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-test-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    assert.equal(repo.branch, "main")
+    assert.equal(repo.relative, "")
+
+    const first = await createWorktree(repo, "tsk_first")
+    assert.equal(first.status, "active")
+    assert.equal(first.error, null)
+    await writeFile(join(first.workspace, "a.txt"), "first\n", "utf8")
+    assert.equal(await commitWorktree(first, "first"), true)
+    assert.equal(await commitWorktree(first, "first again"), false)
+
+    assert.equal((await git(root, "rev-parse", "HEAD")).trim(), baseHead)
+    assert.equal((await git(root, "status", "--porcelain")).trim(), "")
+    assert.equal(
+      (await git(root, "show", "relay/tsk_first:a.txt")).trim(),
+      "first",
+    )
+
+    const second = await createWorktree(repo, "tsk_second")
+    await writeFile(join(second.workspace, "b.txt"), "second\n", "utf8")
+    assert.equal(await commitWorktree(second, "second"), true)
+    assert.equal(
+      (await git(first.workspace, "show", "HEAD:a.txt")).trim(),
+      "first",
+    )
+    assert.equal(existsSync(join(first.workspace, "b.txt")), false)
+
+    await removeWorktree(first)
+    assert.equal(existsSync(first.path), false)
+    await ensureWorktree(first)
+    assert.equal(
+      (await git(first.workspace, "show", "HEAD:a.txt")).trim(),
+      "first",
+    )
+
+    await deleteWorktree(second)
+    await assert.rejects(
+      run("git", ["rev-parse", "--verify", "relay/tsk_second"], { cwd: root }),
+    )
+    assert.equal((await git(root, "rev-parse", "HEAD")).trim(), baseHead)
+    assert.equal((await git(root, "status", "--porcelain")).trim(), "")
+
+    await deleteWorktree(first)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("merges a committed job branch into the checked-out base branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-merge-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_merge")
+    await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+    assert.equal(await commitWorktree(worktree, "task work"), true)
+    assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base")
+
+    const result = await mergeWorktree(worktree, "merge task")
+    assert.equal(result.merged, true)
+    assert.deepEqual(result.conflictFiles, [])
+    assert.equal(await isMerged(worktree), true)
+    assert.notEqual((await git(root, "rev-parse", "HEAD")).trim(), baseHead)
+    assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "task")
+    assert.equal((await git(root, "status", "--porcelain")).trim(), "")
+
+    await removeWorktree(worktree)
+    assert.equal(existsSync(worktree.path), false)
+    assert.equal((await git(root, "show", "relay/tsk_merge:a.txt")).trim(), "task")
+    await deleteWorktree(worktree)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports project git status and pushes the checked-out branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-status-"))
+  const remote = join(root, "remote.git")
+  const repoDir = join(root, "repo")
+  try {
+    await git(root, "init", "--bare", remote)
+    await mkdir(repoDir)
+    await git(repoDir, "init", "-b", "main")
+    await git(repoDir, "config", "user.email", "relay@example.test")
+    await git(repoDir, "config", "user.name", "Relay Test")
+    await writeFile(join(repoDir, "a.txt"), "base\n", "utf8")
+    await git(repoDir, "add", "-A")
+    await git(repoDir, "commit", "-m", "base")
+    await git(repoDir, "remote", "add", "origin", remote)
+    await git(repoDir, "push", "-u", "origin", "main")
+
+    const clean = await projectGitStatus(repoDir)
+    assert.equal(clean.error, null)
+    assert.equal(clean.branch, "main")
+    assert.equal(clean.detached, false)
+    assert.equal(clean.upstream, "origin/main")
+    assert.equal(clean.ahead, 0)
+    assert.equal(clean.behind, 0)
+    assert.equal(clean.changeCount, 0)
+    assert.deepEqual(clean.changes, [])
+    assert.equal(clean.remoteUrl, remote)
+
+    await writeFile(join(repoDir, "a.txt"), "next\n", "utf8")
+    await git(repoDir, "commit", "-am", "next")
+    await writeFile(join(repoDir, "untracked.txt"), "dirty\n", "utf8")
+
+    const ahead = await projectGitStatus(repoDir)
+    assert.equal(ahead.ahead, 1)
+    assert.equal(ahead.behind, 0)
+    assert.equal(ahead.changeCount, 1)
+    assert.deepEqual(ahead.changes, [{ status: "??", path: "untracked.txt" }])
+
+    assert.deepEqual(await pushCurrentBranch(repoDir), {
+      branch: "main",
+      upstream: "origin/main",
+    })
+    assert.equal(
+      (await git(remote, "rev-parse", "main")).trim(),
+      (await git(repoDir, "rev-parse", "HEAD")).trim(),
+    )
+    await fetchProject(repoDir)
+    assert.equal((await projectGitStatus(repoDir)).ahead, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports no upstream and refuses to push without one", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-status-missing-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const status = await projectGitStatus(root)
+    assert.equal(status.error, null)
+    assert.equal(status.upstream, null)
+    assert.equal(status.remoteUrl, null)
+    await assert.rejects(pushCurrentBranch(root), /No upstream is configured/)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports SHA-256 object format and refuses to fetch or push", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-sha256-"))
+  const remote = join(root, "remote.git")
+  const repoDir = join(root, "repo")
+  try {
+    await mkdir(repoDir)
+    try {
+      await git(repoDir, "init", "-b", "main", "--object-format=sha256")
+    } catch {
+      t.skip("git init --object-format=sha256 is not supported")
+      return
+    }
+    await git(repoDir, "config", "user.email", "relay@example.test")
+    await git(repoDir, "config", "user.name", "Relay Test")
+    await writeFile(join(repoDir, "a.txt"), "base\n", "utf8")
+    await git(repoDir, "add", "-A")
+    await git(repoDir, "commit", "-m", "base")
+
+    await assert.rejects(pushCurrentBranch(repoDir), /SHA-256/)
+
+    await git(root, "init", "--bare", "--object-format=sha256", remote)
+    await git(repoDir, "remote", "add", "origin", remote)
+    await git(repoDir, "push", "-u", "origin", "main")
+    const remoteHead = (await git(remote, "rev-parse", "main")).trim()
+
+    await writeFile(join(repoDir, "a.txt"), "next\n", "utf8")
+    await git(repoDir, "commit", "-am", "next")
+
+    const status = await projectGitStatus(repoDir)
+    assert.match(status.error ?? "", /SHA-256/)
+    assert.match(status.error ?? "", /SHA-1/)
+    assert.equal(status.branch, "main")
+    assert.equal(status.upstream, "origin/main")
+    assert.equal(status.ahead, 1)
+    assert.equal(status.remoteUrl, remote)
+
+    await assert.rejects(pushCurrentBranch(repoDir), /SHA-256/)
+    await assert.rejects(pushCurrentBranch(repoDir), /SHA-1/)
+    await assert.rejects(fetchProject(repoDir), /SHA-256/)
+    assert.equal((await git(remote, "rev-parse", "main")).trim(), remoteHead)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports a path that is not a git repository", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-status-nonrepo-"))
+  try {
+    const status = await projectGitStatus(root)
+    assert.equal(status.error, "Not a git repository")
+    assert.equal(status.branch, null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports merge conflicts and aborts the merge in the base checkout", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-conflict-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_conflict")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      await writeFile(join(root, "a.txt"), "base branch\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "base change")
+      await writeFile(join(root, "local.txt"), "local work\n", "utf8")
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, false)
+      assert.deepEqual(result.conflictFiles, ["a.txt"])
+      assert.equal(result.stashedLocalChanges, true)
+      assert.equal(await isMerged(worktree), false)
+
+      await abortMerge(root)
+      assert.equal((await readFile(join(root, "local.txt"), "utf8")).trim(), "local work")
+      assert.equal((await git(root, "status", "--porcelain")).trim(), "?? local.txt")
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base branch")
+      await rm(join(root, "local.txt"), { force: true })
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("merges over uncommitted changes and restores them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-dirty-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_dirty")
+    try {
+      await writeFile(join(worktree.workspace, "b.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      await writeFile(join(root, "a.txt"), "local\n", "utf8")
+      await writeFile(join(root, "untracked.txt"), "local untracked\n", "utf8")
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.equal(result.stashedLocalChanges, true)
+      assert.deepEqual(result.localChangeConflicts, [])
+      assert.equal(await isMerged(worktree), true)
+      assert.equal((await git(root, "show", "HEAD:b.txt")).trim(), "task")
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base")
+      assert.equal((await readFile(join(root, "a.txt"), "utf8")).trim(), "local")
+      assert.equal(
+        (await readFile(join(root, "untracked.txt"), "utf8")).trim(),
+        "local untracked",
+      )
+      assert.equal((await git(root, "stash", "list")).trim(), "")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports when restored local changes conflict with the merge", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-dirty-conflict-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_dirty_conflict")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      await writeFile(join(root, "a.txt"), "local\n", "utf8")
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.deepEqual(result.localChangeConflicts, ["a.txt"])
+      assert.equal(await isMerged(worktree), true)
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "task")
+      assert.match(await readFile(join(root, "a.txt"), "utf8"), /<<<<<<<|=======|>>>>>>>/)
+      assert.match(await git(root, "stash", "list"), /relay-autostash/)
+    } finally {
+      await git(root, "stash", "drop").catch(() => "")
+      await git(root, "reset", "--hard").catch(() => "")
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("refuses to merge while the base checkout is on another branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-branch-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_branch")
+    try {
+      await writeFile(join(worktree.workspace, "b.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      await git(root, "checkout", "-b", "other")
+      await assert.rejects(mergeWorktree(worktree, "merge task"), /not main/)
+      assert.equal(await isMerged(worktree), false)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test(
+  "continues in the same worktree and keeps unfinished files",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "relay-git-continue-"))
+    try {
+      await git(root, "init", "-b", "main")
+      await git(root, "config", "user.email", "relay@example.test")
+      await git(root, "config", "user.name", "Relay Test")
+      await writeFile(join(root, "a.txt"), "base\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "base")
+
+      const repo = await inspectRepo(root)
+      assert.ok(repo)
+      const first = await createWorktree(repo, "tsk_continue")
+      await writeFile(join(first.workspace, "draft.txt"), "draft\n", "utf8")
+
+      const continued = await createWorktree(repo, "tsk_continue", "continue")
+      assert.equal(continued.path, first.path)
+      assert.equal(continued.branch, first.branch)
+      assert.match(continued.warning ?? "", /existing worktree/)
+      assert.equal(
+        (await readFile(join(continued.workspace, "draft.txt"), "utf8")).trim(),
+        "draft",
+      )
+      await deleteWorktree(continued)
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  "starts a different worktree when the old folder is still locked",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "relay-git-locked-new-"))
+    const previousCwd = process.cwd()
+    try {
+      await git(root, "init", "-b", "main")
+      await git(root, "config", "user.email", "relay@example.test")
+      await git(root, "config", "user.name", "Relay Test")
+      await writeFile(join(root, "a.txt"), "base\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "base")
+
+      const repo = await inspectRepo(root)
+      assert.ok(repo)
+      const first = await createWorktree(repo, "tsk_locked_new")
+      process.chdir(first.path)
+
+      const second = await createWorktree(repo, "tsk_locked_new", "new")
+      assert.notEqual(second.path, first.path)
+      assert.notEqual(second.branch, first.branch)
+      assert.match(second.warning ?? "", /still in use/)
+      assert.equal(
+        (await git(second.workspace, "rev-parse", "--abbrev-ref", "HEAD")).trim(),
+        second.branch,
+      )
+
+      process.chdir(previousCwd)
+      await deleteWorktree(second)
+    } finally {
+      process.chdir(previousCwd)
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)
+
+test(
+  "restarts over a worktree still held by a leftover process",
+  { skip: process.platform !== "win32" },
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "relay-git-lock-"))
+    let holder: ReturnType<typeof spawn> | null = null
+    try {
+      await git(root, "init", "-b", "main")
+      await git(root, "config", "user.email", "relay@example.test")
+      await git(root, "config", "user.name", "Relay Test")
+      await writeFile(join(root, "a.txt"), "base\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "base")
+
+      const repo = await inspectRepo(root)
+      assert.ok(repo)
+      const first = await createWorktree(repo, "tsk_locked")
+      const script = join(first.path, "holder.mjs")
+      await writeFile(
+        script,
+        'import { writeFileSync } from "node:fs"\nwriteFileSync("ready.txt", "")\nsetInterval(() => {}, 1000)\n',
+        "utf8",
+      )
+      holder = spawn(process.execPath, [script], {
+        cwd: first.path,
+        stdio: "ignore",
+      })
+      await new Promise<void>((resolvePromise, reject) => {
+        holder?.once("spawn", () => resolvePromise())
+        holder?.once("error", reject)
+      })
+      const deadline = Date.now() + 10_000
+      while (!existsSync(join(first.path, "ready.txt"))) {
+        if (Date.now() > deadline) throw new Error("Holder process did not start")
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 50))
+      }
+
+      const second = await createWorktree(repo, "tsk_locked")
+      assert.equal(second.path, first.path)
+      assert.equal(existsSync(join(second.path, "ready.txt")), false)
+      assert.equal(
+        (await git(second.workspace, "status", "--porcelain")).trim(),
+        "",
+      )
+
+      await deleteWorktree(second)
+      assert.equal(existsSync(second.path), false)
+    } finally {
+      if (holder && holder.exitCode === null) holder.kill()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+)

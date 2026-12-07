@@ -1,0 +1,501 @@
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  shell,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+} from "electron"
+import { spawn, type ChildProcess } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { get } from "node:http"
+import { createServer } from "node:net"
+import { join } from "node:path"
+import { autoUpdater } from "electron-updater"
+import { WINDOW_CONTROL_CHANNELS } from "../shared/window-controls"
+import {
+  UPDATE_CHANNELS,
+  friendlyUpdateError,
+  parseLatestVersion,
+  shouldOfferHashUpdate,
+  type UpdateHashPayload,
+} from "../shared/updates"
+
+let serverProcess: ChildProcess | null = null
+let serverPort: number | null = null
+let serverQuitStarted = false
+let serverFailure: string | null = null
+let mainWindow: BrowserWindow | null = null
+let lastURL: string | null = null
+
+const APP_ROOT = app.getAppPath()
+const SERVER_ENTRY = join(APP_ROOT, "dist-electron", "server.mjs")
+const PRELOAD_ENTRY = join(APP_ROOT, "dist-electron", "preload.cjs")
+const CLIENT_DIR = join(APP_ROOT, "dist", "client")
+
+function freePort(): Promise<number> {
+  return new Promise((resolvePromise, reject) => {
+    const probe = createServer()
+    probe.on("error", reject)
+    probe.listen(0, "127.0.0.1", () => {
+      const address = probe.address()
+      probe.close(() =>
+        typeof address === "object" && address !== null
+          ? resolvePromise(address.port)
+          : reject(new Error("Could not find a free port")),
+      )
+    })
+  })
+}
+
+function probeOK(url: string): Promise<boolean> {
+  return new Promise((resolvePromise) => {
+    const request = get(url, (response) => {
+      response.resume()
+      resolvePromise(response.statusCode !== undefined && response.statusCode < 500)
+    })
+    request.on("error", () => resolvePromise(false))
+    request.setTimeout(1500, () => {
+      request.destroy()
+      resolvePromise(false)
+    })
+  })
+}
+
+async function waitForHttp(
+  url: string,
+  timeoutMs: number,
+  isDead: () => boolean,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    if (isDead()) throw new Error(serverFailure ?? "Relay server exited during startup")
+    if (await probeOK(url)) return
+    if (Date.now() > deadline) throw new Error(`Relay server did not start within 30 seconds`)
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 250))
+  }
+}
+
+function updatesDir(): string {
+  return process.env.RELAY_UPDATE_DIR ?? join(app.getPath("userData"), "updates")
+}
+
+async function startServer(): Promise<string> {
+  const port = await freePort()
+  serverPort = port
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: "1",
+    PORT: String(port),
+    HOST: "127.0.0.1",
+    RELAY_CLIENT_DIR: CLIENT_DIR,
+    RELAY_UPDATE_DIR: updatesDir(),
+  }
+  if (app.isPackaged) {
+    env.RELAY_DATA_DIR = join(app.getPath("userData"), "data")
+  }
+  const child = spawn(process.execPath, [SERVER_ENTRY], {
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+  })
+  serverProcess = child
+  child.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[server] ${chunk}`))
+  child.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[server] ${chunk}`))
+  child.on("error", (error) => {
+    serverFailure = `Could not start the Relay server: ${error.message}`
+  })
+  child.on("exit", (code, signal) => {
+    if (serverProcess === child) serverProcess = null
+    if (!serverFailure) {
+      serverFailure = `Relay server exited (${signal ?? `code ${code ?? "unknown"}`})`
+    }
+  })
+  const url = `http://127.0.0.1:${port}`
+  await waitForHttp(`${url}/api/state`, 30_000, () => serverProcess === null)
+  return url
+}
+
+const PROD_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
+  "img-src 'self' data: blob: https:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'none'",
+].join("; ")
+
+function createWindow(url: string, lockDownCsp: boolean): BrowserWindow {
+  lastURL = url
+  const win = new BrowserWindow({
+    width: 1320,
+    height: 880,
+    minWidth: 920,
+    minHeight: 620,
+    title: "Relay",
+    icon: join(APP_ROOT, "build", "icon.png"),
+    show: false,
+    frame: false,
+    webPreferences: {
+      preload: PRELOAD_ENTRY,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  })
+  mainWindow = win
+  const origin = new URL(url).origin
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    let protocol: string | null = null
+    try {
+      protocol = new URL(url).protocol
+    } catch {
+      protocol = null
+    }
+    if (protocol === "https:") void shell.openExternal(url).catch(() => undefined)
+    return { action: "deny" }
+  })
+  win.webContents.on("will-navigate", (event, target) => {
+    if (new URL(target).origin !== origin) event.preventDefault()
+  })
+  win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => {
+    callback(false)
+  })
+  if (lockDownCsp) {
+    win.webContents.session.webRequest.onHeadersReceived((details, callback) => {
+      callback({
+        responseHeaders: {
+          ...details.responseHeaders,
+          "Content-Security-Policy": [PROD_CSP],
+        },
+      })
+    })
+  }
+  const notifyMaximized = (): void => {
+    if (!win.isDestroyed()) {
+      win.webContents.send(
+        WINDOW_CONTROL_CHANNELS.maximizedChanged,
+        win.isMaximized(),
+      )
+    }
+  }
+  win.on("maximize", notifyMaximized)
+  win.on("unmaximize", notifyMaximized)
+  win.on("restore", notifyMaximized)
+  win.once("ready-to-show", () => win.show())
+  win.on("closed", () => {
+    if (mainWindow === win) mainWindow = null
+  })
+  void win.loadURL(url)
+  return win
+}
+
+interface FeedSettings {
+  updateFeedType?: unknown
+  updateFeedUrl?: unknown
+}
+
+function fetchFeedSettings(port: number): Promise<FeedSettings> {
+  return new Promise((resolvePromise) => {
+    const request = get(`http://127.0.0.1:${port}/api/state`, (response) => {
+      const chunks: Buffer[] = []
+      response.on("data", (chunk: Buffer) => chunks.push(chunk))
+      response.on("end", () => {
+        try {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+            settings?: FeedSettings
+          }
+          resolvePromise(parsed.settings ?? {})
+        } catch {
+          resolvePromise({})
+        }
+      })
+    })
+    request.on("error", () => resolvePromise({}))
+    request.setTimeout(3000, () => {
+      request.destroy()
+      resolvePromise({})
+    })
+  })
+}
+
+function feedUrlFor(port: number, settings: FeedSettings): string {
+  const remote =
+    typeof settings.updateFeedUrl === "string"
+      ? settings.updateFeedUrl.trim().replace(/\/+$/, "")
+      : ""
+  return settings.updateFeedType === "remote" && remote
+    ? remote
+    : `http://127.0.0.1:${port}/updates`
+}
+
+function setupAutoUpdate(port: number): void {
+  if (!app.isPackaged) {
+    ipcMain.on(UPDATE_CHANNELS.checkRequest, (event) => {
+      const win = windowFromSender(event)
+      if (!win) return
+      win.webContents.send(UPDATE_CHANNELS.error, {
+        message: "Update checks are only available in the installed Relay app.",
+      })
+    })
+    return
+  }
+  autoUpdater.autoDownload = false
+  autoUpdater.autoInstallOnAppQuit = true
+  const sendToRenderer = (channel: string, payload: unknown): void => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send(channel, payload)
+    }
+  }
+  let lastHashStatus: UpdateHashPayload | null = null
+  autoUpdater.on("update-available", (info) => {
+    console.log(`[update] available ${info.version}`)
+    sendToRenderer(UPDATE_CHANNELS.available, {
+      version: info.version,
+      currentHash: lastHashStatus?.currentHash ?? null,
+      feedHash: lastHashStatus?.feedHash ?? null,
+    })
+  })
+  autoUpdater.on("download-progress", (progress) => {
+    sendToRenderer(UPDATE_CHANNELS.progress, progress.percent)
+  })
+  autoUpdater.on("update-downloaded", (info) => {
+    console.log(`[update] downloaded ${info.version}`)
+    sendToRenderer(UPDATE_CHANNELS.downloaded, { version: info.version })
+  })
+  ipcMain.on(UPDATE_CHANNELS.downloadRequest, (event) => {
+    if (!windowFromSender(event)) return
+    void autoUpdater
+      .downloadUpdate()
+      .catch((error) => console.error("[update]", error))
+  })
+  ipcMain.on(UPDATE_CHANNELS.installRequest, (event) => {
+    if (!windowFromSender(event)) return
+    autoUpdater.quitAndInstall()
+  })
+  autoUpdater.on("update-not-available", (info) => {
+    console.log(`[update] up to date (${info.version})`)
+    sendToRenderer(UPDATE_CHANNELS.notAvailable, {
+      version: info.version,
+      currentHash: lastHashStatus?.currentHash ?? null,
+      feedHash: lastHashStatus?.feedHash ?? null,
+    })
+  })
+  autoUpdater.on("error", (error) => {
+    console.error("[update]", error.message)
+    sendToRenderer(UPDATE_CHANNELS.error, {
+      message: friendlyUpdateError(error.message),
+    })
+  })
+  let currentFeed = ""
+  const applyFeed = async (): Promise<boolean> => {
+    const url = feedUrlFor(port, await fetchFeedSettings(port))
+    if (url === currentFeed) return false
+    currentFeed = url
+    autoUpdater.setFeedURL({ provider: "generic", url })
+    console.log(`[update] feed ${url}`)
+    return true
+  }
+  const embeddedHash = ((): string | null => {
+    try {
+      const parsed = JSON.parse(
+        readFileSync(join(APP_ROOT, "dist-electron", "build-info.json"), "utf8"),
+      ) as { payloadSha256?: unknown }
+      return typeof parsed.payloadSha256 === "string" ? parsed.payloadSha256 : null
+    } catch {
+      return null
+    }
+  })()
+  const fetchFeedText = async (path: string): Promise<string | null> => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    timer.unref()
+    try {
+      const response = await fetch(
+        `${currentFeed.replace(/\/+$/, "")}/${path}`,
+        { signal: controller.signal },
+      )
+      if (!response.ok) return null
+      return await response.text()
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const check = async (): Promise<void> => {
+    await applyFeed()
+    let forced = false
+    if (embeddedHash && currentFeed) {
+      const [latestYml, feedHashText] = await Promise.all([
+        fetchFeedText("latest.yml"),
+        fetchFeedText("build-hash.json"),
+      ])
+      let feedHash: string | null = null
+      if (feedHashText) {
+        try {
+          const parsed = JSON.parse(feedHashText) as { payloadSha256?: unknown }
+          feedHash = typeof parsed.payloadSha256 === "string" ? parsed.payloadSha256 : null
+        } catch {
+          feedHash = null
+        }
+      }
+      const latestVersion = latestYml ? parseLatestVersion(latestYml) : null
+      lastHashStatus = { currentHash: embeddedHash, feedHash, latestVersion }
+      sendToRenderer(UPDATE_CHANNELS.hashStatus, lastHashStatus)
+      if (
+        shouldOfferHashUpdate({
+          latestVersion,
+          currentVersion: app.getVersion(),
+          embeddedHash,
+          feedHash,
+        })
+      ) {
+        console.log("[update] same version with a different payload hash; offering update")
+        ;(autoUpdater as unknown as { isUpdateAvailable: unknown }).isUpdateAvailable =
+          async () => true
+        forced = true
+      }
+    }
+    try {
+      await autoUpdater.checkForUpdates()
+    } catch {
+      // The autoUpdater "error" event reports this to the renderer.
+    } finally {
+      if (forced) {
+        delete (autoUpdater as unknown as { isUpdateAvailable?: unknown })
+          .isUpdateAvailable
+      }
+    }
+  }
+  ipcMain.on(UPDATE_CHANNELS.checkRequest, (event) => {
+    if (!windowFromSender(event)) return
+    void check()
+  })
+  setTimeout(() => void check(), 5000).unref()
+  const feedTimer = setInterval(() => {
+    void applyFeed().then((changed) => {
+      if (changed) void check()
+    })
+  }, 60_000)
+  feedTimer.unref()
+  const checkTimer = setInterval(() => void check(), 6 * 60 * 60 * 1000)
+  checkTimer.unref()
+}
+
+async function bootstrap(): Promise<void> {
+  const forceSpawn = process.argv.includes("--spawn-server")
+  const devURL = forceSpawn
+    ? null
+    : (process.env.RELAY_DEV_URL ??
+      (app.isPackaged ? null : "http://localhost:4311"))
+  if (devURL) {
+    const reachable = await probeOK(`${devURL}/api/state`)
+    if (reachable) {
+      createWindow(devURL, false)
+      return
+    }
+    if (process.env.RELAY_DEV_URL) {
+      createWindow(devURL, false)
+      return
+    }
+  }
+  const url = await startServer()
+  createWindow(url, true)
+  setupAutoUpdate(Number(new URL(url).port))
+}
+
+function windowFromSender(
+  event: IpcMainEvent | IpcMainInvokeEvent,
+): BrowserWindow | null {
+  return mainWindow && event.sender === mainWindow.webContents ? mainWindow : null
+}
+
+function registerWindowControlHandlers(): void {
+  ipcMain.on(WINDOW_CONTROL_CHANNELS.minimize, (event) => {
+    windowFromSender(event)?.minimize()
+  })
+  ipcMain.on(WINDOW_CONTROL_CHANNELS.toggleMaximize, (event) => {
+    const win = windowFromSender(event)
+    if (!win) return
+    if (win.isMaximized()) win.unmaximize()
+    else win.maximize()
+  })
+  ipcMain.on(WINDOW_CONTROL_CHANNELS.close, (event) => {
+    windowFromSender(event)?.close()
+  })
+  ipcMain.handle(WINDOW_CONTROL_CHANNELS.isMaximized, (event) => {
+    return windowFromSender(event)?.isMaximized() ?? false
+  })
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  registerWindowControlHandlers()
+  app.on("second-instance", () => {
+    if (!mainWindow) return
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
+  })
+  void app.whenReady().then(async () => {
+    try {
+      await bootstrap()
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      dialog.showErrorBox("Relay failed to start", serverFailure ?? message)
+      app.quit()
+    }
+  })
+  app.on("activate", () => {
+    if (mainWindow === null && lastURL) createWindow(lastURL, true)
+  })
+  app.on("window-all-closed", () => {
+    app.quit()
+  })
+  app.on("before-quit", (event) => {
+    const child = serverProcess
+    if (!child || serverQuitStarted) return
+    serverQuitStarted = true
+    event.preventDefault()
+    let finished = false
+    const finish = (): void => {
+      if (finished) return
+      finished = true
+      clearTimeout(forceTimer)
+      if (serverProcess === child) serverProcess = null
+      app.quit()
+    }
+    const forceTimer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {
+        // Already gone.
+      }
+      finish()
+    }, 3000)
+    forceTimer.unref()
+    child.once("exit", finish)
+    if (serverPort) {
+      void fetch(`http://127.0.0.1:${serverPort}/api/shutdown`, {
+        method: "POST",
+      }).catch(() => {
+        try {
+          child.kill()
+        } catch {
+          finish()
+        }
+      })
+    } else {
+      try {
+        child.kill()
+      } catch {
+        finish()
+      }
+    }
+  })
+}

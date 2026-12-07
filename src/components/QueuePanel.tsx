@@ -1,0 +1,378 @@
+import { useEffect, useRef, useState } from "react"
+import type { RunnerState, Task, TaskStatus } from "../../shared/types"
+import {
+  formatCost,
+  formatDuration,
+  formatRelative,
+  formatTokens,
+  statusLabel,
+} from "../lib/format"
+import { tokenUsageTotal } from "../../shared/usage"
+import { Icon, type IconName } from "./Icon"
+
+const ACTIVE: TaskStatus[] = ["queued", "planning", "running", "reviewing"]
+
+function isActive(task: Task): boolean {
+  return ACTIVE.includes(task.status)
+}
+
+function statusIcon(status: TaskStatus): IconName {
+  if (status === "done") return "check"
+  if (status === "failed") return "alert"
+  if (status === "cancelled") return "stop"
+  if (status === "planning" || status === "running" || status === "reviewing") {
+    return "loader"
+  }
+  return "clock"
+}
+
+function statusToneClass(status: TaskStatus): string {
+  if (status === "done") return "done"
+  if (status === "failed") return "failed"
+  if (status === "cancelled") return "cancelled"
+  if (status === "planning" || status === "running" || status === "reviewing") {
+    return "live"
+  }
+  return "queued"
+}
+
+interface QueuePanelProps {
+  tasks: Task[]
+  selectedID: string | null
+  runner: RunnerState
+  live: boolean
+  hasProject: boolean
+  autoRun: boolean
+  pendingPermissions: number
+  pendingInquiries: number
+  now: number
+  onSelect: (id: string) => void
+  onNew: () => void
+  onStart: () => void
+  onPause: () => void
+  onMove: (ids: string[]) => void
+  onReviewPermissions: () => void
+  onReviewInquiries: () => void
+}
+
+export function QueuePanel({
+  tasks,
+  selectedID,
+  runner,
+  live,
+  hasProject,
+  autoRun,
+  pendingPermissions,
+  pendingInquiries,
+  now,
+  onSelect,
+  onNew,
+  onStart,
+  onPause,
+  onMove,
+  onReviewPermissions,
+  onReviewInquiries,
+}: QueuePanelProps) {
+  const [tab, setTab] = useState<"active" | "history">("active")
+  const lastSelection = useRef("")
+  const activeTasks = tasks.filter(isActive)
+  const historyTasks = tasks.filter((task) => !isActive(task))
+  const queued = activeTasks.filter((task) => task.status === "queued").length
+  const activeRuns = tasks.filter(
+    (task) =>
+      task.status === "running" ||
+      task.status === "planning" ||
+      task.status === "reviewing",
+  ).length
+  const visible = tab === "active" ? activeTasks : [...historyTasks].reverse()
+  const currentTask = tasks.find((task) => task.id === runner.currentTaskID) ?? null
+
+  useEffect(() => {
+    const task = tasks.find((item) => item.id === selectedID)
+    if (!task) return
+    const key = `${task.id}:${isActive(task)}`
+    if (lastSelection.current === key) return
+    lastSelection.current = key
+    setTab(isActive(task) ? "active" : "history")
+  }, [tasks, selectedID])
+
+  function move(taskID: string, direction: -1 | 1) {
+    const ids = activeTasks.map((task) => task.id)
+    const index = ids.indexOf(taskID)
+    const target = index + direction
+    if (index === -1 || target < 0 || target >= ids.length) return
+    const next = [...ids]
+    const [item] = next.splice(index, 1)
+    if (!item) return
+    next.splice(target, 0, item)
+    onMove([...next, ...historyTasks.map((task) => task.id)])
+  }
+
+  return (
+    <aside className="queue" aria-label="Job queue">
+      <header className="queue__head">
+        <div className="queue__heading">
+          <h1 className="queue__title">Queue</h1>
+          <p className="queue__subtitle">
+            {activeTasks.length === 0
+              ? "Nothing waiting"
+              : `${queued} queued · ${activeTasks.length - queued} in flight`}
+          </p>
+        </div>
+        <div className="queue__signals">
+          {pendingPermissions > 0 ? (
+            <button
+              className="signal-chip signal-chip--warning"
+              onClick={onReviewPermissions}
+              title="Review pending permission requests"
+            >
+              <Icon name="shield" size={16} />
+              {pendingPermissions}
+            </button>
+          ) : null}
+          {pendingInquiries > 0 ? (
+            <button
+              className="signal-chip signal-chip--primary"
+              onClick={onReviewInquiries}
+              title="Review pending agent questions"
+            >
+              <Icon name="question" size={16} />
+              {pendingInquiries}
+            </button>
+          ) : null}
+          <button
+            className="icon-button queue__new"
+            onClick={onNew}
+            aria-label="New job"
+            title="New job (Ctrl+N)"
+          >
+            <Icon name="plus" size={20} />
+          </button>
+        </div>
+      </header>
+
+      {activeTasks.length > 0 ? (
+        <section
+          className={`queue__runner${currentTask ? " is-active" : ""}`}
+          aria-label="Queue runner"
+        >
+          {currentTask ? (
+            <button
+              className="runner__now"
+              onClick={() => onSelect(currentTask.id)}
+              title={currentTask.title}
+            >
+              <span className="runner__icon">
+                <span className="equalizer" aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              </span>
+              <span className="runner__text">
+                <span className="runner__label">
+                  {!live
+                    ? "Working offline"
+                    : runner.running
+                      ? activeRuns > 1
+                        ? `${activeRuns} jobs running`
+                        : "Running now"
+                      : activeRuns > 1
+                        ? `${activeRuns} jobs finishing`
+                        : "Finishing current job"}
+                </span>
+                <span className="runner__title">{currentTask.title}</span>
+              </span>
+            </button>
+          ) : (
+            <div className="runner__now">
+              <span className="runner__icon">
+                <Icon name="clock" size={18} />
+              </span>
+              <span className="runner__text">
+                <span className="runner__label">
+                  {runner.paused ? "Paused" : "Ready"}
+                </span>
+                <span className="runner__title">
+                  {queued === 0
+                    ? "No jobs waiting"
+                    : queued === 1
+                      ? "1 job waiting"
+                      : `${queued} jobs waiting`}
+                </span>
+              </span>
+            </div>
+          )}
+
+          {runner.running ? (
+            <button
+              className="runner__action runner__action--icon"
+              onClick={onPause}
+              aria-label="Pause new jobs"
+              title="Pause after the current jobs finish"
+            >
+              <Icon name="pause" size={18} />
+            </button>
+          ) : (
+            <button
+              className="button button--filled runner__action"
+              onClick={onStart}
+              disabled={queued === 0 || !hasProject}
+              aria-label="Run queue"
+              title={
+                !hasProject
+                  ? "Choose a project folder first"
+                  : queued === 0
+                    ? "Add a queued job first"
+                    : runner.paused
+                      ? "Run the queue and resume auto-run"
+                      : "Run the queue"
+              }
+            >
+              <Icon name="play" size={16} />
+              Run
+              {queued > 0 ? <span className="button__count">{queued}</span> : null}
+            </button>
+          )}
+        </section>
+      ) : null}
+
+      <div className="segmented" role="tablist" aria-label="Queue view">
+        <button
+          role="tab"
+          aria-selected={tab === "active"}
+          className={`segmented__item${tab === "active" ? " is-selected" : ""}`}
+          onClick={() => setTab("active")}
+        >
+          Active
+          <span className="segmented__count">{activeTasks.length}</span>
+        </button>
+        <button
+          role="tab"
+          aria-selected={tab === "history"}
+          className={`segmented__item${tab === "history" ? " is-selected" : ""}`}
+          onClick={() => setTab("history")}
+        >
+          History
+          <span className="segmented__count">{historyTasks.length}</span>
+        </button>
+      </div>
+
+      <div className="queue__list" role="listbox" aria-label={`${tab} jobs`}>
+        {visible.length === 0 ? (
+          <div className="queue__empty">
+            <span className="queue__empty-icon">
+              <Icon name={tab === "active" ? "inbox" : "clock"} size={26} />
+            </span>
+            <p>{tab === "active" ? "No active jobs." : "Finished jobs land here."}</p>
+            {tab === "active" ? (
+              <button
+                className="button button--tonal button--small"
+                onClick={onNew}
+                title="New job (Ctrl+N)"
+              >
+                <Icon name="plus" size={16} />
+                Add a job
+              </button>
+            ) : null}
+          </div>
+        ) : null}
+
+        {visible.map((task) => {
+          const selected = task.id === selectedID
+          const done = task.subtasks.filter((subtask) => subtask.status === "done").length
+          const total = task.subtasks.length
+          const canMove = task.status === "queued"
+          const tone = statusToneClass(task.status)
+          const liveStatus =
+            task.status === "running" ||
+            task.status === "planning" ||
+            task.status === "reviewing"
+          return (
+            <div
+              key={task.id}
+              role="option"
+              aria-selected={selected}
+              tabIndex={0}
+              className={`job-card job-card--${tone}${selected ? " is-selected" : ""}`}
+              onClick={() => onSelect(task.id)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" || event.key === " ") {
+                  event.preventDefault()
+                  onSelect(task.id)
+                }
+              }}
+            >
+              <span className={`job-card__avatar job-card__avatar--${tone}`}>
+                <Icon
+                  name={statusIcon(task.status)}
+                  size={18}
+                  className={liveStatus ? "spin-slow" : ""}
+                />
+              </span>
+              <span className="job-card__body">
+                <span className="job-card__top">
+                  <span className="job-card__seq">{String(task.seq).padStart(2, "0")}</span>
+                  <span className="job-card__title">{task.title}</span>
+                </span>
+                <span className="job-card__meta">
+                  <span className={`job-card__status tone-${tone}`}>
+                    {statusLabel(task.status)}
+                  </span>
+                  {task.quickShot ? <span>Quick shot</span> : null}
+                  {total > 0 ? <span>{done}/{total}</span> : null}
+                  {task.cost > 0 ? <span>{formatCost(task.cost)}</span> : null}
+                  {tokenUsageTotal(task.tokens) > 0 ? (
+                    <span>{formatTokens(task.tokens)} tok</span>
+                  ) : null}
+                  <span className="job-card__time">
+                    {liveStatus
+                      ? formatDuration(task.startedAt, now)
+                      : task.finishedAt
+                        ? formatRelative(task.finishedAt, now)
+                        : formatRelative(task.createdAt, now)}
+                  </span>
+                </span>
+                {task.status === "running" && total > 0 ? (
+                  <span className="progress progress--small" aria-hidden="true">
+                    <span style={{ width: `${Math.max(6, (done / total) * 100)}%` }} />
+                  </span>
+                ) : null}
+              </span>
+              {canMove ? (
+                <span className="job-card__move">
+                  <button
+                    className="mini-button"
+                    aria-label="Move job up"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      move(task.id, -1)
+                    }}
+                  >
+                    <Icon name="chevron-up" size={14} />
+                  </button>
+                  <button
+                    className="mini-button"
+                    aria-label="Move job down"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      move(task.id, 1)
+                    }}
+                  >
+                    <Icon name="chevron-down" size={14} />
+                  </button>
+                </span>
+              ) : null}
+            </div>
+          )
+        })}
+      </div>
+
+      <footer className="queue__foot">
+        <span className={`signal-dot${live ? " is-on" : ""}`} />
+        <span>{live ? "Connected to the local relay" : "Reconnecting to the relay"}</span>
+        {autoRun ? <span className="queue__auto">Auto-run</span> : null}
+      </footer>
+    </aside>
+  )
+}

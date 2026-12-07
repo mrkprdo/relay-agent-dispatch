@@ -1,0 +1,227 @@
+import { useEffect, useState, type FormEvent } from "react"
+import type { AttachmentInput as AttachmentInputData, Task } from "../../shared/types"
+import { statusLabel, statusTone } from "../lib/format"
+import { AttachmentInput, toAttachmentInput, type StagedAttachment } from "./AttachmentInput"
+import { Icon } from "./Icon"
+import { Sheet } from "./Sheet"
+
+interface FollowUpSheetProps {
+  open: boolean
+  task: Task | null
+  verifyEnabled: boolean
+  onClose: () => void
+  onSubmit: (
+    sessionID: string,
+    text: string,
+    quickShot: boolean,
+    attachments: AttachmentInputData[],
+  ) => Promise<void>
+}
+
+export function FollowUpSheet({
+  open,
+  task,
+  verifyEnabled,
+  onClose,
+  onSubmit,
+}: FollowUpSheetProps) {
+  const targets = task?.subtasks.filter((subtask) => subtask.sessionID) ?? []
+  const [sessionID, setSessionID] = useState("")
+  const [text, setText] = useState("")
+  const [quickShot, setQuickShot] = useState(false)
+  const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    const latest = [...targets].sort(
+      (a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0),
+    )[0]
+    setSessionID(latest?.sessionID ?? "")
+    setText("")
+    setQuickShot(false)
+    setStagedAttachments([])
+    setError(null)
+    setSubmitting(false)
+  }, [open, task?.id])
+
+  async function submit(event?: FormEvent) {
+    event?.preventDefault()
+    if (submitting) return
+    if (!sessionID) {
+      setError("Choose a subagent session to continue.")
+      return
+    }
+    if (!text.trim()) {
+      setError("Describe what should change.")
+      return
+    }
+    setSubmitting(true)
+    setError(null)
+    try {
+      await onSubmit(
+        sessionID,
+        text.trim(),
+        quickShot,
+        stagedAttachments.map(toAttachmentInput),
+      )
+      onClose()
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Could not send the follow-up",
+      )
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const selected = targets.find((subtask) => subtask.sessionID === sessionID)
+
+  return (
+    <Sheet
+      open={open}
+      onClose={onClose}
+      title="Follow up"
+      meta={
+        task
+          ? `Job ${String(task.seq).padStart(2, "0")} · Steer a session`
+          : "Steer a session"
+      }
+      size="lg"
+      variant="dialog"
+      footer={
+        <>
+          <span className="sheet__hint">
+            <kbd className="kbd kbd--wide">Ctrl</kbd>
+            <span>+</span>
+            <kbd className="kbd">Enter</kbd>
+            <span>to send</span>
+          </span>
+          <div className="sheet__actions">
+            <button className="button button--ghost" onClick={onClose} type="button">
+              Cancel
+            </button>
+            <button
+              className="button button--primary"
+              onClick={() => void submit()}
+              disabled={submitting || targets.length === 0}
+            >
+              <Icon
+                name={submitting ? "loader" : "message"}
+                size={14}
+                className={submitting ? "spin" : ""}
+              />
+              {submitting ? "Sending…" : "Send follow-up"}
+            </button>
+          </div>
+        </>
+      }
+    >
+      <form className="form" onSubmit={(event) => void submit(event)}>
+        <label className="field">
+          <span className="field__label">
+            Session
+            {selected ? (
+              <span className={`field__value tone-${statusTone(selected.status)}`}>
+                {statusLabel(selected.status)}
+              </span>
+            ) : null}
+          </span>
+          <span className="field__help">
+            Relay reopens this subagent&rsquo;s existing OpenCode session. Its transcript,
+            tool history, and edits stay in context.
+          </span>
+          <select
+            className="select"
+            value={sessionID}
+            onChange={(event) => setSessionID(event.target.value)}
+            disabled={targets.length === 0}
+          >
+            {targets.map((subtask) => (
+              <option key={subtask.id} value={subtask.sessionID ?? ""}>
+                {subtask.id} · {subtask.title} ({statusLabel(subtask.status)})
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <label className="field">
+          <span className="field__label">What should change?</span>
+          <span className="field__help">
+            {quickShot
+              ? "Sent directly to the selected session for a direct answer. No verifier, commit, or merge runs."
+              : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
+          </span>
+          <textarea
+            className="textarea"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault()
+                void submit()
+              }
+            }}
+            placeholder={
+              "Example: Keep the new redirect logic, but preserve the existing query string. Add a regression test for both paths."
+            }
+            rows={8}
+            maxLength={20000}
+          />
+        </label>
+
+        <AttachmentInput
+          staged={stagedAttachments}
+          onStagedChange={setStagedAttachments}
+          disabled={submitting}
+        />
+
+        <label className="check-row">
+          <input
+            type="checkbox"
+            checked={quickShot}
+            onChange={(event) => setQuickShot(event.target.checked)}
+          />
+          <span className="check-row__text">
+            <span className="check-row__label">Quick shot</span>
+            <span className="check-row__desc">
+              Direct LLM query and response in this session — skips the verifier, commit,
+              and merge. The reply is recorded on the follow-up.
+            </span>
+          </span>
+        </label>
+
+        {quickShot ? (
+          <div className="inline-ok">
+            <Icon name="bolt" size={16} />
+            <span>
+              Quick shot: answer only. The job&rsquo;s status, verdict, and branch are left
+              unchanged.
+            </span>
+          </div>
+        ) : (
+          <div className={verifyEnabled ? "inline-ok" : "inline-warn"}>
+            <Icon name={verifyEnabled ? "check-circle" : "alert"} size={16} />
+            <span>
+              {verifyEnabled
+                ? "A fresh verifier runs after this follow-up and replaces the previous verdict."
+                : "Verification is off, so this follow-up will not be re-verified."}
+            </span>
+          </div>
+        )}
+
+        {targets.length === 0 ? (
+          <p className="panel__empty">This job has no subagent sessions to continue.</p>
+        ) : null}
+
+        {error ? (
+          <div className="inline-error">
+            <Icon name="alert" size={15} />
+            {error}
+          </div>
+        ) : null}
+      </form>
+    </Sheet>
+  )
+}

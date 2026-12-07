@@ -1,0 +1,143 @@
+# Relay
+
+A local dispatch queue for OpenCode agents. Queue up coding jobs and walk away: Relay scans your repository once, turns each job into a dependency-aware plan, runs the subtasks as parallel OpenCode sessions in an isolated git worktree, verifies the result in a fresh session, then commits and merges verified work back into your checked-out branch. Failed or unverified work stays on its own branch for review. Relay never pushes on its own.
+
+```
+queued → planning → running → reviewing → done
+```
+
+## Features
+
+- **Unattended queue** — Jobs run in order, one queued job at a time, or immediately with **Start now** / **Run now**. Different projects run in parallel, each in its own worktree. Pause the queue anytime; see [How to use](#how-to-use).
+- **Inspect → Dispatch → Verify pipeline** — A read-only recon session briefs the repo once (cached and reused for every job, rescan on demand). A harness then plans 1–12 subtasks with dependencies, files, and acceptance checks. Subagents run in parallel in a temporary worktree, and a fresh verifier session checks the result, runs your checks, and fixes small gaps.
+- **Safe handoff** — Every job gets a `relay/<task id>` branch and worktree. Successful, verified jobs merge into the branch you had checked out when the job started (your uncommitted edits are set aside and restored around the merge); everything else keeps its branch for review. Nothing is pushed automatically — the top-bar git chip shows branch, ahead/behind, and changed files, with manual **Fetch** and **Push**.
+- **Everything inspectable** — Pipeline stages, brief, plan, verification, outcome, and event log live in one workspace, and every harness, subagent, and verifier transcript is one click away. Cost and token use are shown per job.
+- **Follow up and retry** — Steer a finished subagent session with a follow-up message (it keeps its transcript and edits, then re-verifies and re-merges), or retry a job now or in queue, from a fresh worktree or continuing the old one. A **Quick shot** sends a single read-only question and records the reply — no scan, plan, or worktree.
+- **Attachments** — Add screenshots, documents, or logs (up to 10 files, 10 MB each, 20 MB total) to a job's prompts — planner, subagents, and verifier all see them.
+- **Permissions and questions** — Auto-approve is on by default, or turn it off and approve edits and shell commands yourself. Subagents can raise a blocking question that waits for your answer in the UI.
+- **Telegram remote control** — Optionally drive the queue from your phone via an allowlisted-only bot: add jobs, run/pause, retry, cancel, follow up, approve permissions, and answer questions. No public URL or webhook needed.
+- **Built-in terminal, themes, shortcuts** — A resizable shell panel docked at the bottom (`Ctrl+J`), light/dark/system themes with a choice of source color, and keyboard shortcuts (`Ctrl+N` new job, `Ctrl+Tab` cycle projects). Each project keeps its own terminal session, and switching projects does not stop it or the processes running in it.
+- **Web or desktop** — Run it in the browser or as a Windows desktop app (below), with local-folder or URL update feeds.
+
+## Screenshots
+
+_Screenshots use a demo project with sample history._
+
+![Relay queue and job detail in light mode](docs/screenshots/queue-light.png)
+
+![Relay queue and job detail in dark mode](docs/screenshots/queue-dark.png)
+
+![Relay git status sheet showing branch, upstream, position, remote, and working tree changes](docs/screenshots/git-status.png)
+
+<img src="docs/screenshots/mobile.png" alt="Relay queue and job detail on a narrow screen" width="390" />
+
+## Requirements
+
+- Node 22 or newer
+- OpenCode V2 installed and running (`opencode --version` should report `2.x`)
+- Git on `PATH`, and a project folder that is a git repository — every job runs in its own worktree and merges back into the checked-out branch
+- Optional: outbound HTTPS to `api.telegram.org` for Telegram control
+
+Relay auto-discovers the local OpenCode service through its standard service registration and uses its credentials automatically. You can instead point Relay at an explicit URL and password in Settings. On Windows PowerShell, if the unsigned `npm.ps1` shim is blocked, use `npm.cmd` in place of `npm`.
+
+## Install from source
+
+### Desktop app (Windows)
+
+```sh
+npm install
+npm run build     # production build (client + Electron bundles)
+npm run package   # build, then create the installer in release/
+npm run install   # silently install the newest installer from release/
+```
+
+Or run without installing: `npm run electron`. For desktop development with hot reload, run `npm run dev` in one terminal and `npm run electron:dev` in another. The top-level `Makefile` (`make build`, `make package`, `make install`) runs the same first three steps.
+
+The packaged app keeps its state in `%APPDATA%\Relay\data`; dev runs use `./data`. It checks for updates on startup and every six hours and prompts before downloading. Point **Settings → App updates** at a local folder or a URL serving `latest.yml`, the installer, and its `.blockmap` to publish updates: bump `version` in `package.json`, run `make package`, copy those files plus `build-hash.json` from `release/` into the feed, and running apps will offer the update. **Settings → App updates → Check now** checks immediately.
+
+### Web app
+
+```sh
+npm install
+npm run build
+npm start
+```
+
+Open <http://127.0.0.1:4310>. For development, `npm run dev` serves the UI at <http://localhost:4311> (the Vite server proxies `/api` to the Relay server on port 4310).
+
+State lives in `./data` by default; set `RELAY_DATA_DIR` to place it elsewhere, and `PORT` / `HOST` to change the listen address (default `127.0.0.1:4310`; loopback only — see [Safety](#safety-and-data)).
+
+## How to use
+
+1. **Start OpenCode** so its local service is running (`opencode.cmd service status` shows the address on Windows), then launch Relay.
+2. **Choose a project** with the project chip in the top bar. Relay keeps a separate queue, history, and cached repo brief per project, and restores the last active project on startup. Switching projects only changes the view — running jobs keep going.
+3. **Check Settings** (gear icon) if you want anything other than the defaults: harness and subagent models and effort levels (leave both on **Server default** to skip this), concurrency caps, auto-run, auto-approve, verification, and Telegram. Defaults: up to 3 parallel subagents per job, 3 concurrent jobs per project, 6 subtasks per job, agents `plan` (harness, read-only) and `build` (subagents), with auto-run, auto-approve, and verification on.
+4. **Add a job** with **New job** (`Ctrl+N`, or `n` when not typing): a title plus a brief that states the outcome, constraints, and how to know it's done. Optionally attach files, override the effort for this job, or tick **Quick shot** for a one-off read-only question. Then **Start now** to dispatch immediately or **Add to queue**. The first job scans the repository; later jobs reuse the cached brief (use **Rescan** after large changes).
+5. **Watch it run** in the workspace: pipeline stages, plan, event log, and linked session transcripts. If a permission or agent question needs you, it surfaces on the job (and in Telegram, if enabled). **Run queue** starts or resumes queued work; pausing or turning off **Auto-run new jobs** in Settings holds it.
+6. **Collect the result**. A verified job is committed and merged into the branch you had checked out, so it shows up in your working tree — uncommitted edits you had were set aside and restored around the merge. A failed, cancelled, conflicting, or unverified job keeps its `relay/<task id>` branch unmerged for review; open the job to see why, then **Follow up**, **Retry now**, or **Retry in queue**, or merge the branch yourself. To publish, open the top-bar git chip and click **Push** when the branch is ahead of its upstream — Relay never pushes automatically.
+
+The git chip also opens the full git status: branch, upstream, ahead/behind, remote, and changed files, with **Refresh**, **Fetch**, and **Push**. Push is only enabled on a branch with an upstream that is ahead, not behind, and not during a merge or while a job is running; it sends committed history only.
+
+## Settings worth knowing
+
+Everything in the Settings sheet applies immediately and is saved in `data/state.json`:
+
+| Setting | What it does |
+| --- | --- |
+| Server URL / password | Explicit OpenCode service. Empty URL means auto-discovery. |
+| Harness / subagent model, agent, effort | Who plans the job (`plan` by default, read-only) and who runs subtasks and verification (`build` by default). Effort is the model's reasoning variant; a job can override it. |
+| Max parallel subagents (1–8, default 3) | Concurrent sessions inside one job. |
+| Max concurrent jobs (1–8, default 3) | Jobs from one project running at once via Start now / Run now. Queued jobs still start one at a time, only when nothing is running. |
+| Max subtasks per job (1–12, default 6) | Hard cap on the harness plan. |
+| Auto-run new jobs | Start each project's queue as soon as a job is added. Pause the queue to hold work. |
+| Auto-approve permissions | On: sessions get an allow-all ruleset. Off: edits and shell commands wait for your approval. |
+| Allow agent questions | Let subagents/verifier ask a blocking question instead of guessing. Off by default. |
+| Verify with a fresh session | Run a separate verifier after dispatch. Skipped if any subtask failed. |
+| Stop queue on failure | Pause the project's queue after a failed or cancelled job. |
+
+Shortcuts: `Ctrl+J` / `` Ctrl+` `` toggles the terminal panel, `Ctrl+N` opens the new-job sheet, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles projects. In a browser, Chrome may reserve some of these (such as `Ctrl+N`); they work reliably in the desktop app.
+
+## Telegram
+
+Relay can run as a Telegram bot over long polling — no public URL, webhook, or open port. Message [@BotFather](https://t.me/BotFather), create a bot, paste its token into **Settings → Telegram remote control**, then message your bot `/id` and add the returned chat ID to **Allowed chat IDs**. Only listed chats can do anything; with no chat IDs configured the bot just replies with its own ID.
+
+From an allowed chat you can check `/status` and `/jobs`, add jobs (`/new [now|queue] <brief>`), run or pause the queue, switch projects, retry, cancel, delete, follow up, rescan, and answer permission requests and agent questions (buttons or `/allow`, `/always`, `/deny`, `/answer`). Treat the token like a password: anyone who can use the bot or read `state.json` can add jobs, approve permissions, and answer questions.
+
+## Safety and data
+
+- **Local only.** The server binds to `127.0.0.1` and has no authentication of its own. Do not expose it to a network — the built-in terminal panel runs shell commands with your privileges in the project folder.
+- **Auto-approve is on by default**, which gives agents file and shell access in the job's worktree, and verified work merges into your checkout automatically. Only run Relay on repositories you can restore.
+- **State stays on your machine** in `data/state.json` (settings, queues, logs, cached briefs, and any service password or Telegram token you entered; the directory is gitignored). Job attachments live in `data/attachments/<job id>/` beside it. Nothing leaves the machine except OpenCode calls and, if enabled, Telegram API calls.
+- **Deleting a job** removes its worktree and branch. Removing a project deletes its Relay history but leaves the folder and OpenCode sessions untouched.
+
+## Development
+
+```sh
+npm run typecheck   # TypeScript
+npm test            # parser, engine, store, and UI logic tests
+npm run build       # typecheck + client build + Electron bundles
+```
+
+Layout: `shared/types.ts` (state and API types), `server/` (store, OpenCode client, prompts, engine runners, git worktrees, Telegram, terminal, HTTP/SSE API), `src/` (React UI), `electron/main.ts` (desktop shell). The engine is per-project: recon → plan → dispatch → verify → commit/merge handoff. Session completion is polled (~1.5s), and the browser receives full state snapshots over server-sent events.
+
+## License
+
+Relay is released under the [MIT License](LICENSE). Anyone may use, copy, modify, merge, publish, distribute, sublicense, sell, fork, and create derivatives freely, subject to including the copyright and permission notice in copies or substantial portions. The software is provided AS IS without warranty of any kind. The owner retains ownership and may continue using Relay without restriction.
+
+## Troubleshooting
+
+- **OpenCode offline** — Run `opencode.cmd service status`, restart the service if needed, or set an explicit server URL and password in Settings.
+- **UI opens but jobs don't start** — Check the connection indicator and **Settings → Connection test**. With auto-run on, a job also needs an idle, unpaused queue.
+- **`npm` fails inside an agent on Windows** — PowerShell may block the unsigned `npm.ps1` shim. Use `npm.cmd`; this is a host configuration issue, not a Relay setting.
+- **A job hangs** — It's probably waiting on a permission (approve it on the job or in Telegram) or on an agent question (answer the card on the job).
+- **My checkout is unchanged after a job finished** — The branch wasn't merged: verification failed, you switched branches, or the merge conflicted. The job log says why; the `relay/<task id>` branch is kept for review. If restoring your uncommitted edits conflicted after a merge, resolve the markers and drop the `relay-autostash` stash when satisfied.
+- **The remote is behind after a merge** — Relay never pushes. Use the git chip's **Push** (committed history only; commit remaining working-tree changes first).
+- **Push fails with "the receiving end does not support this repository's hash algorithm" / "the remote end hung up unexpectedly"** — `git push --set-upstream origin dev` fails when the local repository uses the SHA-256 object format but GitHub (and most remotes) only support SHA-1; Relay's git chip now names this error and **Push**/**Fetch** are rejected until converted. Confirm with `git -C D:\oc-todo rev-parse --show-object-format` and `git -C D:\oc-todo config --get extensions.objectformat`. Prevent recurrence: check `git config --global --get init.defaultObjectFormat`; if it is `sha256`, unset it with `git config --global --unset init.defaultObjectFormat` so future `git init` creates SHA-1 repositories. Convert manually, outside Relay (Relay never converts or pushes): quit Relay / finish running jobs and remove extra worktrees first, then from `D:\oc-todo` run `node scripts/convert-to-sha1.mjs D:\oc-todo` — it keeps the old `.git` as a sibling `*.git-sha256-backup-*` directory until the push succeeds, leaves the working tree and ignored files such as `data/` untouched, changes all commit hashes and invalidates commit signatures, and refuses dirty trees, linked worktrees, and repositories with remote-tracking history. Verify manually: `git rev-parse --show-object-format` shows `sha1` and `git status` is clean, then publish yourself with `git push --set-upstream origin dev`.
+- **"Not a git repository"** — Relay requires git so each job can run in its own worktree. Pick a repository or initialize one first.
+- **Telegram bot is silent** — Check the token in Settings, confirm your chat ID is allowed, and that the machine can reach `api.telegram.org`. **Test bot** shows the exact API error.
+
+## Limitations
+
+- Single-user and local-only: no cloud sync, multi-user auth, or remote deployment. Telegram control is limited to allowlisted chat IDs with no per-user roles.
+- Jobs are isolated per job, not per subtask: subtasks of one job share its worktree (the planner is told to avoid same-file parallelism). Concurrent jobs branch from the same `HEAD`, so overlapping changes can conflict at merge time — the later branch is left for review.
+- Relay does not push and does not wait for remote CI. The terminal panel is a piped shell, not a pseudo-terminal, so full-screen programs (vim, less, an interactive `opencode` session) belong in a real terminal window.

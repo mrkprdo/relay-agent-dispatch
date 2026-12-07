@@ -1,0 +1,2112 @@
+import { stat } from "node:fs/promises"
+import { resolve } from "node:path"
+import type {
+  FormInfo,
+  PermissionRequest,
+  SessionInfo,
+} from "@opencode/client"
+import type {
+  FollowUp,
+  InquiryAnswer,
+  ModelChoice,
+  PendingPermission,
+  ProjectContext,
+  RunnerState,
+  SessionUsage,
+  Subtask,
+  Task,
+  TaskEffort,
+  TokenUsage,
+  WorktreeMode,
+} from "../shared/types"
+import { effectiveEffort, withEffort } from "../shared/effort"
+import {
+  addTokenUsage,
+  diffTokenUsage,
+  zeroSessionUsage,
+  zeroTokenUsage,
+} from "../shared/usage"
+import {
+  CancelledError,
+  formatError,
+  Runtime,
+  type RunResult,
+} from "./opencode"
+import { toPendingInquiry } from "./inquiries"
+import {
+  deleteTaskAttachments,
+  readPromptFiles,
+  saveAttachments,
+  toPromptFile,
+  type PreparedAttachment,
+  type PromptFileArg,
+} from "./attachments"
+import {
+  abortMerge,
+  baseBranchGap,
+  commitWorktree,
+  createWorktree,
+  deleteWorktree,
+  ensureWorktree,
+  inspectRepo,
+  isMerged,
+  mergeWorktree,
+  removeWorktree,
+  type RepoInfo,
+} from "./git"
+import {
+  addLog,
+  createTask,
+  newID,
+  projectKey,
+  Store,
+  type ProjectRecord,
+} from "./store"
+import {
+  fallbackPlan,
+  followUpPrompt,
+  parsePlan,
+  parseReconBrief,
+  parseVerification,
+  planPrompt,
+  quickFollowUpPrompt,
+  quickShotPrompt,
+  reconPrompt,
+  retrySubtaskPrompt,
+  summarize,
+  subtaskPrompt,
+  verifyPrompt,
+  type VerificationResult,
+} from "./prompts"
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms))
+}
+
+async function assertDirectory(path: string): Promise<string> {
+  const full = resolve(path)
+  const info = await stat(full)
+  if (!info.isDirectory()) throw new Error(`Not a directory: ${full}`)
+  return full
+}
+
+function describeChoice(model: ModelChoice | null, effort: string | null): string {
+  const name = model ? `${model.providerID}/${model.id}` : "server default model"
+  return effort && model ? `${name} · effort ${effort}` : name
+}
+
+interface RunContext {
+  taskID: string
+  controller: AbortController
+}
+
+export class Engine {
+  private runs = new Map<string, RunContext>()
+  private currentRunID: string | null = null
+  private queueRunning = false
+  private scanning = false
+  private shuttingDown = false
+  private cancelled = new Set<string>()
+  private permissionTasks = new Map<string, string>()
+  private inquiryTasks = new Map<string, string>()
+  private repo: RepoInfo | null | undefined
+
+  constructor(
+    private readonly store: Store,
+    private readonly runtime: Runtime,
+    private readonly key: string,
+  ) {}
+
+  private get record(): ProjectRecord {
+    const record = this.store.state.projects[this.key]
+    if (!record) throw new Error("Project not found")
+    return record
+  }
+
+  get currentTaskID(): string | null {
+    return this.currentRunID
+  }
+
+  get isQueueRunning(): boolean {
+    return this.queueRunning
+  }
+
+  get isScanning(): boolean {
+    return this.scanning
+  }
+
+  get isBusy(): boolean {
+    return this.runs.size > 0 || this.queueRunning || this.scanning
+  }
+
+  get path(): string {
+    return this.record.path
+  }
+
+  get tasks(): Task[] {
+    return this.record.tasks
+  }
+
+  get activeCount(): number {
+    return this.runs.size
+  }
+
+  private touch(mutator?: () => void): void {
+    this.store.update(() => {
+      mutator?.()
+      this.record.lastActiveAt = Date.now()
+    })
+  }
+
+  private updateRunner(mutator: (runner: RunnerState) => void): void {
+    this.touch(() => mutator(this.record.runner))
+  }
+
+  private async detectRepo(force = false): Promise<RepoInfo | null> {
+    if (this.repo !== undefined && !force) return this.repo
+    this.repo = await inspectRepo(this.record.path)
+    return this.repo
+  }
+
+  private capacity(): number {
+    return Math.max(1, this.store.settings.maxConcurrentJobs)
+  }
+
+  private assertCanStart(repo: RepoInfo | null, needsRepo = true): void {
+    if (needsRepo && !repo) {
+      throw new Error(
+        "Relay requires a git repository so every job can run in its own worktree",
+      )
+    }
+    if (this.runs.size >= this.capacity()) {
+      throw new Error("All job slots are busy. Wait for a run to finish.")
+    }
+  }
+
+  async startQueue(): Promise<void> {
+    if (this.shuttingDown || this.queueRunning) return
+    this.queueRunning = true
+    try {
+      await this.detectRepo()
+      if (!this.queueRunning) return
+      this.updateRunner((runner) => {
+        runner.running = true
+        runner.paused = false
+      })
+      for (;;) {
+        if (!this.queueRunning) break
+        const next = this.record.tasks.find(
+          (task) => task.status === "queued" && !this.runs.has(task.id),
+        )
+        if (!next) break
+        if (this.runs.size > 0) {
+          await sleep(500)
+          continue
+        }
+        this.startTaskRun(next)
+      }
+    } finally {
+      this.queueRunning = false
+      this.updateRunner((runner) => {
+        runner.running = false
+        runner.currentTaskID = this.currentRunID
+      })
+    }
+  }
+
+  pauseQueue(): void {
+    this.queueRunning = false
+    this.updateRunner((runner) => {
+      runner.running = false
+      runner.paused = true
+    })
+  }
+
+  autoStart(): void {
+    if (this.shuttingDown) return
+    const settings = this.store.settings
+    if (!settings.autoRun) return
+    const runner = this.record.runner
+    if (this.queueRunning || runner.paused) return
+    if (!this.record.path || !this.store.state.connection.ok) return
+    if (!this.record.tasks.some((task) => task.status === "queued")) return
+    void this.startQueue()
+  }
+
+  private registerRun(task: Task): AbortSignal {
+    if (this.runs.has(task.id)) throw new Error("This job is already running")
+    const context: RunContext = { taskID: task.id, controller: new AbortController() }
+    this.runs.set(task.id, context)
+    this.currentRunID = task.id
+    this.record.runner.currentTaskID = task.id
+    this.touch()
+    return context.controller.signal
+  }
+
+  private finishRun(task: Task): void {
+    this.runs.delete(task.id)
+    this.currentRunID = this.runs.size
+      ? ([...this.runs.keys()].at(-1) ?? null)
+      : null
+    this.record.runner.currentTaskID = this.currentRunID
+    if (
+      this.store.settings.stopOnFailure &&
+      (task.status === "failed" || task.status === "cancelled")
+    ) {
+      this.record.runner.paused = true
+      this.queueRunning = false
+    }
+    this.touch()
+    if (!this.queueRunning) queueMicrotask(() => this.autoStart())
+  }
+
+  private startTaskRun(task: Task): void {
+    const signal = this.registerRun(task)
+    void this.executeTask(task, signal)
+      .catch((error) => this.failTask(task, error))
+      .finally(() => this.finishRun(task))
+  }
+
+  async queueTaskNow(taskID: string): Promise<void> {
+    const task = this.record.tasks.find((item) => item.id === taskID)
+    if (!task) throw new Error("Job not found")
+    if (this.runs.has(task.id)) throw new Error("This job is already running")
+    const repo = await this.detectRepo()
+    this.assertCanStart(repo, task.quickShot !== true)
+    if (this.runs.has(task.id) || task.status !== "queued") {
+      throw new Error("This job is no longer queued")
+    }
+    this.resetTask(task, task.worktreeMode ?? "new", task.continueSessions === true)
+    this.startTaskRun(task)
+  }
+
+  async createTaskNow(
+    title: string,
+    brief: string,
+    effort: TaskEffort = {},
+    quickShot = false,
+    attachments: PreparedAttachment[] = [],
+  ): Promise<Task> {
+    const repo = await this.detectRepo()
+    this.assertCanStart(repo, quickShot !== true)
+    const task = await this.addTask(
+      title,
+      brief,
+      effort,
+      quickShot ? "Quick shot added to run now" : "Job added to run now",
+      quickShot,
+      attachments,
+    )
+    this.startTaskRun(task)
+    return task
+  }
+
+  async retryTask(
+    taskID: string,
+    startNow = false,
+    worktreeMode: WorktreeMode = "new",
+    continueSessions = false,
+  ): Promise<void> {
+    if (this.runs.has(taskID)) throw new Error("This job is still running")
+    const task = this.record.tasks.find((item) => item.id === taskID)
+    if (!task) throw new Error("Job not found")
+    if (startNow) {
+      const repo = await this.detectRepo()
+      this.assertCanStart(repo, task.quickShot !== true)
+      this.resetTask(task, worktreeMode, continueSessions)
+      this.startTaskRun(task)
+      return
+    }
+    this.resetTask(task, worktreeMode, continueSessions)
+    this.autoStart()
+  }
+
+  async followUpTask(
+    taskID: string,
+    sessionID: string,
+    text: string,
+    options: { quickShot?: boolean; attachments?: PreparedAttachment[] } = {},
+  ): Promise<void> {
+    const quickShot = options.quickShot === true
+    const prepared = options.attachments ?? []
+    const task = this.record.tasks.find((item) => item.id === taskID)
+    if (!task) throw new Error("Job not found")
+    if (this.runs.has(task.id)) {
+      throw new Error("This job is already running. Wait for it to finish before following up.")
+    }
+    if (["queued", "planning", "running", "reviewing"].includes(task.status)) {
+      throw new Error("Wait for this job to finish before following up")
+    }
+    const subtask = task.subtasks.find((item) => item.sessionID === sessionID)
+    if (!subtask) throw new Error("Choose a subagent session to continue")
+    if (!quickShot && !task.worktree) throw new Error("This job has no worktree")
+    if (this.runs.size >= this.capacity()) {
+      throw new Error("All job slots are busy. Wait for a run to finish.")
+    }
+    await saveAttachments(task.id, prepared)
+    this.cancelled.delete(task.id)
+    if (!Array.isArray(task.followUps)) task.followUps = []
+
+    const followUp: FollowUp = {
+      id: newID("fol"),
+      at: Date.now(),
+      sessionID,
+      source: `Subagent ${subtask.id} · ${subtask.title}`,
+      text,
+      attachments: prepared.map((attachment) => attachment.meta),
+      quickShot,
+      status: "running",
+      result: null,
+      error: null,
+      cost: 0,
+      tokens: zeroTokenUsage(),
+      startedAt: Date.now(),
+      finishedAt: null,
+    }
+    task.followUps.push(followUp)
+
+    const previousStatus = task.status
+    const previousFinishedAt = task.finishedAt
+    const previousError = task.error
+    task.status = "running"
+    task.finishedAt = null
+    task.error = null
+    addLog(task, "info", `Follow-up sent to subagent ${subtask.id}`, sessionID)
+
+    const signal = this.registerRun(task)
+    void this.executeFollowUp(
+      task,
+      subtask,
+      followUp,
+      previousStatus,
+      previousFinishedAt,
+      previousError,
+      signal,
+      prepared.map(toPromptFile),
+    ).finally(() => this.finishRun(task))
+  }
+
+  private async executeQuickFollowUp(
+    task: Task,
+    subtask: Subtask,
+    followUp: FollowUp,
+    previousStatus: Task["status"],
+    previousFinishedAt: number | null,
+    previousError: string | null,
+    signal: AbortSignal,
+    files: PromptFileArg[],
+  ): Promise<void> {
+    const restore = () => {
+      task.status = previousStatus
+      task.finishedAt = previousFinishedAt
+      task.error = previousError
+    }
+    try {
+      const usage = this.liveUsage((cost, tokens) => {
+        followUp.cost += cost
+        addTokenUsage(followUp.tokens, tokens)
+        subtask.cost += cost
+        addTokenUsage(subtask.tokens, tokens)
+        task.cost += cost
+        addTokenUsage(task.tokens, tokens)
+      })
+      const run = await this.runtime.runPrompt({
+        sessionID: followUp.sessionID,
+        text: quickFollowUpPrompt(followUp.text, followUp.attachments),
+        files: files.length > 0 ? files : undefined,
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) =>
+          this.handleInquiries(task, followUp.sessionID, forms),
+        onUsage: usage.onUsage,
+      })
+      usage.finish(run)
+
+      if (run.outcome !== "succeeded") {
+        followUp.status = "failed"
+        followUp.error = run.error ?? `Session outcome: ${run.outcome}`
+        restore()
+        addLog(
+          task,
+          "error",
+          `Quick follow-up failed on subagent ${subtask.id}: ${followUp.error}`,
+          followUp.sessionID,
+        )
+        return
+      }
+
+      followUp.status = "done"
+      followUp.result = summarize(
+        run.lastText || run.text || "No response was produced.",
+        20000,
+      )
+      restore()
+      addLog(
+        task,
+        "success",
+        `Quick follow-up finished on subagent ${subtask.id}`,
+        followUp.sessionID,
+      )
+    } catch (error) {
+      followUp.status = "failed"
+      const cancelled =
+        error instanceof CancelledError || this.cancelled.has(task.id)
+      followUp.error = cancelled ? "Cancelled" : formatError(error)
+      restore()
+      addLog(
+        task,
+        cancelled ? "warn" : "error",
+        cancelled
+          ? `Quick follow-up cancelled on subagent ${subtask.id}`
+          : `Quick follow-up failed: ${followUp.error}`,
+        followUp.sessionID,
+      )
+    } finally {
+      followUp.finishedAt = Date.now()
+      this.clearPermissionsForTask(task.id)
+      this.clearInquiriesForTask(task.id)
+      this.touch()
+    }
+  }
+
+  private async executeFollowUp(
+    task: Task,
+    subtask: Subtask,
+    followUp: FollowUp,
+    previousStatus: Task["status"],
+    previousFinishedAt: number | null,
+    previousError: string | null,
+    signal: AbortSignal,
+    files: PromptFileArg[],
+  ): Promise<void> {
+    if (followUp.quickShot) {
+      await this.executeQuickFollowUp(
+        task,
+        subtask,
+        followUp,
+        previousStatus,
+        previousFinishedAt,
+        previousError,
+        signal,
+        files,
+      )
+      return
+    }
+    try {
+      const settings = this.store.settings
+      const workspacePath = await this.taskWorkspace(task)
+      const usage = this.liveUsage((cost, tokens) => {
+        followUp.cost += cost
+        addTokenUsage(followUp.tokens, tokens)
+        subtask.cost += cost
+        addTokenUsage(subtask.tokens, tokens)
+        task.cost += cost
+        addTokenUsage(task.tokens, tokens)
+      })
+      const run = await this.runtime.runPrompt({
+        sessionID: followUp.sessionID,
+        text: followUpPrompt(
+          task,
+          subtask,
+          followUp.text,
+          settings.allowQuestions,
+          followUp.attachments,
+        ),
+        files: files.length > 0 ? files : undefined,
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) =>
+          this.handleInquiries(task, followUp.sessionID, forms),
+        onUsage: usage.onUsage,
+      })
+      usage.finish(run)
+
+      if (run.outcome !== "succeeded") {
+        followUp.status = "failed"
+        followUp.error = run.error ?? `Session outcome: ${run.outcome}`
+        task.status = previousStatus
+        task.finishedAt = previousFinishedAt
+        task.error = previousError
+        addLog(
+          task,
+          "error",
+          `Follow-up failed on subagent ${subtask.id}: ${followUp.error}`,
+          followUp.sessionID,
+        )
+        await this.commitTaskWorktree(task, true)
+        return
+      }
+
+      followUp.status = "done"
+      followUp.result = summarize(
+        run.lastText || run.text || "No report was produced.",
+        20000,
+      )
+      subtask.status = "done"
+      subtask.error = null
+      subtask.result = summarize(
+        [subtask.result?.trim(), `Follow-up: ${followUp.result}`]
+          .filter(Boolean)
+          .join("\n\n"),
+        20000,
+      )
+      addLog(
+        task,
+        "success",
+        `Follow-up finished on subagent ${subtask.id}`,
+        followUp.sessionID,
+      )
+
+      const project = this.record.project
+      if (this.store.settings.verify && task.plan && project?.brief) {
+        task.verification = {
+          status: "running",
+          sessionID: null,
+          summary: null,
+          error: null,
+          cost: 0,
+          tokens: zeroTokenUsage(),
+          startedAt: Date.now(),
+          finishedAt: null,
+        }
+        this.touch()
+        try {
+          const verification = await this.runVerification(
+            task,
+            project,
+            signal,
+            workspacePath,
+            files,
+          )
+          task.verification.status = verification.passed ? "passed" : "failed"
+          task.verification.summary = verification.summary
+          task.verification.error = verification.issues.length
+            ? verification.issues.join("\n")
+            : null
+          task.verification.finishedAt = Date.now()
+          addLog(
+            task,
+            verification.passed ? "success" : "warn",
+            verification.passed
+              ? "Verification passed after follow-up"
+              : `Verification found ${verification.issues.length} issue(s) after follow-up`,
+          )
+        } catch (error) {
+          if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+            throw error
+          }
+          task.verification.status = "failed"
+          task.verification.error = formatError(error)
+          task.verification.finishedAt = Date.now()
+          addLog(
+            task,
+            "warn",
+            `Verification did not finish after follow-up: ${formatError(error)}`,
+          )
+        }
+      } else {
+        task.verification = {
+          status: "skipped",
+          sessionID: null,
+          summary: null,
+          error: null,
+          cost: 0,
+          tokens: zeroTokenUsage(),
+          startedAt: null,
+          finishedAt: null,
+        }
+        if (this.store.settings.verify) {
+          addLog(
+            task,
+            "warn",
+            "Verification was skipped after the follow-up because the project context is unavailable",
+          )
+        }
+      }
+
+      const unfinished = task.subtasks.filter((item) => item.status !== "done").length
+      if (unfinished > 0) {
+        task.status = previousStatus === "cancelled" ? "cancelled" : "failed"
+        task.error = `${unfinished} subtask(s) are still not done. Follow up on them or retry.`
+        addLog(task, "warn", task.error)
+        await this.commitTaskWorktree(task, true)
+      } else {
+        task.status = "done"
+        task.error = null
+        if (task.worktree) {
+          task.status = "reviewing"
+          this.touch()
+          try {
+            await this.commitTaskWorktree(task)
+            await this.mergeTaskWorktree(task)
+            task.status = "done"
+            task.error = null
+          } catch (error) {
+            if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+              throw error
+            }
+            task.status = "failed"
+            task.error = `Handoff failed: ${formatError(error)}`
+            addLog(task, "error", task.error)
+          }
+        }
+      }
+      if (task.status === "done") {
+        task.summary =
+          task.verification.summary ??
+          summarize(
+            task.subtasks
+              .map((item) => item.result)
+              .filter(Boolean)
+              .join("\n\n") || followUp.result,
+          )
+      }
+      if (task.status === "done" && task.verification.status === "failed") {
+        task.status = "failed"
+        task.error = "Verification failed after the follow-up; the branch is left unmerged for review."
+      } else if (
+        task.status === "done" &&
+        task.worktree &&
+        task.worktree.status !== "merged"
+      ) {
+        task.status = "failed"
+        task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
+        addLog(task, "error", task.error)
+      }
+      task.finishedAt = Date.now()
+    } catch (error) {
+      if (task.verification.status === "running") {
+        task.verification.status = "failed"
+        task.verification.error = "Verification did not finish"
+        task.verification.finishedAt = Date.now()
+      }
+      if (
+        task.worktree &&
+        task.worktree.status !== "ready" &&
+        task.worktree.status !== "merged"
+      ) {
+        await this.commitTaskWorktree(task, true)
+      }
+      if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+        followUp.status = "failed"
+        followUp.error = "Cancelled"
+        task.status = "cancelled"
+        task.finishedAt = Date.now()
+        addLog(task, "warn", "Follow-up cancelled", followUp.sessionID)
+      } else {
+        followUp.status = "failed"
+        followUp.error = formatError(error)
+        task.status = previousStatus
+        task.finishedAt = previousFinishedAt
+        task.error = previousError
+        addLog(task, "error", `Follow-up failed: ${followUp.error}`, followUp.sessionID)
+      }
+    } finally {
+      followUp.finishedAt = Date.now()
+      this.clearPermissionsForTask(task.id)
+      this.clearInquiriesForTask(task.id)
+      this.touch()
+    }
+  }
+
+  private resetTask(
+    task: Task,
+    worktreeMode: WorktreeMode = "new",
+    continueSessions = false,
+  ): void {
+    this.cancelled.delete(task.id)
+    const resume =
+      continueSessions && Boolean(task.plan) && task.subtasks.length > 0
+    task.status = "queued"
+    task.startedAt = null
+    task.finishedAt = null
+    task.worktree = null
+    task.worktreeMode = worktreeMode
+    task.continueSessions = resume
+    if (!resume) {
+      task.plan = null
+      task.subtasks = []
+      task.harnessSessionID = null
+      task.cost = 0
+      task.tokens = zeroTokenUsage()
+      task.harnessUsage = undefined
+      task.reconUsage = undefined
+    }
+    task.verification = {
+      status: "skipped",
+      sessionID: null,
+      summary: null,
+      error: null,
+      cost: 0,
+      tokens: zeroTokenUsage(),
+      startedAt: null,
+      finishedAt: null,
+    }
+    task.summary = null
+    task.error = null
+    addLog(
+      task,
+      "info",
+      resume ? "Job queued to resume in its previous sessions" : "Job reset and queued",
+    )
+    this.touch()
+  }
+
+  cancelTask(taskID: string): void {
+    const task = this.record.tasks.find((item) => item.id === taskID)
+    if (!task) throw new Error("Job not found")
+    if (task.status === "done" || task.status === "failed" || task.status === "cancelled") {
+      return
+    }
+    const run = this.runs.get(taskID)
+    if (!run) {
+      task.status = "cancelled"
+      task.finishedAt = Date.now()
+      addLog(task, "warn", "Job cancelled before it started")
+      this.touch()
+      return
+    }
+    this.cancelled.add(taskID)
+    addLog(task, "warn", "Cancellation requested")
+    const sessions = [
+      task.harnessSessionID,
+      ...task.subtasks.map((subtask) => subtask.sessionID),
+      task.verification.sessionID,
+    ].filter((sessionID): sessionID is string => Boolean(sessionID))
+    for (const sessionID of sessions) void this.runtime.interrupt(sessionID)
+    run.controller.abort()
+    this.touch()
+  }
+
+  async rescanProject(): Promise<void> {
+    if (this.runs.size > 0) {
+      throw new Error("Wait for the running jobs to finish before rescanning")
+    }
+    if (this.scanning) throw new Error("A project scan is already running")
+    const path = this.record.path
+    if (!path) throw new Error("Set a project directory first")
+    const full = await assertDirectory(path)
+    this.repo = undefined
+    void this.scanProject(full, true).catch((error) => {
+      this.store.update(() => {
+        if (this.record.project) {
+          this.record.project.scanning = false
+          this.record.project.error = formatError(error)
+        }
+      })
+    })
+  }
+
+  private async executeQuickTask(task: Task, signal: AbortSignal): Promise<void> {
+    const settings = this.store.settings
+    const subagentEffort = effectiveEffort(task.effort.subagent, settings.subagentEffort)
+    const projectPath = await assertDirectory(this.record.path)
+
+    task.status = "running"
+    task.startedAt = Date.now()
+    task.finishedAt = null
+    task.error = null
+    task.summary = null
+    task.plan = null
+    task.subtasks = []
+    task.cost = 0
+    task.tokens = zeroTokenUsage()
+    task.harnessUsage = undefined
+    task.reconUsage = undefined
+    task.verification = {
+      status: "skipped",
+      sessionID: null,
+      summary: null,
+      error: null,
+      cost: 0,
+      tokens: zeroTokenUsage(),
+      startedAt: null,
+      finishedAt: null,
+    }
+    task.worktree = null
+    task.worktreeMode = undefined
+    task.continueSessions = undefined
+    addLog(task, "info", `Quick shot started in ${projectPath}`)
+    addLog(
+      task,
+      "info",
+      `Direct prompt to ${describeChoice(settings.subagentModel, subagentEffort)} — no scan, plan, verify, or worktree`,
+    )
+    this.touch()
+
+    const health = await this.runtime.health()
+    this.store.update((state) => {
+      state.connection = {
+        ok: health.ok,
+        url: health.url,
+        version: health.version,
+        source: health.source,
+        error: health.error,
+        checkedAt: Date.now(),
+      }
+    })
+    if (!health.ok) throw new Error(health.error ?? "OpenCode service is not reachable")
+    this.throwIfCancelled(task)
+
+    const subtask: Subtask = {
+      id: "q1",
+      title: "Quick shot",
+      instructions: task.brief,
+      acceptance: "",
+      files: [],
+      dependsOn: [],
+      status: "running",
+      sessionID: null,
+      result: null,
+      error: null,
+      cost: 0,
+      tokens: zeroTokenUsage(),
+      startedAt: Date.now(),
+      finishedAt: null,
+    }
+    task.subtasks = [subtask]
+
+    try {
+      this.throwIfCancelled(task)
+      const session = await this.runtime.createSession({
+        title: `Quick shot · #${task.seq} ${task.title}`.slice(0, 120),
+        directory: projectPath,
+        model: withEffort(settings.subagentModel, subagentEffort),
+        agent: settings.subagentAgent,
+        autoApprove: settings.autoApprove,
+        readOnly: true,
+      })
+      subtask.sessionID = session.id
+      addLog(task, "info", "Quick shot session opened", session.id)
+      this.touch()
+
+      const files = await this.loadTaskFiles(task)
+      const usage = this.liveUsage((cost, tokens) => {
+        subtask.cost += cost
+        addTokenUsage(subtask.tokens, tokens)
+        task.cost += cost
+        addTokenUsage(task.tokens, tokens)
+      })
+      const run = await this.runtime.runPrompt({
+        sessionID: session.id,
+        text: quickShotPrompt(task, projectPath),
+        files: files.length > 0 ? files : undefined,
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onUsage: usage.onUsage,
+      })
+      subtask.result = summarize(run.lastText || run.text || "No response was produced.", 20000)
+      usage.finish(run)
+      subtask.finishedAt = Date.now()
+      if (run.outcome !== "succeeded") {
+        subtask.status = "failed"
+        subtask.error = run.error ?? `Session outcome: ${run.outcome}`
+        addLog(task, "error", `Quick shot failed: ${subtask.error}`, session.id)
+        throw new Error(subtask.error)
+      }
+      subtask.status = "done"
+      task.status = "done"
+      task.finishedAt = Date.now()
+      task.summary = subtask.result
+      addLog(
+        task,
+        "success",
+        `Quick shot finished in ${Math.round((task.finishedAt - (task.startedAt ?? task.finishedAt)) / 1000)}s`,
+        session.id,
+      )
+    } catch (error) {
+      subtask.finishedAt = subtask.finishedAt ?? Date.now()
+      if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+        if (subtask.status === "running") {
+          subtask.status = "cancelled"
+          subtask.error = "Cancelled"
+        }
+      } else if (subtask.status === "running") {
+        subtask.status = "failed"
+        subtask.error = formatError(error)
+      }
+      throw error
+    } finally {
+      if (subtask.sessionID) {
+        this.clearPermissionsForSession(subtask.sessionID)
+        this.clearInquiriesForSession(subtask.sessionID)
+      }
+      this.touch()
+    }
+  }
+
+  private async executeTask(task: Task, signal: AbortSignal): Promise<void> {
+    if (task.quickShot) {
+      await this.executeQuickTask(task, signal)
+      return
+    }
+    const settings = this.store.settings
+    const harnessEffort = effectiveEffort(task.effort.harness, settings.harnessEffort)
+    const subagentEffort = effectiveEffort(task.effort.subagent, settings.subagentEffort)
+    const projectPath = await assertDirectory(this.record.path)
+
+    const resume =
+      task.continueSessions === true && Boolean(task.plan) && task.subtasks.length > 0
+    task.continueSessions = undefined
+    task.status = resume ? "running" : "planning"
+    task.startedAt = Date.now()
+    task.finishedAt = null
+    task.error = null
+    task.summary = null
+    if (resume) {
+      for (const subtask of task.subtasks) {
+        if (subtask.status === "done") continue
+        subtask.status = "pending"
+        subtask.startedAt = null
+        subtask.finishedAt = null
+      }
+    } else {
+      task.plan = null
+      task.subtasks = []
+      task.cost = 0
+      task.tokens = zeroTokenUsage()
+      task.harnessUsage = undefined
+      task.reconUsage = undefined
+    }
+    task.verification = {
+      status: "skipped",
+      sessionID: null,
+      summary: null,
+      error: null,
+      cost: 0,
+      tokens: zeroTokenUsage(),
+      startedAt: null,
+      finishedAt: null,
+    }
+    task.worktree = null
+    const worktreeMode = task.worktreeMode ?? "new"
+    task.worktreeMode = undefined
+    addLog(task, "info", `Job started in ${projectPath}`)
+    addLog(task, "info", `Harness: ${describeChoice(settings.harnessModel, harnessEffort)}`)
+    addLog(task, "info", `Subagents: ${describeChoice(settings.subagentModel, subagentEffort)}`)
+    this.touch()
+
+    const repo = await this.detectRepo()
+    if (!repo) {
+      throw new Error(
+        "Relay requires a git repository so every job can run in its own worktree",
+      )
+    }
+    const worktree = await createWorktree(repo, task.id, worktreeMode)
+    task.worktree = worktree
+    const workspacePath = worktree.workspace
+    addLog(task, "info", `Worktree ${worktree.branch} ready at ${worktree.workspace}`)
+    if (worktree.warning) addLog(task, "warn", worktree.warning)
+    if (resume) {
+      const finished = task.subtasks.filter((subtask) => subtask.status === "done").length
+      addLog(
+        task,
+        "info",
+        `Resuming the previous plan in its previous sessions: ${finished} subtask(s) already done`,
+      )
+      if (worktreeMode === "new" && finished > 0) {
+        addLog(
+          task,
+          "warn",
+          "Retrying in a new worktree while continuing sessions: finished subtasks stay marked done, but their changes are not in the new worktree",
+        )
+      }
+    }
+    this.touch()
+    this.throwIfCancelled(task)
+
+    const files = await this.loadTaskFiles(task)
+    this.touch()
+    this.throwIfCancelled(task)
+
+    const health = await this.runtime.health()
+    this.store.update((state) => {
+      state.connection = {
+        ok: health.ok,
+        url: health.url,
+        version: health.version,
+        source: health.source,
+        error: health.error,
+        checkedAt: Date.now(),
+      }
+    })
+    if (!health.ok) throw new Error(health.error ?? "OpenCode service is not reachable")
+
+    const project = await this.ensureProject(task, projectPath, signal)
+    this.throwIfCancelled(task)
+
+    if (!resume) {
+      const planSession = await this.runtime.createSession({
+        title: `Harness · #${task.seq} ${task.title}`.slice(0, 120),
+        directory: workspacePath,
+        model: withEffort(settings.harnessModel, harnessEffort),
+        agent: settings.harnessAgent,
+        autoApprove: settings.autoApprove,
+        readOnly: true,
+      })
+      task.harnessSessionID = planSession.id
+      addLog(task, "info", "Harness session opened", planSession.id)
+      this.touch()
+
+      const usage = this.liveUsage((cost, tokens) => {
+        task.cost += cost
+        addTokenUsage(task.tokens, tokens)
+        const harness = (task.harnessUsage ??= zeroSessionUsage())
+        harness.cost += cost
+        addTokenUsage(harness.tokens, tokens)
+      })
+      const planRun = await this.runtime.runPrompt({
+        sessionID: planSession.id,
+        text: planPrompt(task, project, settings.maxSubtasks, workspacePath),
+        files: files.length > 0 ? files : undefined,
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onUsage: usage.onUsage,
+      })
+      usage.finish(planRun)
+      if (planRun.outcome !== "succeeded") {
+        throw new Error(planRun.error ?? `Harness session ${planRun.outcome}`)
+      }
+
+      const parsedPlan = parsePlan(planRun.text || planRun.lastText, {
+        maxSubtasks: settings.maxSubtasks,
+        title: task.title,
+        brief: task.brief,
+      })
+      const plan = parsedPlan.subtasks.length > 0 ? parsedPlan : fallbackPlan({
+        maxSubtasks: settings.maxSubtasks,
+        title: task.title,
+        brief: task.brief,
+      })
+      task.plan = plan
+      task.subtasks = plan.subtasks.map((item) => ({
+        ...item,
+        status: "pending",
+        sessionID: null,
+        result: null,
+        error: null,
+        cost: 0,
+        tokens: zeroTokenUsage(),
+        startedAt: null,
+        finishedAt: null,
+      }))
+      task.status = "running"
+      addLog(task, "success", `Plan ready with ${plan.subtasks.length} subtask(s)`)
+      this.touch()
+      this.throwIfCancelled(task)
+    }
+
+    await this.dispatchSubtasks(task, project, workspacePath, signal, files)
+    this.throwIfCancelled(task)
+
+    const failed = task.subtasks.filter((subtask) => subtask.status === "failed").length
+    if (settings.verify && failed === 0) {
+      task.status = "reviewing"
+      task.verification.status = "running"
+      task.verification.startedAt = Date.now()
+      this.touch()
+      const verification = await this.runVerification(task, project, signal, workspacePath, files)
+      task.verification.status = verification.passed ? "passed" : "failed"
+      task.verification.summary = verification.summary
+      task.verification.error = verification.issues.length
+        ? verification.issues.join("\n")
+        : null
+      task.verification.finishedAt = Date.now()
+      addLog(
+        task,
+        verification.passed ? "success" : "warn",
+        verification.passed
+          ? "Verification passed"
+          : `Verification found ${verification.issues.length} issue(s)`,
+      )
+      this.touch()
+    } else {
+      task.verification.status = "skipped"
+    }
+
+    this.throwIfCancelled(task)
+
+    if (failed > 0) {
+      task.status = "failed"
+      task.error = `${failed} subtask(s) failed`
+      addLog(task, "error", task.error)
+      await this.commitTaskWorktree(task, true)
+      if (task.worktree) {
+        addLog(
+          task,
+          "info",
+          `Left ${task.worktree.branch} unmerged because the job failed`,
+        )
+      }
+    } else {
+      if (task.worktree) {
+        task.status = "reviewing"
+        this.touch()
+        await this.commitTaskWorktree(task)
+        await this.mergeTaskWorktree(task)
+      }
+      if (task.verification.status === "failed") {
+        task.status = "failed"
+        task.error = "Verification failed; the branch is left unmerged for review."
+      } else if (task.worktree && task.worktree.status !== "merged") {
+        task.status = "failed"
+        task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
+        addLog(task, "error", task.error)
+      } else {
+        task.status = "done"
+      }
+    }
+    task.finishedAt = Date.now()
+    task.summary =
+      task.verification.summary ??
+      summarize(
+        task.subtasks
+          .map((subtask) => subtask.result)
+          .filter(Boolean)
+          .join("\n\n") || `${task.subtasks.length} subtask(s) completed.`,
+      )
+    addLog(
+      task,
+      task.status === "done" ? "success" : "error",
+      `Job ${task.status} in ${Math.round((task.finishedAt - (task.startedAt ?? task.finishedAt)) / 1000)}s`,
+    )
+    this.touch()
+  }
+
+  private async failTask(task: Task, error: unknown): Promise<void> {
+    if (task.verification.status === "running") {
+      task.verification.status = "failed"
+      task.verification.error = "Verification did not finish"
+      task.verification.finishedAt = Date.now()
+    }
+    if (
+      task.worktree &&
+      task.worktree.status !== "ready" &&
+      task.worktree.status !== "merged"
+    ) {
+      await this.commitTaskWorktree(task, true)
+    }
+    if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+      task.status = "cancelled"
+      task.finishedAt = Date.now()
+      task.error = null
+      addLog(task, "warn", "Job cancelled")
+    } else {
+      task.status = "failed"
+      task.finishedAt = Date.now()
+      task.error = formatError(error)
+      addLog(task, "error", `Job failed: ${formatError(error)}`)
+    }
+    this.touch()
+  }
+
+  private async ensureProject(
+    task: Task,
+    projectPath: string,
+    signal: AbortSignal,
+  ): Promise<ProjectContext> {
+    let guard = 0
+    while (this.record.project?.scanning && guard < 240) {
+      if (signal.aborted) throw new CancelledError()
+      await sleep(500)
+      guard += 1
+    }
+    const existing = this.record.project
+    if (existing && existing.path === projectPath && existing.brief) {
+      addLog(task, "info", "Using cached project brief")
+      this.touch()
+      return existing
+    }
+    return this.scanProject(projectPath, false, signal, task)
+  }
+
+  private async scanProject(
+    projectPath: string,
+    force: boolean,
+    signal?: AbortSignal,
+    task?: Task,
+  ): Promise<ProjectContext> {
+    if (this.scanning) throw new Error("A project scan is already running")
+    this.scanning = true
+    const settings = this.store.settings
+    const previous = this.record.project
+    this.touch(() => {
+      this.record.project = {
+        path: projectPath,
+        brief: force ? "" : previous?.path === projectPath ? previous.brief : "",
+        scannedAt: previous?.path === projectPath ? previous.scannedAt : 0,
+        reconSessionID: previous?.path === projectPath ? previous.reconSessionID : null,
+        scanning: true,
+        error: null,
+      }
+    })
+    try {
+      const session = await this.runtime.createSession({
+        title: `Recon · ${projectPath.split(/[\\/]/).filter(Boolean).at(-1) ?? "project"}`,
+        directory: projectPath,
+        model: withEffort(
+          settings.harnessModel,
+          task
+            ? effectiveEffort(task.effort.harness, settings.harnessEffort)
+            : settings.harnessEffort,
+        ),
+        agent: settings.harnessAgent,
+        autoApprove: settings.autoApprove,
+        readOnly: true,
+      })
+      this.touch(() => {
+        if (this.record.project) this.record.project.reconSessionID = session.id
+      })
+      const usage = task
+        ? this.liveUsage((cost, tokens) => {
+            task.cost += cost
+            addTokenUsage(task.tokens, tokens)
+            const recon = (task.reconUsage ??= zeroSessionUsage())
+            recon.cost += cost
+            addTokenUsage(recon.tokens, tokens)
+          })
+        : null
+      const run = await this.runtime.runPrompt({
+        sessionID: session.id,
+        text: reconPrompt(projectPath),
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task ?? null, requests),
+        ...(usage ? { onUsage: usage.onUsage } : {}),
+      })
+      const parsed = parseReconBrief(run.text || run.lastText)
+      const brief =
+        parsed ??
+        (run.text.trim()
+          ? `Automatic parse failed. Raw recon notes:\n${summarize(run.text, 1800)}`
+          : "No project brief was produced.")
+      const project: ProjectContext = {
+        path: projectPath,
+        brief,
+        scannedAt: Date.now(),
+        reconSessionID: session.id,
+        scanning: false,
+        error: null,
+      }
+      this.touch(() => {
+        this.record.project = project
+      })
+      if (task) {
+        usage?.finish(run)
+        addLog(
+          task,
+          "success",
+          `Project scanned (${brief.length} chars)`,
+          session.id,
+        )
+        this.touch()
+      }
+      return project
+    } catch (error) {
+      this.touch(() => {
+        if (this.record.project) {
+          this.record.project.scanning = false
+          this.record.project.error = formatError(error)
+        }
+      })
+      throw error
+    } finally {
+      this.scanning = false
+    }
+  }
+
+  private async runVerification(
+    task: Task,
+    project: ProjectContext,
+    signal: AbortSignal,
+    workspacePath: string,
+    files: PromptFileArg[] = [],
+  ): Promise<VerificationResult> {
+    const settings = this.store.settings
+    if (!task.plan || task.subtasks.length === 0) {
+      task.verification.status = "skipped"
+      return { passed: true, summary: "Nothing to verify.", issues: [] }
+    }
+    const session: SessionInfo = await this.runtime.createSession({
+      title: `Verify · #${task.seq} ${task.title}`.slice(0, 120),
+      directory: workspacePath,
+      model: withEffort(
+        settings.subagentModel,
+        effectiveEffort(task.effort.subagent, settings.subagentEffort),
+      ),
+      agent: settings.subagentAgent,
+      autoApprove: settings.autoApprove,
+      allowQuestions: settings.allowQuestions,
+    })
+    task.verification.sessionID = session.id
+    addLog(task, "info", "Verifier session opened", session.id)
+    this.touch()
+
+    const usage = this.liveUsage((cost, tokens) => {
+      task.verification.cost += cost
+      addTokenUsage(task.verification.tokens, tokens)
+      task.cost += cost
+      addTokenUsage(task.tokens, tokens)
+    })
+    const run = await this.runtime.runPrompt({
+      sessionID: session.id,
+      text: verifyPrompt(
+        task,
+        project,
+        task.plan,
+        task.subtasks,
+        settings.allowQuestions,
+        workspacePath,
+      ),
+      files: files.length > 0 ? files : undefined,
+      signal,
+      onPermissions: (requests) => this.handlePermissions(task, requests),
+      onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
+      onUsage: usage.onUsage,
+    })
+    usage.finish(run)
+    if (run.outcome !== "succeeded") {
+      return {
+        passed: false,
+        summary: "The verifier did not finish successfully.",
+        issues: [run.error ?? `Verifier outcome: ${run.outcome}`],
+      }
+    }
+    return parseVerification(run.text || run.lastText)
+  }
+
+  private async dispatchSubtasks(
+    task: Task,
+    project: ProjectContext,
+    workspacePath: string,
+    signal: AbortSignal,
+    files: PromptFileArg[],
+  ): Promise<void> {
+    let active = 0
+    const running = new Set<Promise<void>>()
+
+    for (;;) {
+      if (signal.aborted || this.cancelled.has(task.id)) break
+      this.markBlocked(task)
+      const cap = Math.max(1, this.store.settings.maxParallel)
+      while (active < cap) {
+        const next = task.subtasks.find(
+          (subtask) =>
+            subtask.status === "pending" &&
+            subtask.dependsOn.every(
+              (dep) => task.subtasks.find((item) => item.id === dep)?.status === "done",
+            ),
+        )
+        if (!next) break
+        active += 1
+        const promise = this.runSubtask(task, project, next, workspacePath, signal, files).finally(() => {
+          active -= 1
+          running.delete(promise)
+        })
+        running.add(promise)
+      }
+
+      const pending = task.subtasks.some(
+        (subtask) => subtask.status === "pending" || subtask.status === "running",
+      )
+      if (!pending && active === 0) break
+      if (active === 0) {
+        const ready = task.subtasks.some(
+          (subtask) =>
+            subtask.status === "pending" &&
+            subtask.dependsOn.every(
+              (dep) => task.subtasks.find((item) => item.id === dep)?.status === "done",
+            ),
+        )
+        if (!ready) {
+          for (const subtask of task.subtasks) {
+            if (subtask.status === "pending") {
+              subtask.status = "blocked"
+              subtask.error = "A dependency did not complete"
+              subtask.finishedAt = Date.now()
+            }
+          }
+          addLog(task, "warn", "Remaining subtasks blocked by failed dependencies")
+          this.touch()
+          break
+        }
+      }
+      await Promise.race([...running, sleep(500)])
+    }
+
+    await Promise.allSettled([...running])
+  }
+
+  private markBlocked(task: Task): void {
+    let changed = false
+    for (const subtask of task.subtasks) {
+      if (subtask.status !== "pending") continue
+      const failedDependency = subtask.dependsOn.some((dep) => {
+        const item = task.subtasks.find((entry) => entry.id === dep)
+        return item && ["failed", "blocked", "cancelled"].includes(item.status)
+      })
+      if (failedDependency) {
+        subtask.status = "blocked"
+        subtask.error = "A dependency did not complete"
+        subtask.finishedAt = Date.now()
+        changed = true
+      }
+    }
+    if (changed) {
+      addLog(task, "warn", "Some subtasks were blocked by failed dependencies")
+      this.touch()
+    }
+  }
+
+  private async runSubtask(
+    task: Task,
+    project: ProjectContext,
+    subtask: Subtask,
+    workspacePath: string,
+    signal: AbortSignal,
+    files: PromptFileArg[],
+  ): Promise<void> {
+    if (signal.aborted || this.cancelled.has(task.id)) {
+      subtask.status = "cancelled"
+      subtask.error = "Cancelled"
+      subtask.finishedAt = Date.now()
+      this.touch()
+      return
+    }
+    subtask.status = "running"
+    subtask.startedAt = Date.now()
+    addLog(task, "info", `Subagent ${subtask.id} started: ${subtask.title}`)
+    this.touch()
+
+    try {
+      const settings = this.store.settings
+      const resumedSessionID = subtask.sessionID
+      const session = resumedSessionID
+        ? { id: resumedSessionID }
+        : await this.runtime.createSession({
+            title: `#${task.seq}·${subtask.id} ${subtask.title}`.slice(0, 120),
+            directory: workspacePath,
+            model: withEffort(
+              settings.subagentModel,
+              effectiveEffort(task.effort.subagent, settings.subagentEffort),
+            ),
+            agent: settings.subagentAgent,
+            autoApprove: settings.autoApprove,
+            allowQuestions: settings.allowQuestions,
+          })
+      subtask.sessionID = session.id
+      addLog(
+        task,
+        "info",
+        resumedSessionID
+          ? `Subagent ${subtask.id} session resumed`
+          : `Subagent ${subtask.id} session opened`,
+        session.id,
+      )
+      this.touch()
+
+      const upstream = subtask.dependsOn
+        .map((dep) => task.subtasks.find((item) => item.id === dep))
+        .filter((item): item is Subtask => Boolean(item))
+      const text = resumedSessionID
+        ? retrySubtaskPrompt(task, subtask, settings.allowQuestions)
+        : subtaskPrompt(
+            task,
+            project,
+            task.plan!,
+            subtask,
+            upstream,
+            settings.allowQuestions,
+            workspacePath,
+          )
+      if (resumedSessionID) subtask.error = null
+      const usage = this.liveUsage((cost, tokens) => {
+        subtask.cost += cost
+        addTokenUsage(subtask.tokens, tokens)
+        task.cost += cost
+        addTokenUsage(task.tokens, tokens)
+      })
+      const run = await this.runtime.runPrompt({
+        sessionID: session.id,
+        text,
+        files: !resumedSessionID && files.length > 0 ? files : undefined,
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
+        onUsage: usage.onUsage,
+      })
+      subtask.result = summarize(run.lastText || run.text || "No report was produced.", 20000)
+      usage.finish(run)
+
+      if (run.outcome === "succeeded") {
+        subtask.status = "done"
+        subtask.error = null
+        addLog(task, "success", `Subagent ${subtask.id} finished`, session.id)
+      } else {
+        subtask.status = "failed"
+        subtask.error = run.error ?? `Session outcome: ${run.outcome}`
+        addLog(task, "error", `Subagent ${subtask.id} failed: ${subtask.error}`, session.id)
+      }
+    } catch (error) {
+      if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+        subtask.status = "cancelled"
+        subtask.error = "Cancelled"
+        addLog(task, "warn", `Subagent ${subtask.id} cancelled`)
+      } else {
+        subtask.status = "failed"
+        subtask.error = formatError(error)
+        addLog(task, "error", `Subagent ${subtask.id} failed: ${subtask.error}`)
+      }
+    } finally {
+      subtask.finishedAt = Date.now()
+      if (subtask.sessionID) {
+        this.clearPermissionsForSession(subtask.sessionID)
+        this.clearInquiriesForSession(subtask.sessionID)
+      }
+      this.touch()
+    }
+  }
+
+  private liveUsage(
+    apply: (cost: number, tokens: TokenUsage) => void,
+  ): { onUsage: (usage: SessionUsage) => void; finish: (run: RunResult) => void } {
+    let last = zeroSessionUsage()
+    const record = (usage: SessionUsage) => {
+      apply(Math.max(0, usage.cost - last.cost), diffTokenUsage(usage.tokens, last.tokens))
+      last = usage
+    }
+    return {
+      onUsage: (usage) => {
+        record(usage)
+        this.touch()
+      },
+      finish: (run) => record({ cost: run.cost, tokens: run.tokens }),
+    }
+  }
+
+  private async loadTaskFiles(task: Task): Promise<PromptFileArg[]> {
+    if (!task.attachments || task.attachments.length === 0) return []
+    const { files, missing } = await readPromptFiles(task.id, task.attachments)
+    for (const name of missing) {
+      addLog(task, "warn", `Attachment ${name} could not be read and was skipped`)
+    }
+    if (files.length > 0) {
+      addLog(
+        task,
+        "info",
+        `Attached ${files.length} file(s) to agent prompts: ${files.map((file) => file.name).join(", ")}`,
+      )
+    }
+    return files
+  }
+
+  private async taskWorkspace(task: Task): Promise<string> {
+    const worktree = task.worktree
+    if (!worktree) {
+      throw new Error("This job has no worktree")
+    }
+    await ensureWorktree(worktree)
+    worktree.status = "active"
+    worktree.error = null
+    this.touch()
+    return worktree.workspace
+  }
+
+  private async commitTaskWorktree(
+    task: Task,
+    bestEffort = false,
+  ): Promise<boolean> {
+    const worktree = task.worktree
+    if (!worktree) return false
+    worktree.error = null
+    this.touch()
+    try {
+      const committed = await commitWorktree(
+        worktree,
+        `Relay #${task.seq}: ${task.title}`.slice(0, 120),
+      )
+      worktree.status = "ready"
+      worktree.error = null
+      addLog(
+        task,
+        "success",
+        committed
+          ? `Final gate: committed ${worktree.branch} at ${worktree.workspace}`
+          : `Final gate: ${worktree.branch} already committed at ${worktree.workspace}`,
+      )
+      return true
+    } catch (error) {
+      worktree.status = "failed"
+      worktree.error = formatError(error)
+      addLog(task, "error", `Final gate failed: could not commit ${worktree.branch}: ${worktree.error}`)
+      if (!bestEffort) throw error
+      return false
+    } finally {
+      this.touch()
+    }
+  }
+
+  private async mergeTaskWorktree(task: Task): Promise<void> {
+    const worktree = task.worktree
+    if (!worktree) return
+    this.throwIfCancelled(task)
+    if (task.verification.status === "failed") {
+      worktree.status = "ready"
+      worktree.error = "Verification failed; left unmerged for review"
+      addLog(
+        task,
+        "warn",
+        `Left ${worktree.branch} unmerged because verification failed`,
+      )
+      this.touch()
+      return
+    }
+    let merged = false
+    try {
+      const result = await mergeWorktree(
+        worktree,
+        `Merge Relay #${task.seq}: ${task.title}`.slice(0, 120),
+      )
+      if (!result.merged) {
+        const files = result.conflictFiles.join(", ") || "unknown files"
+        worktree.status = "failed"
+        worktree.error = `Merge conflicts in ${files}`
+        addLog(
+          task,
+          "warn",
+          `Could not merge ${worktree.branch} into ${worktree.baseBranch}: conflicts in ${files}. The branch is left for review.`,
+        )
+        if (result.localChangeError) {
+          addLog(
+            task,
+            "error",
+            `Could not restore local changes after the failed merge: ${result.localChangeError}`,
+          )
+        }
+        return
+      }
+      if (!(await isMerged(worktree))) {
+        throw new Error(
+          `Task branch ${worktree.branch} is not merged into ${worktree.baseBranch}`,
+        )
+      }
+      merged = true
+      worktree.status = "merged"
+      worktree.error = null
+      addLog(
+        task,
+        "success",
+        `Merged ${worktree.branch} into ${worktree.baseBranch}`,
+      )
+      if (result.localChangeConflicts.length > 0) {
+        addLog(
+          task,
+          "warn",
+          `Local changes conflict with the merge in ${result.localChangeConflicts.join(", ")}. Resolve them in the ${worktree.baseBranch} checkout; the autostash is kept in git stash.`,
+        )
+      } else if (result.localChangeError) {
+        addLog(
+          task,
+          "error",
+          `Merged, but local changes could not be restored automatically: ${result.localChangeError}. Check git stash.`,
+        )
+      } else if (result.stashedLocalChanges) {
+        addLog(
+          task,
+          "info",
+          `Set aside and restored uncommitted changes in the ${worktree.baseBranch} checkout during the merge`,
+        )
+      }
+    } catch (error) {
+      await abortMerge(worktree.repoRoot)
+      worktree.status = "failed"
+      worktree.error = formatError(error)
+      addLog(
+        task,
+        "warn",
+        `Could not merge ${worktree.branch} into ${worktree.baseBranch}: ${worktree.error}. The branch is left for review.`,
+      )
+    } finally {
+      this.touch()
+    }
+    if (!merged) return
+    const gap = await baseBranchGap(worktree)
+    if (gap && gap.ahead > 0) {
+      addLog(
+        task,
+        "info",
+        `${worktree.baseBranch} is ${gap.ahead} commit(s) ahead of ${gap.upstream}; Relay does not push automatically.`,
+      )
+    }
+    try {
+      await removeWorktree(worktree)
+      addLog(task, "info", `Removed worktree ${worktree.path} after merge`)
+    } catch (error) {
+      addLog(
+        task,
+        "warn",
+        `Merged, but could not remove ${worktree.path}: ${formatError(error)}`,
+      )
+    }
+    this.touch()
+  }
+
+  private handlePermissions(task: Task | null, requests: PermissionRequest[]): void {
+    if (!task) return
+    if (this.store.settings.autoApprove) return
+    const sessionID = requests[0]?.sessionID
+    if (!sessionID) return
+    this.permissionTasks.set(sessionID, task.id)
+    this.store.update((state) => {
+      const current = state.pendingPermissions.filter(
+        (item) => item.sessionID !== sessionID,
+      )
+      const next: PendingPermission[] = requests.map((request) => ({
+        id: request.id,
+        sessionID: request.sessionID,
+        taskID: task.id,
+        action: request.action,
+        resources: request.resources,
+        message: request.message ?? null,
+        at: Date.now(),
+      }))
+      const merged = [...current, ...next]
+      const changed =
+        merged.length !== state.pendingPermissions.length ||
+        next.some(
+          (item) =>
+            !state.pendingPermissions.some(
+              (existing) =>
+                existing.id === item.id && existing.sessionID === item.sessionID,
+            ),
+        )
+      if (changed) state.pendingPermissions = merged
+    })
+  }
+
+  private sessionSource(task: Task, sessionID: string): string {
+    if (task.verification.sessionID === sessionID) return "Verifier"
+    const subtask = task.subtasks.find((item) => item.sessionID === sessionID)
+    if (subtask) return `Subagent ${subtask.id}`
+    if (task.harnessSessionID === sessionID) return "Harness"
+    return "Agent"
+  }
+
+  private handleInquiries(task: Task, sessionID: string, forms: FormInfo[]): void {
+    const existing = this.store.state.pendingInquiries.filter(
+      (item) => item.sessionID === sessionID,
+    )
+    const unchanged =
+      existing.length === forms.length &&
+      forms.every((form) => existing.some((item) => item.id === form.id))
+    if (unchanged) return
+    if (existing.length === 0 && forms.length === 0) return
+
+    if (forms.length > 0) {
+      this.inquiryTasks.set(sessionID, task.id)
+    } else {
+      this.inquiryTasks.delete(sessionID)
+    }
+
+    const source = this.sessionSource(task, sessionID)
+    const next = forms.map((form) => toPendingInquiry(form, task.id, source))
+    for (const inquiry of next) {
+      if (existing.some((item) => item.id === inquiry.id)) continue
+      addLog(
+        task,
+        "warn",
+        `${source} asked: ${summarize(inquiry.title, 120)}`,
+        sessionID,
+      )
+    }
+    this.store.update((state) => {
+      state.pendingInquiries = [
+        ...state.pendingInquiries.filter((item) => item.sessionID !== sessionID),
+        ...next,
+      ]
+    })
+  }
+
+  async replyPermission(
+    sessionID: string,
+    requestID: string,
+    decision: "once" | "always" | "reject",
+  ): Promise<void> {
+    await this.runtime.replyPermission(sessionID, requestID, decision)
+    this.store.update((state) => {
+      state.pendingPermissions = state.pendingPermissions.filter(
+        (item) => !(item.id === requestID && item.sessionID === sessionID),
+      )
+    })
+  }
+
+  async replyInquiry(
+    sessionID: string,
+    inquiryID: string,
+    answer: InquiryAnswer,
+  ): Promise<void> {
+    const inquiry = this.store.state.pendingInquiries.find(
+      (item) => item.id === inquiryID && item.sessionID === sessionID,
+    )
+    if (!inquiry) throw new Error("This question is no longer pending")
+    await this.runtime.replyInquiry(sessionID, inquiryID, answer)
+    const task = this.record.tasks.find((item) => item.id === inquiry.taskID)
+    if (task) {
+      addLog(task, "info", `Answered ${inquiry.source.toLowerCase()} question`, sessionID)
+    }
+    this.store.update((state) => {
+      state.pendingInquiries = state.pendingInquiries.filter(
+        (item) => !(item.id === inquiryID && item.sessionID === sessionID),
+      )
+    })
+  }
+
+  private clearPermissionsForSession(sessionID: string): void {
+    this.permissionTasks.delete(sessionID)
+    this.store.update((state) => {
+      state.pendingPermissions = state.pendingPermissions.filter(
+        (item) => item.sessionID !== sessionID,
+      )
+    })
+  }
+
+  private clearPermissionsForTask(taskID: string): void {
+    for (const [sessionID, id] of this.permissionTasks) {
+      if (id === taskID) this.permissionTasks.delete(sessionID)
+    }
+    this.store.update((state) => {
+      state.pendingPermissions = state.pendingPermissions.filter(
+        (item) => item.taskID !== taskID,
+      )
+    })
+  }
+
+  private clearInquiriesForSession(sessionID: string): void {
+    this.inquiryTasks.delete(sessionID)
+    this.store.update((state) => {
+      state.pendingInquiries = state.pendingInquiries.filter(
+        (item) => item.sessionID !== sessionID,
+      )
+    })
+  }
+
+  private clearInquiriesForTask(taskID: string): void {
+    for (const [sessionID, id] of this.inquiryTasks) {
+      if (id === taskID) this.inquiryTasks.delete(sessionID)
+    }
+    this.store.update((state) => {
+      state.pendingInquiries = state.pendingInquiries.filter(
+        (item) => item.taskID !== taskID,
+      )
+    })
+  }
+
+  private throwIfCancelled(task: Task): void {
+    if (this.cancelled.has(task.id)) throw new CancelledError()
+  }
+
+  private async addTask(
+    title: string,
+    brief: string,
+    effort: TaskEffort,
+    message: string,
+    quickShot = false,
+    attachments: PreparedAttachment[] = [],
+  ): Promise<Task> {
+    const seq = this.record.tasks.reduce((max, task) => Math.max(max, task.seq), 0) + 1
+    const task = createTask(
+      seq,
+      title,
+      brief,
+      effort,
+      quickShot,
+      attachments.map((attachment) => attachment.meta),
+    )
+    await saveAttachments(task.id, attachments)
+    addLog(task, "info", message)
+    this.touch(() => {
+      this.record.tasks.push(task)
+    })
+    return task
+  }
+
+  async createQueuedTask(
+    title: string,
+    brief: string,
+    effort: TaskEffort = {},
+    quickShot = false,
+    attachments: PreparedAttachment[] = [],
+  ): Promise<Task> {
+    const task = await this.addTask(
+      title,
+      brief,
+      effort,
+      quickShot ? "Quick shot added to the queue" : "Job added to the queue",
+      quickShot,
+      attachments,
+    )
+    this.autoStart()
+    return task
+  }
+
+  findTask(taskID: string): Task | null {
+    return this.record.tasks.find((task) => task.id === taskID) ?? null
+  }
+
+  async deleteTask(taskID: string): Promise<void> {
+    const task = this.findTask(taskID)
+    if (!task) throw new Error("Job not found")
+    if (this.runs.has(taskID)) throw new Error("Cancel the running job before removing it")
+    this.store.update((state) => {
+      this.record.tasks = this.record.tasks.filter((item) => item.id !== taskID)
+      state.pendingPermissions = state.pendingPermissions.filter(
+        (item) => item.taskID !== taskID,
+      )
+      state.pendingInquiries = state.pendingInquiries.filter(
+        (item) => item.taskID !== taskID,
+      )
+    })
+    if (task.worktree) {
+      await deleteWorktree(task.worktree).catch((error) => {
+        console.warn(`Could not remove worktree ${task.worktree?.path}: ${formatError(error)}`)
+      })
+    }
+    await deleteTaskAttachments(taskID).catch((error) => {
+      console.warn(`Could not remove attachments for job ${taskID}: ${formatError(error)}`)
+    })
+  }
+
+  reorderTasks(ids: string[]): void {
+    const order = new Map(ids.map((id, index) => [id, index]))
+    this.touch(() => {
+      this.record.tasks = [...this.record.tasks].sort((a, b) => {
+        const left = order.get(a.id)
+        const right = order.get(b.id)
+        if (left === undefined && right === undefined) return 0
+        if (left === undefined) return 1
+        if (right === undefined) return -1
+        return left - right
+      })
+    })
+  }
+
+  async shutdown(): Promise<void> {
+    this.shuttingDown = true
+    this.queueRunning = false
+    const sessions = new Set<string>()
+    for (const run of this.runs.values()) run.controller.abort()
+    for (const task of this.record.tasks) {
+      if (this.runs.has(task.id)) {
+        if (task.harnessSessionID) sessions.add(task.harnessSessionID)
+        for (const subtask of task.subtasks) {
+          if (subtask.sessionID) sessions.add(subtask.sessionID)
+        }
+        if (task.verification.sessionID) sessions.add(task.verification.sessionID)
+      }
+    }
+    await Promise.allSettled([...sessions].map((sessionID) => this.runtime.interrupt(sessionID)))
+  }
+}
+
+export class Engines {
+  private engines = new Map<string, Engine>()
+
+  constructor(
+    private readonly store: Store,
+    private readonly runtime: Runtime,
+  ) {}
+
+  engineFor(path: string): Engine {
+    const key = projectKey(path)
+    const existing = this.engines.get(key)
+    if (existing) return existing
+    if (!this.store.record(path)) throw new Error("Project not found")
+    const engine = new Engine(this.store, this.runtime, key)
+    this.engines.set(key, engine)
+    return engine
+  }
+
+  get active(): Engine | null {
+    const path = this.store.settings.projectPath
+    return path ? this.engineFor(path) : null
+  }
+
+  requireActive(): Engine {
+    const engine = this.active
+    if (!engine) throw new Error("Set a project directory first")
+    return engine
+  }
+
+  primary(): Engine | null {
+    return this.active ?? this.all()[0] ?? null
+  }
+
+  all(): Engine[] {
+    for (const record of Object.values(this.store.state.projects)) {
+      this.engineFor(record.path)
+    }
+    return [...this.engines.values()]
+  }
+
+  findTask(taskID: string): { engine: Engine; task: Task } | null {
+    for (const engine of this.all()) {
+      const task = engine.findTask(taskID)
+      if (task) return { engine, task }
+    }
+    return null
+  }
+
+  anyBusy(): boolean {
+    return this.all().some((engine) => engine.isBusy)
+  }
+
+  async removeProject(path: string): Promise<boolean> {
+    const key = projectKey(path)
+    const engine = this.engines.get(key)
+    if (!engine) return this.store.removeProject(path)
+    if (engine.isBusy) return false
+    const taskIDs = engine.tasks.map((task) => task.id)
+    this.engines.delete(key)
+    const stopping = engine.shutdown()
+    const removed = this.store.removeProject(path)
+    await stopping
+    if (removed) {
+      await Promise.allSettled(taskIDs.map((taskID) => deleteTaskAttachments(taskID)))
+    }
+    return removed
+  }
+
+  async refreshConnection(): Promise<void> {
+    const health = await this.runtime.health()
+    this.store.update((state) => {
+      state.connection = {
+        ok: health.ok,
+        url: health.url,
+        version: health.version,
+        source: health.source,
+        error: health.error,
+        checkedAt: Date.now(),
+      }
+    })
+  }
+
+  autoStartAll(): void {
+    for (const engine of this.all()) engine.autoStart()
+  }
+
+  async start(): Promise<void> {
+    await this.refreshConnection()
+    const orphaned = [...this.store.state.orphanedSessionIDs]
+    this.store.update((state) => {
+      state.orphanedSessionIDs = []
+    })
+    if (orphaned.length > 0) {
+      await Promise.allSettled(orphaned.map((sessionID) => this.runtime.interrupt(sessionID)))
+    }
+    this.autoStartAll()
+  }
+
+  async shutdown(): Promise<void> {
+    await Promise.allSettled(this.all().map((engine) => engine.shutdown()))
+    await this.store.flush()
+  }
+}
