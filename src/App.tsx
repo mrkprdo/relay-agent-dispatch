@@ -34,6 +34,7 @@ import { UpdatePrompt } from "./components/UpdatePrompt"
 import { Icon } from "./components/Icon"
 
 const ACTIVE_STATUSES = ["planning", "running", "reviewing"]
+const TERMINAL_BAR_HEIGHT = 26
 
 function storedTerminalOpen(): boolean {
   try {
@@ -406,8 +407,8 @@ export default function App() {
       style={
         {
           "--terminal-dock-offset": terminalOpen
-            ? `${terminalHeight + 26}px`
-            : "0px",
+            ? `${terminalHeight + TERMINAL_BAR_HEIGHT}px`
+            : `${TERMINAL_BAR_HEIGHT}px`,
         } as CSSProperties
       }
     >

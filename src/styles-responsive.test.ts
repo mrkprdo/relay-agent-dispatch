@@ -145,3 +145,47 @@ test("wide desktop header row and mobile breakpoints are unchanged", () => {
     "560px mobile action rules must remain",
   )
 })
+
+test("closed terminal still clears the terminal bar for fab and toasts", () => {
+  const fab = ruleBodies([css], ".fab")
+  assert.ok(
+    fab.some((body) =>
+      hasDecl(body, "bottom", "calc(24px + var(--terminal-dock-offset, 0px))"),
+    ),
+    "base fab bottom must ride on --terminal-dock-offset",
+  )
+
+  const toasts = ruleBodies([css], ".toasts")
+  assert.ok(
+    toasts.some((body) =>
+      hasDecl(body, "bottom", "calc(24px + var(--terminal-dock-offset, 0px))"),
+    ),
+    "base toasts bottom must ride on --terminal-dock-offset",
+  )
+
+  const bar = ruleBodies([css], ".terminal-bar")
+  assert.ok(
+    bar.some((body) => hasDecl(body, "height", "26px")),
+    "terminal bar height must be 26px",
+  )
+
+  const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8")
+  const barHeight = app.match(/TERMINAL_BAR_HEIGHT\s*=\s*(\d+)/)
+  assert.ok(barHeight, "App.tsx must define TERMINAL_BAR_HEIGHT")
+  assert.equal(Number(barHeight[1]), 26, "closed offset must equal the 26px bar height")
+  assert.ok(
+    app.includes("${TERMINAL_BAR_HEIGHT}px"),
+    "closed --terminal-dock-offset must use the bar height",
+  )
+  assert.ok(
+    app.includes("terminalHeight + TERMINAL_BAR_HEIGHT"),
+    "open --terminal-dock-offset must stay terminalHeight + bar height",
+  )
+
+  const mobile = mediaBlocks(860)
+  const mobileFab = ruleBodies(mobile, ".fab")
+  assert.ok(
+    mobileFab.some((body) => hasDecl(body, "display", "none")),
+    "860px breakpoint must keep .fab hidden",
+  )
+})
