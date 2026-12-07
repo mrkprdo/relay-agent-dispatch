@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import test, { after } from "node:test"
@@ -125,6 +125,25 @@ test("server shutdown path flushes pending settings before exit", async () => {
     "shutdown() must flush the store; otherwise an update restart " +
       "drops telegram settings still sitting in the debounced save timer",
   )
+})
+
+test("state file holding tokens is owner-only", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX file modes do not apply on Windows")
+    return
+  }
+  await resetStateFile()
+  const store = await Store.load()
+  store.update((state) => {
+    state.settings.telegramToken = "123456789:AAHfakefakefakefakefakefakefakefake"
+  })
+  await store.flush()
+  try {
+    const mode = (await stat(statePath)).mode & 0o777
+    assert.equal(mode, 0o600)
+  } finally {
+    await resetStore(store)
+  }
 })
 
 test("flush drains coalesced updates and recreates a missing data dir", async () => {

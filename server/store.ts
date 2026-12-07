@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs"
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -539,7 +539,7 @@ export class Store {
   }
 
   static async load(): Promise<Store> {
-    await mkdir(DATA_DIR, { recursive: true })
+    await mkdir(DATA_DIR, { recursive: true, mode: 0o700 })
     let parsed: Partial<InternalState> & LegacyState = {}
     try {
       parsed = JSON.parse(await readFile(STATE_FILE, "utf8")) as Partial<InternalState> &
@@ -1003,10 +1003,15 @@ export class Store {
         2,
       )
       this.saving = (async () => {
-        await mkdir(DATA_DIR, { recursive: true })
+        await mkdir(DATA_DIR, { recursive: true, mode: 0o700 })
         const tmp = `${STATE_FILE}.tmp`
-        await writeFile(tmp, payload, "utf8")
+        await writeFile(tmp, payload, { encoding: "utf8", mode: 0o600 })
         await rename(tmp, STATE_FILE)
+        try {
+          await chmod(STATE_FILE, 0o600)
+        } catch {
+          // Best effort: Windows ACLs do not honor POSIX modes.
+        }
       })().finally(() => {
         this.saving = null
       })
