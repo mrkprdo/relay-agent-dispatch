@@ -11,6 +11,25 @@ const componentSource = readFileSync(new URL("./components/Toasts.tsx", import.m
 const kinds = ["error", "info", "success", "warning"] as const
 type ToastKind = (typeof kinds)[number]
 
+const expectedKindTheme: Record<ToastKind, { background: string; color: string }> = {
+  error: {
+    background: "var(--md-sys-color-error-container)",
+    color: "var(--md-sys-color-on-error-container)",
+  },
+  success: {
+    background: "var(--md-sys-color-success-container)",
+    color: "var(--md-sys-color-on-success-container)",
+  },
+  warning: {
+    background: "var(--md-sys-color-warning-container)",
+    color: "var(--md-sys-color-on-warning-container)",
+  },
+  info: {
+    background: "var(--md-sys-color-primary-container)",
+    color: "var(--md-sys-color-on-primary-container)",
+  },
+}
+
 function ruleBody(haystack: string, selector: string): string | null {
   let from = 0
   while (true) {
@@ -49,16 +68,83 @@ test("toast surface uses inverse-surface theme tokens", () => {
   )
 })
 
-test("every toast kind has a themed icon rule with no hardcoded color", () => {
+test("every toast kind declares theme-token background and color", () => {
   for (const kind of kinds) {
-    const selector = `.toast--${kind} .toast__icon`
+    const selector = `.toast--${kind}`
     const body = ruleBody(css, selector)
     assert.ok(body, `missing ${selector} rule`)
-    const color = body.match(/color:\s*([^;]+);/)?.[1]?.trim()
-    assert.ok(color, `${selector} must declare a color`)
+    const expected = expectedKindTheme[kind]
+    const background = body.match(/background:\s*([^;]+);/)?.[1]?.trim()
+    assert.ok(background, `${selector} must declare a background`)
+    assert.ok(
+      background.includes("var(--md-sys-color-"),
+      `${selector} background must reference a theme token, got ${background}`,
+    )
+    assert.ok(
+      body.includes(`background: ${expected.background}`),
+      `${selector} background must be ${expected.background}, got ${background}`,
+    )
+    const color = body.match(/(?<![A-Za-z-])color:\s*([^;]+);/)?.[1]?.trim()
+    assert.ok(color, `${selector} must declare a text color`)
     assert.ok(
       color.includes("var(--md-sys-color-"),
       `${selector} color must reference a theme token, got ${color}`,
+    )
+    assert.ok(
+      body.includes(`color: ${expected.color}`),
+      `${selector} color must be ${expected.color}, got ${color}`,
+    )
+  }
+})
+
+test("toast kinds track banner notification theming", () => {
+  const bannerError = ruleBody(css, ".banner--error")
+  assert.ok(bannerError, "expected a .banner--error rule")
+  const toastError = ruleBody(css, ".toast--error")
+  assert.ok(toastError, "expected a .toast--error rule")
+  assert.ok(
+    toastError.includes("background: var(--md-sys-color-error-container)"),
+    "toast--error must share the banner error-container background",
+  )
+  assert.ok(
+    toastError.includes("color: var(--md-sys-color-on-error-container)"),
+    "toast--error must share the banner on-error-container text",
+  )
+  const bannerWarning = ruleBody(css, ".banner--warning")
+  assert.ok(bannerWarning, "expected a .banner--warning rule")
+  const toastWarning = ruleBody(css, ".toast--warning")
+  assert.ok(toastWarning, "expected a .toast--warning rule")
+  assert.ok(
+    toastWarning.includes("background: var(--md-sys-color-warning-container)"),
+    "toast--warning must share the banner warning-container background",
+  )
+  const bannerPrimary = ruleBody(css, ".banner--primary")
+  assert.ok(bannerPrimary, "expected a .banner--primary rule")
+  const toastInfo = ruleBody(css, ".toast--info")
+  assert.ok(toastInfo, "expected a .toast--info rule")
+  assert.ok(
+    toastInfo.includes("background: var(--md-sys-color-primary-container)"),
+    "toast--info must mirror the neutral banner primary-container background",
+  )
+  assert.ok(
+    toastInfo.includes("color: var(--md-sys-color-on-primary-container)"),
+    "toast--info must mirror the neutral banner on-primary-container text",
+  )
+})
+
+test("toast icons inherit the per-kind color with no hardcoded color", () => {
+  const iconBody = ruleBody(css, ".toast__icon")
+  assert.ok(iconBody, "expected a .toast__icon rule")
+  assert.ok(
+    iconBody.includes("color: inherit"),
+    "toast icon must inherit the per-kind text color",
+  )
+  for (const kind of kinds) {
+    const override = ruleBody(css, `.toast--${kind} .toast__icon`)
+    assert.equal(
+      override,
+      null,
+      `.toast--${kind} .toast__icon must not redeclare its own color; icons follow the kind`,
     )
   }
   const block = toastBlock()
@@ -104,4 +190,20 @@ test("each toast kind renders its class with a distinct icon", () => {
     kinds.length,
     "rendered toast icons must be distinct for every kind",
   )
+})
+
+test("toasts keep position, live-region, and dismiss behavior", () => {
+  const toastsBody = ruleBody(css, ".toasts")
+  assert.ok(toastsBody, "expected a .toasts rule")
+  assert.ok(toastsBody.includes("position: fixed"), ".toasts must stay fixed positioned")
+  const toastBody = ruleBody(css, ".toast")
+  assert.ok(toastBody, "expected a base .toast rule")
+  assert.ok(toastBody.includes("animation:"), ".toast must keep its entrance animation")
+  const item: ToastItem = { id: "toast-a11y", kind: "info", message: "hello" }
+  const html = renderToStaticMarkup(
+    createElement(Toasts, { items: [item], onDismiss: () => {} }),
+  )
+  assert.ok(html.includes('role="status"'), "toasts must keep role=status")
+  assert.ok(html.includes('aria-live="polite"'), "toasts must keep aria-live=polite")
+  assert.ok(html.includes("toast__close"), "toasts must keep a dismiss button")
 })
