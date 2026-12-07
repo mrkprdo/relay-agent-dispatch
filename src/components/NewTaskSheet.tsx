@@ -8,6 +8,7 @@ import type {
 } from "../../shared/types"
 import { api } from "../api"
 import { filesFromClipboard } from "../lib/clipboard-files"
+import { formatTokenCount } from "../lib/format"
 import { effortOptions, variantsFor } from "../lib/models"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { Icon } from "./Icon"
@@ -69,6 +70,7 @@ export function NewTaskSheet({
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [estimate, setEstimate] = useState<number | null>(null)
   const attachmentInputRef = useRef<AttachmentInputHandle>(null)
 
   useEffect(() => {
@@ -82,6 +84,7 @@ export function NewTaskSheet({
     setRemovedAttachmentIDs([])
     setError(null)
     setSubmitting(false)
+    setEstimate(null)
   }, [open, task])
 
   useEffect(() => {
@@ -103,6 +106,32 @@ export function NewTaskSheet({
       cancelled = true
     }
   }, [open, settings?.projectPath])
+
+  const estimateModelID = quickShot
+    ? (settings?.subagentModel?.id ?? null)
+    : (settings?.harnessModel?.id ?? null)
+
+  useEffect(() => {
+    if (!open) return
+    if (!brief.trim()) {
+      setEstimate(null)
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void import("../lib/tokenizer")
+        .then(({ estimateTokenCount }) => {
+          if (!cancelled) setEstimate(estimateTokenCount(brief, estimateModelID))
+        })
+        .catch(() => {
+          if (!cancelled) setEstimate(null)
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [open, brief, estimateModelID])
 
   async function submit(startNow: boolean, event?: FormEvent) {
     event?.preventDefault()
@@ -232,6 +261,9 @@ export function NewTaskSheet({
             {quickShot
               ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."
               : "Describe the outcome, constraints, and how to know it is done. The harness turns this into subtasks and attaches the repository brief. Paste a screenshot with Ctrl+V to attach it."}
+            {estimate !== null ? (
+              <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
+            ) : null}
           </span>
           <textarea
             className="textarea"

@@ -9,7 +9,7 @@ export function zeroSessionUsage(): SessionUsage {
 }
 
 export function tokenUsageTotal(tokens: TokenUsage): number {
-  return tokens.input + tokens.output + tokens.reasoning + tokens.cacheRead + tokens.cacheWrite
+  return tokens.input + tokens.output
 }
 
 export function addTokenUsage(into: TokenUsage, delta: TokenUsage): TokenUsage {
