@@ -14,6 +14,7 @@ interface SubtaskCardProps {
   subtask: Subtask
   now: number
   onTranscript: (sessionID: string, title: string) => void
+  defaultReportOpen?: boolean
 }
 
 function iconFor(subtask: Subtask): IconName {
@@ -24,7 +25,12 @@ function iconFor(subtask: Subtask): IconName {
   return "clock"
 }
 
-export function SubtaskCard({ subtask, now, onTranscript }: SubtaskCardProps) {
+export function SubtaskCard({
+  subtask,
+  now,
+  onTranscript,
+  defaultReportOpen,
+}: SubtaskCardProps) {
   const tone = statusTone(subtask.status)
   const live = subtask.status === "running"
   const hasReport = Boolean(subtask.result || subtask.error)
@@ -100,7 +106,7 @@ export function SubtaskCard({ subtask, now, onTranscript }: SubtaskCardProps) {
       ) : null}
 
       {hasReport ? (
-        <details className="subtask__report">
+        <details className="subtask__report" open={defaultReportOpen}>
           <summary>
             <Icon name="terminal" size={16} />
             Subagent report
