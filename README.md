@@ -113,6 +113,8 @@ Relay can run as a Telegram bot over long polling — no public URL, webhook, or
 
 From an allowed chat you can check `/status` and `/jobs`, add jobs (`/new [now|queue] <brief>`), run or pause the queue, switch projects, retry, cancel, delete, follow up, rescan, and answer permission requests and agent questions (buttons or `/allow`, `/always`, `/deny`, `/answer`). Treat the token like a password: anyone who can use the bot or read `state.json` can add jobs, approve permissions, and answer questions.
 
+Telegram access is saved in `state.json` alongside all other settings — keys `settings.telegramToken`, `settings.telegramChatIDs`, `settings.telegramNotify`, plus the bot resume offset/action tokens under `telegramResume`. The file lives in `./data/state.json` for dev runs and `%APPDATA%\Relay\data\state.json` for the packaged app (`RELAY_DATA_DIR` overrides both). It survives app updates because the updater preserves that data directory and the server flushes pending settings to disk on shutdown before restarting.
+
 ## Safety and data
 
 - **Local only.** The server binds to `127.0.0.1` and has no authentication of its own. Do not expose it to a network — the built-in terminal panel runs shell commands with your privileges in the project folder.
