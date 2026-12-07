@@ -24,6 +24,7 @@ import {
 
 let serverProcess: ChildProcess | null = null
 let serverPort: number | null = null
+let serverStarting: Promise<string> | null = null
 let serverQuitStarted = false
 let serverFailure: string | null = null
 let mainWindow: BrowserWindow | null = null
@@ -77,44 +78,71 @@ async function waitForHttp(
   }
 }
 
+function dataDir(): string {
+  const override = process.env.RELAY_DATA_DIR?.trim()
+  return override ? override : join(app.getPath("userData"), "data")
+}
+
 function updatesDir(): string {
-  return process.env.RELAY_UPDATE_DIR ?? join(app.getPath("userData"), "updates")
+  const override = process.env.RELAY_UPDATE_DIR?.trim()
+  return override ? override : join(app.getPath("userData"), "updates")
+}
+
+function serverAlive(): boolean {
+  return (
+    serverProcess !== null &&
+    serverProcess.exitCode === null &&
+    serverProcess.signalCode === null
+  )
 }
 
 async function startServer(): Promise<string> {
-  const port = await freePort()
-  serverPort = port
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    ELECTRON_RUN_AS_NODE: "1",
-    PORT: String(port),
-    HOST: "127.0.0.1",
-    RELAY_CLIENT_DIR: CLIENT_DIR,
-    RELAY_UPDATE_DIR: updatesDir(),
+  if (serverAlive() && serverPort !== null) {
+    return `http://127.0.0.1:${serverPort}`
   }
-  if (app.isPackaged) {
-    env.RELAY_DATA_DIR = join(app.getPath("userData"), "data")
-  }
-  const child = spawn(process.execPath, [SERVER_ENTRY], {
-    env,
-    stdio: ["ignore", "pipe", "pipe"],
-    windowsHide: true,
-  })
-  serverProcess = child
-  child.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[server] ${chunk}`))
-  child.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[server] ${chunk}`))
-  child.on("error", (error) => {
-    serverFailure = `Could not start the Relay server: ${error.message}`
-  })
-  child.on("exit", (code, signal) => {
-    if (serverProcess === child) serverProcess = null
-    if (!serverFailure) {
-      serverFailure = `Relay server exited (${signal ?? `code ${code ?? "unknown"}`})`
+  if (serverStarting) return serverStarting
+  const task = (async (): Promise<string> => {
+    serverFailure = null
+    const port = await freePort()
+    serverPort = port
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: "1",
+      PORT: String(port),
+      HOST: "127.0.0.1",
+      RELAY_CLIENT_DIR: CLIENT_DIR,
+      RELAY_UPDATE_DIR: updatesDir(),
     }
-  })
-  const url = `http://127.0.0.1:${port}`
-  await waitForHttp(`${url}/api/state`, 30_000, () => serverProcess === null)
-  return url
+    if (app.isPackaged && !env.RELAY_DATA_DIR) {
+      env.RELAY_DATA_DIR = dataDir()
+    }
+    const child = spawn(process.execPath, [SERVER_ENTRY], {
+      env,
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    })
+    serverProcess = child
+    child.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[server] ${chunk}`))
+    child.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[server] ${chunk}`))
+    child.on("error", (error) => {
+      serverFailure = `Could not start the Relay server: ${error.message}`
+    })
+    child.on("exit", (code, signal) => {
+      if (serverProcess === child) serverProcess = null
+      if (!serverFailure) {
+        serverFailure = `Relay server exited (${signal ?? `code ${code ?? "unknown"}`})`
+      }
+    })
+    const url = `http://127.0.0.1:${port}`
+    await waitForHttp(`${url}/api/state`, 30_000, () => serverProcess === null)
+    return url
+  })()
+  serverStarting = task
+  try {
+    return await task
+  } finally {
+    if (serverStarting === task) serverStarting = null
+  }
 }
 
 const PROD_CSP = [
@@ -460,6 +488,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", (event) => {
     const child = serverProcess
     if (!child || serverQuitStarted) return
+    if (child.exitCode !== null || child.signalCode !== null) {
+      if (serverProcess === child) serverProcess = null
+      return
+    }
     serverQuitStarted = true
     event.preventDefault()
     let finished = false
@@ -481,15 +513,21 @@ if (!app.requestSingleInstanceLock()) {
     forceTimer.unref()
     child.once("exit", finish)
     if (serverPort) {
+      const controller = new AbortController()
+      const abortTimer = setTimeout(() => controller.abort(), 2500)
+      abortTimer.unref()
       void fetch(`http://127.0.0.1:${serverPort}/api/shutdown`, {
         method: "POST",
-      }).catch(() => {
-        try {
-          child.kill()
-        } catch {
-          finish()
-        }
+        signal: controller.signal,
       })
+        .catch(() => {
+          try {
+            child.kill()
+          } catch {
+            finish()
+          }
+        })
+        .finally(() => clearTimeout(abortTimer))
     } else {
       try {
         child.kill()

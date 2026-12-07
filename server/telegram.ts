@@ -3,6 +3,8 @@ import type {
   PendingPermission,
   Task,
   TaskStatus,
+  TelegramResumeAction,
+  TelegramResumeState,
   TelegramStatus,
   TelegramTestResult,
 } from "../shared/types"
@@ -235,6 +237,74 @@ export class TelegramBot {
     private readonly apiBase = API_BASE,
   ) {
     this.store.subscribeInternal(() => this.onStateChange())
+    this.restoreResume()
+  }
+
+  private restoreResume(): void {
+    const resume = this.store.state.telegramResume
+    this.offset =
+      resume && Number.isFinite(resume.offset) ? Math.max(0, Math.floor(resume.offset)) : 0
+    this.actionCounter =
+      resume && Number.isFinite(resume.actionCounter)
+        ? Math.max(0, Math.floor(resume.actionCounter))
+        : 0
+    this.actions = new Map(
+      (resume?.actions ?? []).map(
+        (entry): [string, Action] => [
+          entry.token,
+          {
+            kind: entry.kind,
+            ...(entry.requestID !== undefined ? { requestID: entry.requestID } : {}),
+            ...(entry.sessionID !== undefined ? { sessionID: entry.sessionID } : {}),
+            ...(entry.taskID !== undefined ? { taskID: entry.taskID ?? undefined } : {}),
+          },
+        ],
+      ),
+    )
+  }
+
+  private persistResume(): void {
+    const actions: TelegramResumeAction[] = [...this.actions.entries()].map(
+      ([token, action]) => ({
+        token,
+        kind: action.kind,
+        ...(action.requestID !== undefined ? { requestID: action.requestID } : {}),
+        ...(action.sessionID !== undefined ? { sessionID: action.sessionID } : {}),
+        ...(action.taskID !== undefined ? { taskID: action.taskID ?? null } : {}),
+      }),
+    )
+    const current = this.store.state.telegramResume
+    if (
+      current.offset === this.offset &&
+      current.actionCounter === this.actionCounter &&
+      current.actions.length === actions.length &&
+      current.actions.every((entry, index) => {
+        const next = actions[index]
+        return (
+          next !== undefined &&
+          entry.token === next.token &&
+          entry.kind === next.kind &&
+          (entry.requestID ?? null) === (next.requestID ?? null) &&
+          (entry.sessionID ?? null) === (next.sessionID ?? null) &&
+          (entry.taskID ?? null) === (next.taskID ?? null)
+        )
+      })
+    ) {
+      return
+    }
+    const next: TelegramResumeState = {
+      offset: this.offset,
+      actionCounter: this.actionCounter,
+      actions,
+    }
+    this.store.update((state) => {
+      state.telegramResume = next
+    })
+  }
+
+  private dropAction(token: string): void {
+    if (!this.actions.delete(token)) return
+    this.persistResume()
   }
 
   start(): void {
@@ -289,6 +359,7 @@ export class TelegramBot {
   }
 
   shutdown(): void {
+    this.persistResume()
     this.generation += 1
     this.pollAbort?.abort()
     this.pollAbort = null
@@ -350,6 +421,11 @@ export class TelegramBot {
     }
   }
 
+  private isPollConflict(error: unknown): boolean {
+    const message = formatError(error)
+    return message.includes("409") || message.toLowerCase().includes("conflict")
+  }
+
   private async loop(api: TelegramApi, generation: number): Promise<void> {
     let backoff = 3_000
     let known = false
@@ -386,19 +462,33 @@ export class TelegramBot {
         backoff = 3_000
         for (const update of updates) {
           if (this.generation !== generation) return
-          this.offset = Math.max(this.offset, update.update_id + 1)
+          if (typeof update?.update_id !== "number" || update.update_id < this.offset) {
+            continue
+          }
+          this.offset = update.update_id + 1
           try {
             await this.handleUpdate(update)
           } catch (error) {
             this.noteError(error)
           }
         }
+        this.persistResume()
       } catch (error) {
         if (this.generation !== generation) return
-        const message = formatError(error)
-        if (message !== this.lastError) {
-          this.lastError = message
-          this.publish({ running: true, lastError: message })
+        if (this.isPollConflict(error)) {
+          known = false
+          const message =
+            "Telegram polling conflict: another Relay instance may still be polling. Retrying..."
+          if (message !== this.lastError) {
+            this.lastError = message
+            this.publish({ running: true, botUsername: null, lastError: message })
+          }
+        } else {
+          const message = formatError(error)
+          if (message !== this.lastError) {
+            this.lastError = message
+            this.publish({ running: true, lastError: message })
+          }
         }
         await sleep(backoff)
         backoff = Math.min(backoff * 2, 30_000)
@@ -1046,7 +1136,7 @@ export class TelegramBot {
         ? "Permission rejected from Telegram"
         : `Permission allowed ${decision} from Telegram`,
     )
-    this.actions.delete(token)
+    this.dropAction(token)
     this.dropPermissionCode({
       requestID: action.requestID,
       sessionID: action.sessionID,
@@ -1072,7 +1162,7 @@ export class TelegramBot {
       return
     }
     if (isTerminal(found.task.status)) {
-      this.actions.delete(token)
+      this.dropAction(token)
       await this.api?.answerCallbackQuery(query.id, "Job already finished.").catch(() => undefined)
       await this.clearKeyboard(query)
       await this.send(
@@ -1083,7 +1173,7 @@ export class TelegramBot {
     }
     if (decision === "yes") {
       found.engine.cancelTask(found.task.id)
-      this.actions.delete(token)
+      this.dropAction(token)
       await this.api?.answerCallbackQuery(query.id, "Cancellation requested.").catch(() => undefined)
       await this.clearKeyboard(query)
       await this.send(
@@ -1092,7 +1182,7 @@ export class TelegramBot {
       )
       return
     }
-    this.actions.delete(token)
+    this.dropAction(token)
     await this.api?.answerCallbackQuery(query.id, "Kept running.").catch(() => undefined)
     await this.clearKeyboard(query)
     await this.send(this.callbackChatID(query), `#${found.task.seq} kept running.`)
@@ -1110,7 +1200,7 @@ export class TelegramBot {
       return
     }
     if (decision !== "now" && decision !== "queue") {
-      this.actions.delete(token)
+      this.dropAction(token)
       await this.api?.answerCallbackQuery(query.id, "Retry cancelled.").catch(() => undefined)
       await this.clearKeyboard(query)
       await this.send(this.callbackChatID(query), `#${found.task.seq} was not retried.`)
@@ -1125,7 +1215,7 @@ export class TelegramBot {
         .catch(() => undefined)
       return
     }
-    this.actions.delete(token)
+    this.dropAction(token)
     await this.api
       ?.answerCallbackQuery(query.id, startNow ? "Job reset and started." : "Job reset and queued.")
       .catch(() => undefined)
@@ -1147,7 +1237,7 @@ export class TelegramBot {
       return
     }
     if (found.task.status !== "queued") {
-      this.actions.delete(token)
+      this.dropAction(token)
       await this.api?.answerCallbackQuery(query.id, "Job already started.").catch(() => undefined)
       await this.clearKeyboard(query)
       await this.send(
@@ -1164,7 +1254,7 @@ export class TelegramBot {
         .catch(() => undefined)
       return
     }
-    this.actions.delete(token)
+    this.dropAction(token)
     await this.api?.answerCallbackQuery(query.id, "Job started.").catch(() => undefined)
     await this.clearKeyboard(query)
     await this.send(this.callbackChatID(query), `Started <b>#${found.task.seq}</b>.`)
@@ -1182,7 +1272,7 @@ export class TelegramBot {
       return
     }
     if (decision !== "yes") {
-      this.actions.delete(token)
+      this.dropAction(token)
       await this.api?.answerCallbackQuery(query.id, "Delete cancelled.").catch(() => undefined)
       await this.clearKeyboard(query)
       await this.send(this.callbackChatID(query), `#${found.task.seq} was not deleted.`)
@@ -1196,7 +1286,7 @@ export class TelegramBot {
         .catch(() => undefined)
       return
     }
-    this.actions.delete(token)
+    this.dropAction(token)
     await this.api?.answerCallbackQuery(query.id, "Job deleted.").catch(() => undefined)
     await this.clearKeyboard(query)
     await this.send(
@@ -1223,6 +1313,7 @@ export class TelegramBot {
       const oldest = this.actions.keys().next().value
       if (oldest) this.actions.delete(oldest)
     }
+    this.persistResume()
     return token
   }
 

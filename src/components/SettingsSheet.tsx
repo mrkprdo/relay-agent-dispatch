@@ -306,10 +306,10 @@ export function SettingsSheet({
       updateFeedDir: form.updateFeedDir.trim(),
       updateFeedUrl: form.updateFeedUrl.trim().replace(/\/+$/, ""),
     }
-    if (form.telegramRemoveToken) {
-      payload.telegramToken = null
-    } else if (form.telegramToken.trim()) {
+    if (form.telegramToken.trim()) {
       payload.telegramToken = form.telegramToken.trim()
+    } else if (form.telegramRemoveToken) {
+      payload.telegramToken = null
     }
     if (!url) {
       payload.serverUrl = null
@@ -346,6 +346,24 @@ export function SettingsSheet({
     setTelegramTesting(true)
     setTelegramTest(null)
     try {
+      if (form.telegramRemoveToken && !form.telegramToken.trim()) {
+        setTelegramTest({
+          ok: false,
+          botUsername: null,
+          sent: 0,
+          error: "The stored token is marked for removal. Enter a new token to test it.",
+        })
+        return
+      }
+      if (!form.telegramToken.trim() && !state.settings.hasTelegramToken) {
+        setTelegramTest({
+          ok: false,
+          botUsername: null,
+          sent: 0,
+          error: "Enter a bot token from @BotFather first.",
+        })
+        return
+      }
       if (form.telegramToken.trim() && !isTelegramToken(form.telegramToken)) {
         setTelegramTest({
           ok: false,
@@ -535,25 +553,7 @@ export function SettingsSheet({
               <div>
                 <h3>Telegram remote control</h3>
               </div>
-              <span
-                className={`pill ${
-                  state.telegram.running && !state.telegram.lastError
-                    ? "pill--good"
-                    : state.telegram.enabled
-                      ? "pill--bad"
-                      : "pill--idle"
-                }`}
-                title={state.telegram.lastError ?? undefined}
-              >
-                <span className="pill__dot" />
-                {state.telegram.lastError
-                  ? "Error"
-                  : state.telegram.running
-                    ? "Online"
-                    : state.telegram.enabled
-                      ? "Connecting"
-                      : "Off"}
-              </span>
+              <TelegramPill telegram={state.telegram} />
             </header>
             <p className="section-note">
               Relay polls Telegram directly, so no webhook, public URL, or tunnel is needed. Only the
@@ -566,7 +566,13 @@ export function SettingsSheet({
                   className="input"
                   type="password"
                   value={form.telegramToken}
-                  onChange={(event) => patch({ telegramToken: event.target.value })}
+                  onChange={(event) =>
+                    patch(
+                      event.target.value
+                        ? { telegramToken: event.target.value, telegramRemoveToken: false }
+                        : { telegramToken: event.target.value },
+                    )
+                  }
                   placeholder={
                     state.settings.hasTelegramToken
                       ? "Stored — leave blank to keep"
@@ -579,7 +585,7 @@ export function SettingsSheet({
                   {form.telegramRemoveToken
                     ? "The stored token will be removed when you save."
                     : state.settings.hasTelegramToken
-                      ? "A token is stored. Enter a new one to replace it."
+                      ? "A token is stored — leave blank to keep it. Test uses the stored token."
                       : "Create a bot with @BotFather and paste its token."}
                 </span>
               </label>
@@ -636,6 +642,12 @@ export function SettingsSheet({
                 <span className="mono-note">@{state.telegram.botUsername}</span>
               ) : null}
             </div>
+            {state.telegram.enabled && !state.telegram.running && !state.telegram.lastError ? (
+              <div className="mono-note" role="status">
+                Reconnecting — polling resumes automatically after a restart or update. No need
+                to re-enter the token.
+              </div>
+            ) : null}
             {form.telegramRemoveToken ? (
               <div className="inline-warn">
                 <Icon name="alert" size={15} />
@@ -1322,6 +1334,46 @@ function describeModel(models: ServerModel[], choice: ModelChoice | null): strin
   )
   if (!model) return null
   return `${model.providerName} · ${Math.round(model.context / 1000)}k context · ${formatCost(model.costInput)}/${formatCost(model.costOutput)} per M tokens`
+}
+
+function TelegramPill({ telegram }: { telegram: AppState["telegram"] }) {
+  if (telegram.lastError) {
+    return (
+      <span className="pill pill--bad" title={telegram.lastError}>
+        <span className="pill__dot" />
+        Error
+      </span>
+    )
+  }
+  if (telegram.running) {
+    return (
+      <span className="pill pill--good">
+        <span className="pill__dot" />
+        Online
+      </span>
+    )
+  }
+  if (telegram.enabled) {
+    return (
+      <span
+        className="pill"
+        style={{
+          background: "var(--md-sys-color-warning-container)",
+          color: "var(--md-sys-color-on-warning-container)",
+        }}
+        title="The bot is reconnecting and resumes polling automatically."
+      >
+        <span className="pill__dot" />
+        Connecting
+      </span>
+    )
+  }
+  return (
+    <span className="pill pill--idle">
+      <span className="pill__dot" />
+      Off
+    </span>
+  )
 }
 
 function StatusPill({

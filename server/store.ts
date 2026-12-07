@@ -17,6 +17,8 @@ import type {
   TaskAttachment,
   TaskEffort,
   TaskWorktree,
+  TelegramResumeAction,
+  TelegramResumeState,
   TelegramStatus,
 } from "../shared/types"
 import { normalizeEffort } from "../shared/effort"
@@ -43,6 +45,7 @@ export interface InternalState {
   pendingInquiries: AppState["pendingInquiries"]
   connection: AppState["connection"]
   telegram: TelegramStatus
+  telegramResume: TelegramResumeState
   orphanedSessionIDs: string[]
   revision: number
 }
@@ -55,6 +58,61 @@ function newTelegramStatus(): TelegramStatus {
     lastError: null,
     updatedAt: null,
   }
+}
+
+function newTelegramResume(): TelegramResumeState {
+  return { offset: 0, actionCounter: 0, actions: [] }
+}
+
+const TELEGRAM_RESUME_ACTION_KINDS: ReadonlySet<string> = new Set([
+  "permission",
+  "cancel",
+  "retry",
+  "delete",
+  "start",
+])
+
+function normalizeTelegramResume(value: unknown): TelegramResumeState {
+  if (!value || typeof value !== "object") return newTelegramResume()
+  const resume = value as Partial<TelegramResumeState>
+  const offset =
+    typeof resume.offset === "number" && Number.isFinite(resume.offset)
+      ? Math.max(0, Math.floor(resume.offset))
+      : 0
+  const actionCounter =
+    typeof resume.actionCounter === "number" && Number.isFinite(resume.actionCounter)
+      ? Math.max(0, Math.floor(resume.actionCounter))
+      : 0
+  const actions: TelegramResumeAction[] = []
+  if (Array.isArray(resume.actions)) {
+    for (const entry of resume.actions) {
+      if (!entry || typeof entry !== "object") continue
+      const candidate = entry as Partial<TelegramResumeAction>
+      if (typeof candidate.token !== "string" || !candidate.token) continue
+      if (
+        typeof candidate.kind !== "string" ||
+        !TELEGRAM_RESUME_ACTION_KINDS.has(candidate.kind)
+      ) {
+        continue
+      }
+      const kind = candidate.kind as TelegramResumeAction["kind"]
+      actions.push({
+        token: candidate.token.slice(0, 64),
+        kind,
+        ...(typeof candidate.requestID === "string"
+          ? { requestID: candidate.requestID.slice(0, 160) }
+          : {}),
+        ...(typeof candidate.sessionID === "string"
+          ? { sessionID: candidate.sessionID.slice(0, 160) }
+          : {}),
+        ...(candidate.taskID === null || typeof candidate.taskID === "string"
+          ? { taskID: typeof candidate.taskID === "string" ? candidate.taskID.slice(0, 160) : null }
+          : {}),
+      })
+      if (actions.length >= 500) break
+    }
+  }
+  return { offset, actionCounter, actions }
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -639,6 +697,7 @@ export class Store {
         ...newTelegramStatus(),
         enabled: Boolean(settings.telegramToken),
       },
+      telegramResume: normalizeTelegramResume(parsed.telegramResume),
       orphanedSessionIDs: [...orphaned],
       revision: 0,
     }
@@ -920,29 +979,42 @@ export class Store {
   }
 
   async flush(): Promise<void> {
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
     if (this.saving) {
       await this.saving
       if (!this.dirty) return
+    } else if (!this.dirty) {
+      return
     }
-    this.dirty = false
-    const payload = JSON.stringify(
-      {
-        settings: this.state.settings,
-        projects: this.state.projects,
-        connection: this.state.connection,
-        revision: this.state.revision,
-      },
-      null,
-      2,
-    )
-    this.saving = (async () => {
-      const tmp = `${STATE_FILE}.tmp`
-      await writeFile(tmp, payload, "utf8")
-      await rename(tmp, STATE_FILE)
-    })().finally(() => {
-      this.saving = null
-    })
-    await this.saving
-    if (this.dirty) this.scheduleSave()
+    while (this.dirty) {
+      this.dirty = false
+      const payload = JSON.stringify(
+        {
+          settings: this.state.settings,
+          projects: this.state.projects,
+          connection: this.state.connection,
+          telegramResume: this.state.telegramResume,
+          revision: this.state.revision,
+        },
+        null,
+        2,
+      )
+      this.saving = (async () => {
+        await mkdir(DATA_DIR, { recursive: true })
+        const tmp = `${STATE_FILE}.tmp`
+        await writeFile(tmp, payload, "utf8")
+        await rename(tmp, STATE_FILE)
+      })().finally(() => {
+        this.saving = null
+      })
+      await this.saving
+    }
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
   }
 }
