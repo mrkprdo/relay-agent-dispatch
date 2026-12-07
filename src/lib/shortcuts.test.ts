@@ -54,9 +54,19 @@ test("maps Ctrl+N to a new job", () => {
     shortcutForKey(
       keyEvent({ ctrlKey: true, shiftKey: true, key: "N", code: "KeyN" }),
     ),
-    null,
+    "new-quick-shot",
   )
   assert.equal(shortcutForKey(keyEvent({ key: "n", code: "KeyN" })), null)
+  assert.equal(
+    shortcutForKey(
+      keyEvent({ ctrlKey: true, altKey: true, key: "n", code: "KeyN" }),
+    ),
+    null,
+  )
+  assert.equal(
+    shortcutForKey(keyEvent({ metaKey: true, key: "n", code: "KeyN" })),
+    null,
+  )
 })
 
 test("maps Ctrl+Tab and Ctrl+Shift+Tab to project cycling", () => {

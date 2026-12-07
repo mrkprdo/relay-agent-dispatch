@@ -1,6 +1,7 @@
 export type ShortcutAction =
   | "toggle-terminal"
   | "new-job"
+  | "new-quick-shot"
   | "next-project"
   | "previous-project"
 
@@ -18,8 +19,11 @@ export function shortcutForKey(event: ShortcutKeyEvent): ShortcutAction | null {
   if (event.code === "Tab" || event.key === "Tab") {
     return event.shiftKey ? "previous-project" : "next-project"
   }
-  if (event.shiftKey) return null
   const key = event.key.toLowerCase()
+  if (event.code === "KeyN" || key === "n") {
+    return event.shiftKey ? "new-quick-shot" : "new-job"
+  }
+  if (event.shiftKey) return null
   if (
     event.code === "KeyJ" ||
     event.code === "Backquote" ||
@@ -28,7 +32,6 @@ export function shortcutForKey(event: ShortcutKeyEvent): ShortcutAction | null {
   ) {
     return "toggle-terminal"
   }
-  if (event.code === "KeyN" || key === "n") return "new-job"
   return null
 }
 

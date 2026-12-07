@@ -38,6 +38,7 @@ interface NewTaskSheetProps {
   settings: PublicSettings
   canStartNow: boolean
   startNowHint?: string
+  quickShotPreset?: boolean
   onClose: () => void
   onSubmit: (
     title: string,
@@ -56,6 +57,7 @@ export function NewTaskSheet({
   settings,
   canStartNow,
   startNowHint,
+  quickShotPreset,
   onClose,
   onSubmit,
 }: NewTaskSheetProps) {
@@ -79,13 +81,13 @@ export function NewTaskSheet({
     setBrief(task?.brief ?? "")
     setHarnessEffort(effortValue(task?.effort?.harness))
     setSubagentEffort(effortValue(task?.effort?.subagent))
-    setQuickShot(task?.quickShot === true)
+    setQuickShot(task ? task.quickShot === true : quickShotPreset === true)
     setStagedAttachments([])
     setRemovedAttachmentIDs([])
     setError(null)
     setSubmitting(false)
     setEstimate(null)
-  }, [open, task])
+  }, [open, task, quickShotPreset])
 
   useEffect(() => {
     if (!open) return
