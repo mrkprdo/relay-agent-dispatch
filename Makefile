@@ -5,6 +5,3 @@ build:
 
 package:
 	npm run package
-
-install:
-	npm run install

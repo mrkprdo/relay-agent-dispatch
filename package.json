@@ -13,7 +13,6 @@
     "dev:web": "vite",
     "build": "tsc -b && vite build && node scripts/build-electron.mjs",
     "package": "npm run build && electron-builder && node scripts/copy-build-hash.mjs",
-    "install": "node scripts/install-app.mjs",
     "start": "tsx server/index.ts",
     "icon": "node scripts/make-icon.cjs",
     "electron:build": "node scripts/build-electron.mjs",
