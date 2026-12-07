@@ -15,11 +15,11 @@ import type {
   UpdateSettingsInput,
   UpdateTaskInput,
 } from "../shared/types"
-import { Engines } from "./engine"
+import { Engines, stableProjectPath } from "./engine"
 import { fetchProject, projectGitStatus, pushCurrentBranch } from "./git"
 import { formatError, Runtime } from "./opencode"
 import { listTerminalShells, TerminalSessions } from "./terminal"
-import { addLog, DATA_DIR, DEFAULT_SETTINGS, Store } from "./store"
+import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
 import { TelegramBot } from "./telegram"
 import { isTelegramToken } from "../shared/telegram"
 import { MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES } from "../shared/types"
@@ -760,10 +760,62 @@ app.post("/api/project/rescan", async (_req, res) => {
   res.status(202).json(store.toPublic())
 })
 
+app.post("/api/projects/reattach", async (req, res) => {
+  const target = store.settings.projectPath
+  if (!target) fail("Choose a project first")
+  if (!existsSync(target)) fail(`Current project folder not found: ${target}`, 404)
+  await store.ensureProjectAt(target)
+  const targetKey = projectKey(target)
+
+  const body = (req.body ?? {}) as { from?: unknown }
+  const from = typeof body.from === "string" ? body.from.trim() : ""
+  let sourcePath: string
+  if (from) {
+    const candidate = store.record(stableProjectPath(from))
+    if (!candidate) fail("Project not found", 404)
+    if (projectKey(candidate.path) === targetKey) fail("That project is already open")
+    sourcePath = candidate.path
+  } else {
+    const identity = await store.resolveRepoIdentity(target)
+    const match = store.findRecordByIdentity(identity, targetKey)
+    const options = new Map<string, string>()
+    if (match && match.record.tasks.length > 0 && !existsSync(match.record.path)) {
+      options.set(
+        projectKey(stableProjectPath(match.record.path)),
+        match.record.path,
+      )
+    }
+    for (const record of Object.values(store.state.projects)) {
+      if (projectKey(record.path) === targetKey) continue
+      if (record.tasks.length === 0 || existsSync(record.path)) continue
+      const optionKey = projectKey(stableProjectPath(record.path))
+      if (!options.has(optionKey)) {
+        options.set(optionKey, record.path)
+      }
+    }
+    const paths = [...options.values()]
+    if (paths.length === 0) fail("No missing projects with jobs to restore", 404)
+    if (paths.length > 1) {
+      fail(
+        `More than one missing project has jobs: ${paths.join("; ")}. Restore one with { "from": "<path>" }.`,
+        409,
+      )
+    }
+    const only = paths[0]
+    if (!only) fail("No missing projects with jobs to restore", 404)
+    sourcePath = only
+  }
+
+  await engines.reattachProject(target, sourcePath)
+  engines.autoStartAll()
+  telegram.sync()
+  res.json(store.toPublic())
+})
+
 app.delete("/api/projects", async (req, res) => {
   const path = typeof req.query.path === "string" ? req.query.path.trim() : ""
   if (!path) fail("Project path is required")
-  const existing = store.record(path)
+  const existing = store.record(stableProjectPath(path))
   if (!existing) fail("Project not found", 404)
   const removed = await engines.removeProject(existing.path)
   if (!removed) fail("Stop this project's running jobs before removing it", 409)
