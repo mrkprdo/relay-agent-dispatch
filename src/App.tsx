@@ -61,6 +61,7 @@ export default function App() {
   const [selectedID, setSelectedID] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
   const [editingTask, setEditingTask] = useState<Task | null>(null)
+  const [quickShotPreset, setQuickShotPreset] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null)
@@ -313,9 +314,10 @@ export default function App() {
         document.querySelector(".sheet-backdrop") !== null
       if (action) {
         if (modalOpen) return
-        if (action === "new-job") {
+        if (action === "new-job" || action === "new-quick-shot") {
           event.preventDefault()
           setEditingTask(null)
+          setQuickShotPreset(action === "new-quick-shot")
           setNewOpen(true)
         } else {
           if (!state || state.projects.length < 2) return
@@ -334,6 +336,7 @@ export default function App() {
       if (event.key.toLowerCase() === "n" && !modalOpen) {
         event.preventDefault()
         setEditingTask(null)
+        setQuickShotPreset(false)
         setNewOpen(true)
       }
     }
@@ -438,6 +441,7 @@ export default function App() {
           }}
           onNew={() => {
             setEditingTask(null)
+            setQuickShotPreset(false)
             setNewOpen(true)
           }}
           onStart={() => void run(() => api.startQueue(), "Queue started").then((next) => next && setState(next))}
@@ -470,12 +474,14 @@ export default function App() {
           onDelete={() => selectedTask && requestDelete(selectedTask)}
           onEdit={() => {
             setEditingTask(selectedTask)
+            setQuickShotPreset(false)
             setNewOpen(true)
           }}
           onProjects={() => setProjectsOpen(true)}
           onProject={(path) => void selectProject(path)}
           onNew={() => {
             setEditingTask(null)
+            setQuickShotPreset(false)
             setNewOpen(true)
           }}
           onSettings={() => setSettingsOpen(true)}
@@ -504,10 +510,11 @@ export default function App() {
           className="fab"
           onClick={() => {
             setEditingTask(null)
+            setQuickShotPreset(false)
             setNewOpen(true)
           }}
           aria-label="New job"
-          title="New job (Ctrl+N)"
+          title="New job (Ctrl+N) · Quick shot (Ctrl+Shift+N)"
         >
           <Icon name="plus" size={24} />
           <span className="fab__label">New job</span>
@@ -520,9 +527,11 @@ export default function App() {
         settings={state.settings}
         canStartNow={!startNowDisabledReason}
         startNowHint={startNowDisabledReason}
+        quickShotPreset={quickShotPreset}
         onClose={() => {
           setNewOpen(false)
           setEditingTask(null)
+          setQuickShotPreset(false)
         }}
         onSubmit={createOrUpdateTask}
       />

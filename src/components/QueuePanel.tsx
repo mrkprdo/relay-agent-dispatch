@@ -144,7 +144,7 @@ export function QueuePanel({
             className="icon-button queue__new"
             onClick={onNew}
             aria-label="New job"
-            title="New job (Ctrl+N)"
+            title="New job (Ctrl+N) · Quick shot (Ctrl+Shift+N)"
           >
             <Icon name="plus" size={20} />
           </button>
@@ -269,7 +269,7 @@ export function QueuePanel({
               <button
                 className="button button--tonal button--small"
                 onClick={onNew}
-                title="New job (Ctrl+N)"
+                title="New job (Ctrl+N) · Quick shot (Ctrl+Shift+N)"
               >
                 <Icon name="plus" size={16} />
                 Add a job
