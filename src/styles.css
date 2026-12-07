@@ -4389,23 +4389,28 @@ button.runner__now:hover {
   height: 28px;
   flex: 0 0 auto;
   border-radius: 10px;
+  color: inherit;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.toast--error .toast__icon {
-  color: var(--md-sys-color-error-container);
+.toast--error {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
 }
 
-.toast--success .toast__icon {
-  color: var(--md-sys-color-success-container);
+.toast--success {
+  background: var(--md-sys-color-success-container);
+  color: var(--md-sys-color-on-success-container);
 }
 
-.toast--warning .toast__icon {
-  color: var(--md-sys-color-warning-container);
+.toast--warning {
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-on-warning-container);
 }
 
-.toast--info .toast__icon {
-  color: var(--md-sys-color-info-container);
+.toast--info {
+  background: var(--md-sys-color-primary-container);
+  color: var(--md-sys-color-on-primary-container);
 }
 
 .toast__text {
