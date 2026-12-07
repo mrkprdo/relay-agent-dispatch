@@ -16,6 +16,7 @@ import type {
   Task,
   TaskAttachment,
   TaskEffort,
+  TaskFork,
   TaskWorktree,
   TelegramResumeAction,
   TelegramResumeState,
@@ -421,6 +422,15 @@ function normalizeAttachments(value: unknown): TaskAttachment[] {
   )
 }
 
+function normalizeTaskFork(value: unknown): TaskFork | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null
+  const record = value as Partial<TaskFork>
+  if (typeof record.taskID !== "string" || !record.taskID.trim()) return null
+  if (typeof record.seq !== "number" || !Number.isFinite(record.seq)) return null
+  if (typeof record.title !== "string") return null
+  return { taskID: record.taskID, seq: record.seq, title: record.title }
+}
+
 function recoverTasks(tasks: Task[]): {
   tasks: Task[]
   orphanedSessionIDs: string[]
@@ -431,6 +441,9 @@ function recoverTasks(tasks: Task[]): {
     task.attachments = normalizeAttachments(task.attachments)
     task.effort = normalizeEffort(task.effort)
     task.quickShot = task.quickShot === true
+    const forkedFrom = normalizeTaskFork(task.forkedFrom)
+    if (forkedFrom) task.forkedFrom = forkedFrom
+    else delete task.forkedFrom
     task.tokens = normalizeTokenUsage(task.tokens)
     task.harnessUsage = normalizeSessionUsage(task.harnessUsage)
     task.reconUsage = normalizeSessionUsage(task.reconUsage)

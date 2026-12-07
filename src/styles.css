@@ -3377,6 +3377,22 @@ button.runner__now:hover {
   line-height: 1.5;
 }
 
+.fork-preview {
+  padding: 12px 14px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.fork-preview summary {
+  justify-content: space-between;
+  width: 100%;
+}
+
+.fork-preview .subtask__result {
+  max-height: 280px;
+  overflow: auto;
+}
+
 /* ---------- Folder picker ---------- */
 
 .picker {

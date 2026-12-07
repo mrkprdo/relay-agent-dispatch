@@ -7,6 +7,7 @@ import type {
   SessionInfo,
 } from "@opencode/client"
 import type {
+  AttachmentInput,
   FollowUp,
   InquiryAnswer,
   ModelChoice,
@@ -21,6 +22,7 @@ import type {
   WorktreeMode,
 } from "../shared/types"
 import { effectiveEffort, withEffort } from "../shared/effort"
+import { buildForkDraft, canForkTask, FORK_TITLE_LIMIT } from "../shared/fork"
 import {
   addTokenUsage,
   diffTokenUsage,
@@ -36,6 +38,8 @@ import {
 import { toPendingInquiry } from "./inquiries"
 import {
   deleteTaskAttachments,
+  prepareAttachments,
+  readAttachmentFile,
   readPromptFiles,
   saveAttachments,
   toPromptFile,
@@ -421,6 +425,76 @@ export class Engine {
       signal,
       prepared.map(toPromptFile),
     ).finally(() => this.finishRun(task))
+  }
+
+  async forkTask(
+    taskID: string,
+    options: {
+      title?: string
+      instruction?: string
+      startNow?: boolean
+      copyAttachments?: boolean
+    } = {},
+  ): Promise<Task> {
+    const source = this.record.tasks.find((item) => item.id === taskID)
+    if (!source) throw new Error("Job not found")
+    if (this.runs.has(source.id)) throw new Error("This job is still running")
+    if (!canForkTask(source)) {
+      throw new Error("Only finished jobs (done or failed, not quick shots) can be forked")
+    }
+    if (options.startNow) {
+      await this.requireFolder()
+      const repo = await this.detectRepo()
+      this.assertCanStart(repo)
+    }
+
+    const draft = buildForkDraft(source, options.instruction ?? "")
+    const override = options.title?.trim().slice(0, FORK_TITLE_LIMIT) ?? ""
+    const title = override || draft.title
+
+    let prepared: PreparedAttachment[] = []
+    const skipped: string[] = []
+    if (options.copyAttachments !== false) {
+      const inputs: AttachmentInput[] = []
+      for (const attachment of source.attachments) {
+        const bytes = await readAttachmentFile(source.id, attachment.id)
+        if (bytes === null) {
+          skipped.push(attachment.name)
+          continue
+        }
+        inputs.push({
+          name: attachment.name,
+          mime: attachment.mime,
+          data: bytes.toString("base64"),
+        })
+      }
+      prepared = prepareAttachments(inputs)
+    }
+
+    const task = await this.addTask(
+      title,
+      draft.brief,
+      source.effort ?? {},
+      `Forked from Job #${source.seq}: ${source.title}`,
+      false,
+      prepared,
+    )
+    task.forkedFrom = { taskID: source.id, seq: source.seq, title: source.title }
+    if (skipped.length > 0) {
+      addLog(
+        task,
+        "warn",
+        `Skipped unreadable attachment(s) from Job #${source.seq}: ${skipped.join(", ")}`,
+      )
+    }
+    this.touch()
+
+    if (options.startNow) {
+      this.startTaskRun(task)
+    } else {
+      this.autoStart()
+    }
+    return task
   }
 
   private async executeQuickFollowUp(

@@ -4,6 +4,7 @@ import type {
   ConnectionStatus,
   CreateTaskInput,
   DirectoryListing,
+  ForkTaskInput,
   GitPushResult,
   GitStatus,
   InquiryAnswer,
@@ -128,6 +129,11 @@ export const api = {
     request<AppState>(`/api/tasks/${id}/follow-up`, {
       method: "POST",
       body: JSON.stringify({ sessionID, text, quickShot, attachments }),
+    }),
+  forkTask: (id: string, input: ForkTaskInput) =>
+    request<{ state: AppState; taskID: string }>(`/api/tasks/${id}/fork`, {
+      method: "POST",
+      body: JSON.stringify(input),
     }),
   cancelTask: (id: string) =>
     request<AppState>(`/api/tasks/${id}/cancel`, { method: "POST" }),
