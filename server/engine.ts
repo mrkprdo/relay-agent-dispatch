@@ -1,5 +1,6 @@
+import { existsSync, realpathSync } from "node:fs"
 import { stat } from "node:fs/promises"
-import { resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import type {
   FormInfo,
   PermissionRequest,
@@ -81,6 +82,19 @@ import {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms))
+}
+
+export function stableProjectPath(path: string): string {
+  const full = resolve(path)
+  try {
+    return realpathSync.native(full)
+  } catch {
+    try {
+      return join(realpathSync.native(dirname(full)), basename(full))
+    } catch {
+      return full
+    }
+  }
 }
 
 async function assertDirectory(path: string): Promise<string> {
@@ -2045,6 +2059,8 @@ export class Engines {
   }
 
   engineFor(path: string): Engine {
+    if (!path) throw new Error("Project not found")
+    path = stableProjectPath(path)
     const key = projectKey(path)
     this.pruneStale()
     const existing = this.engines.get(key)
@@ -2098,7 +2114,68 @@ export class Engines {
     return this.all().some((engine) => engine.isBusy)
   }
 
+  async reattachProject(targetPath: string, sourcePath: string): Promise<void> {
+    if (!targetPath || !sourcePath) throw new Error("A project path is required")
+    targetPath = stableProjectPath(targetPath)
+    sourcePath = stableProjectPath(sourcePath)
+    const targetKey = projectKey(targetPath)
+    const sourceKey = projectKey(sourcePath)
+    if (!targetKey || !sourceKey) throw new Error("A project path is required")
+    if (targetKey === sourceKey) throw new Error("That project is already open")
+    const source = this.store.record(sourcePath)
+    if (!source) throw new Error("Project not found")
+    if (source.tasks.length === 0) throw new Error("That project has no jobs to restore")
+    if (existsSync(source.path)) {
+      throw new Error("That project folder still exists; open it instead")
+    }
+    const busy = this.all().some((engine) => {
+      try {
+        return projectKey(engine.path) === sourceKey && engine.isBusy
+      } catch {
+        return false
+      }
+    })
+    if (busy) throw new Error("Stop that project's running jobs before restoring it")
+    const identity = await this.store.resolveRepoIdentity(targetPath)
+    this.store.moveRecordToPath(sourceKey, targetPath, identity)
+    if (!this.store.record(sourcePath)) {
+      this.pruneStale()
+      this.engineFor(targetPath).invalidateRepo()
+      return
+    }
+    this.store.update((state) => {
+      const current = state.projects[targetKey]
+      const stale = state.projects[sourceKey]
+      if (!current || !stale) return
+      const newRoot = identity?.root ?? targetPath
+      const oldRoot = stale.repo?.root ?? stale.path
+      const seen = new Set(current.tasks.map((task) => task.id))
+      for (const task of stale.tasks) {
+        if (task.worktree && task.worktree.repoRoot === oldRoot && oldRoot !== newRoot) {
+          task.worktree.repoRoot = newRoot
+        }
+        if (!seen.has(task.id)) {
+          seen.add(task.id)
+          current.tasks.push(task)
+        }
+      }
+      if ((!current.project || !current.project.brief) && stale.project) {
+        current.project =
+          stale.project.path === stale.path
+            ? { ...stale.project, path: targetPath }
+            : stale.project
+      }
+      if (identity) current.repo = identity
+      current.lastActiveAt = Date.now()
+      delete state.projects[sourceKey]
+    })
+    this.pruneStale()
+    this.engineFor(targetPath).invalidateRepo()
+  }
+
   async removeProject(path: string): Promise<boolean> {
+    if (!path.trim()) return false
+    path = stableProjectPath(path)
     this.pruneStale()
     const key = projectKey(path)
     const engine = this.engines.get(key)
