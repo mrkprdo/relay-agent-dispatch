@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import type {
   AttachmentInput as AttachmentInputData,
   PublicSettings,
@@ -7,8 +7,9 @@ import type {
   TaskEffort,
 } from "../../shared/types"
 import { api } from "../api"
+import { filesFromClipboard } from "../lib/clipboard-files"
 import { effortOptions, variantsFor } from "../lib/models"
-import { AttachmentInput, toAttachmentInput, type StagedAttachment } from "./AttachmentInput"
+import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
@@ -68,6 +69,7 @@ export function NewTaskSheet({
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const attachmentInputRef = useRef<AttachmentInputHandle>(null)
 
   useEffect(() => {
     if (!open) return
@@ -228,13 +230,19 @@ export function NewTaskSheet({
           <span className="field__label">Brief</span>
           <span className="field__help">
             {quickShot
-              ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed."
-              : "Describe the outcome, constraints, and how to know it is done. The harness turns this into subtasks and attaches the repository brief."}
+              ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."
+              : "Describe the outcome, constraints, and how to know it is done. The harness turns this into subtasks and attaches the repository brief. Paste a screenshot with Ctrl+V to attach it."}
           </span>
           <textarea
             className="textarea"
             value={brief}
             onChange={(event) => setBrief(event.target.value)}
+            onPaste={(event) => {
+              const files = filesFromClipboard(event.clipboardData)
+              if (files.length === 0) return
+              event.preventDefault()
+              void attachmentInputRef.current?.addFiles(files)
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault()
@@ -250,6 +258,7 @@ export function NewTaskSheet({
           />
         </label>
         <AttachmentInput
+          ref={attachmentInputRef}
           existing={task?.attachments ?? []}
           removedExistingIDs={removedAttachmentIDs}
           onRemovedExistingChange={setRemovedAttachmentIDs}
