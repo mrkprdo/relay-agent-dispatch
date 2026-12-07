@@ -60,13 +60,25 @@ export function formatTokens(tokens: TokenUsage): string {
 
 export function tokenBreakdown(tokens: TokenUsage): string {
   const parts: string[] = []
-  if (tokens.input > 0) parts.push(`in ${formatTokenCount(tokens.input)}`)
-  if (tokens.output > 0) parts.push(`out ${formatTokenCount(tokens.output)}`)
-  if (tokens.reasoning > 0) parts.push(`reasoning ${formatTokenCount(tokens.reasoning)}`)
-  if (tokens.cacheRead > 0 || tokens.cacheWrite > 0) {
+  if (tokens.input > 0) {
+    parts.push(
+      tokens.cacheRead > 0 || tokens.cacheWrite > 0
+        ? `in ${formatTokenCount(tokens.input)} (cache ${formatTokenCount(tokens.cacheRead)}/${formatTokenCount(tokens.cacheWrite)})`
+        : `in ${formatTokenCount(tokens.input)}`,
+    )
+  } else if (tokens.cacheRead > 0 || tokens.cacheWrite > 0) {
     parts.push(
       `cache ${formatTokenCount(tokens.cacheRead)}/${formatTokenCount(tokens.cacheWrite)}`,
     )
+  }
+  if (tokens.output > 0) {
+    parts.push(
+      tokens.reasoning > 0
+        ? `out ${formatTokenCount(tokens.output)} (reasoning ${formatTokenCount(tokens.reasoning)})`
+        : `out ${formatTokenCount(tokens.output)}`,
+    )
+  } else if (tokens.reasoning > 0) {
+    parts.push(`reasoning ${formatTokenCount(tokens.reasoning)}`)
   }
   return parts.join(" · ")
 }

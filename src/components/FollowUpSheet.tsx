@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { AttachmentInput as AttachmentInputData, Task } from "../../shared/types"
 import { filesFromClipboard } from "../lib/clipboard-files"
-import { statusLabel, statusTone } from "../lib/format"
+import { formatTokenCount, statusLabel, statusTone } from "../lib/format"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
@@ -33,6 +33,7 @@ export function FollowUpSheet({
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [estimate, setEstimate] = useState<number | null>(null)
   const attachmentInputRef = useRef<AttachmentInputHandle>(null)
 
   useEffect(() => {
@@ -46,7 +47,30 @@ export function FollowUpSheet({
     setStagedAttachments([])
     setError(null)
     setSubmitting(false)
+    setEstimate(null)
   }, [open, task?.id])
+
+  useEffect(() => {
+    if (!open) return
+    if (!text.trim()) {
+      setEstimate(null)
+      return
+    }
+    let cancelled = false
+    const timer = setTimeout(() => {
+      void import("../lib/tokenizer")
+        .then(({ estimateTokenCount }) => {
+          if (!cancelled) setEstimate(estimateTokenCount(text))
+        })
+        .catch(() => {
+          if (!cancelled) setEstimate(null)
+        })
+    }, 250)
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [open, text])
 
   async function submit(event?: FormEvent) {
     event?.preventDefault()
@@ -154,6 +178,9 @@ export function FollowUpSheet({
             {quickShot
               ? "Sent directly to the selected session for a direct answer. No verifier, commit, or merge runs."
               : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
+            {estimate !== null ? (
+              <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
+            ) : null}
           </span>
           <textarea
             className="textarea"
