@@ -665,6 +665,7 @@ export function TaskDetail({
                       subtask={subtask}
                       now={now}
                       onTranscript={onTranscript}
+                      defaultReportOpen={task.quickShot}
                     />
                   ))}
                 </div>
