@@ -276,6 +276,13 @@ export interface ProjectContext {
   error: string | null
 }
 
+export interface ProjectRepoIdentity {
+  root: string
+  relative: string
+  remoteUrl: string | null
+  rootCommit: string | null
+}
+
 export interface RunnerState {
   running: boolean
   currentTaskID: string | null
@@ -368,6 +375,7 @@ export interface ProjectSummary {
   scannedAt: number | null
   lastActiveAt: number
   isActive: boolean
+  exists: boolean
 }
 
 export interface AppState {

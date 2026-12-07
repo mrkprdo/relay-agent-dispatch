@@ -424,6 +424,13 @@ export function SettingsSheet({
     state.project && state.project.path === form.projectPath && state.project.brief
       ? state.project
       : null
+  const staleProjects = state.projects.filter((project) => project.exists === false)
+  const formProjectKnown = state.projects.some(
+    (project) => project.path === form.projectPath.trim(),
+  )
+  const formProjectStale = staleProjects.some(
+    (project) => project.path === form.projectPath.trim(),
+  )
 
   return (
     <>
@@ -818,6 +825,23 @@ export function SettingsSheet({
                 Browse…
               </button>
             </div>
+            {formProjectStale ? (
+              <div className="inline-warn">
+                <Icon name="alert" size={15} />
+                This folder is missing — it was moved, renamed, or deleted. Pick the new location
+                and save; jobs from the old folder will reappear here.
+              </div>
+            ) : null}
+            {!formProjectStale &&
+            form.projectPath.trim() &&
+            !formProjectKnown &&
+            staleProjects.length > 0 ? (
+              <div className="inline-ok">
+                <Icon name="check" size={15} />
+                If this is a renamed or moved folder, saving reattaches it — jobs from the old
+                folder will reappear here.
+              </div>
+            ) : null}
             <p className="section-note">
               {projectScanned
                 ? `Repository brief cached ${formatRelative(projectScanned.scannedAt)}. Rescan from the top bar after big changes.`

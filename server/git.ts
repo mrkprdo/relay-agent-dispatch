@@ -65,11 +65,53 @@ export interface RepoInfo {
   branch: string
 }
 
+export interface RepoIdentity {
+  root: string
+  relative: string
+  remoteUrl: string | null
+  rootCommit: string | null
+}
+
 async function canonicalPath(path: string): Promise<string> {
   try {
     return await realpath(path)
   } catch {
     return resolve(path)
+  }
+}
+
+export async function repoIdentity(path: string): Promise<RepoIdentity | null> {
+  try {
+    const projectPath = await canonicalPath(path)
+    const rootResult = await tryGit(projectPath, ["rev-parse", "--show-toplevel"])
+    const toplevel = rootResult?.stdout.trim()
+    if (!toplevel) return null
+    const root = await canonicalPath(toplevel)
+    if (!root) return null
+    const rel = relative(root, projectPath)
+    const branchResult = await tryGit(projectPath, [
+      "rev-parse",
+      "--abbrev-ref",
+      "HEAD",
+    ])
+    const branch = branchResult?.stdout.trim() || "HEAD"
+    const [url, roots] = await Promise.all([
+      remoteUrl(root, branch),
+      tryGit(projectPath, ["rev-list", "--max-parents=0", "HEAD"]),
+    ])
+    const rootCommit =
+      roots?.stdout
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .find(Boolean) ?? null
+    return {
+      root,
+      relative: rel === "" ? "" : rel,
+      remoteUrl: url,
+      rootCommit,
+    }
+  } catch {
+    return null
   }
 }
 

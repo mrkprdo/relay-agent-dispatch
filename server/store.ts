@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises"
 import { randomUUID } from "node:crypto"
 import { join, resolve } from "node:path"
@@ -8,6 +8,7 @@ import type {
   LogEntry,
   LogLevel,
   ProjectContext,
+  ProjectRepoIdentity,
   ProjectSummary,
   PublicSettings,
   RunnerState,
@@ -24,6 +25,7 @@ import {
   normalizeTokenUsage,
   zeroTokenUsage,
 } from "../shared/usage"
+import { repoIdentity } from "./git"
 
 export interface ProjectRecord {
   path: string
@@ -31,6 +33,7 @@ export interface ProjectRecord {
   project: ProjectContext | null
   runner: RunnerState
   lastActiveAt: number
+  repo: ProjectRepoIdentity | null
 }
 
 export interface InternalState {
@@ -107,6 +110,7 @@ function createProjectRecord(
   path: string,
   tasks: Task[] = [],
   project: ProjectContext | null = null,
+  repo: ProjectRepoIdentity | null = null,
 ): ProjectRecord {
   return {
     path,
@@ -114,7 +118,71 @@ function createProjectRecord(
     project,
     runner: newRunner(),
     lastActiveAt: Date.now(),
+    repo,
   }
+}
+
+export function sameRepoIdentity(
+  a: ProjectRepoIdentity | null | undefined,
+  b: ProjectRepoIdentity | null | undefined,
+): boolean {
+  if (!a || !b) return false
+  if (a.relative !== b.relative) return false
+  if (a.rootCommit && b.rootCommit) return a.rootCommit === b.rootCommit
+  if (a.remoteUrl && b.remoteUrl && a.remoteUrl === b.remoteUrl) return true
+  return false
+}
+
+function normalizeRepoIdentity(value: unknown): ProjectRepoIdentity | null {
+  if (!value || typeof value !== "object") return null
+  const repo = value as Partial<ProjectRepoIdentity>
+  if (typeof repo.root !== "string" || !repo.root) return null
+  return {
+    root: repo.root,
+    relative: typeof repo.relative === "string" ? repo.relative : "",
+    remoteUrl: typeof repo.remoteUrl === "string" ? repo.remoteUrl : null,
+    rootCommit: typeof repo.rootCommit === "string" ? repo.rootCommit : null,
+  }
+}
+
+function rewriteWorktreeRoots(
+  tasks: Task[],
+  oldRoot: string,
+  newRoot: string,
+): void {
+  if (!oldRoot || !newRoot || oldRoot === newRoot) return
+  for (const task of tasks) {
+    if (task.worktree && task.worktree.repoRoot === oldRoot) {
+      task.worktree.repoRoot = newRoot
+    }
+  }
+}
+
+function bestIdentityMatch(
+  projects: Record<string, ProjectRecord>,
+  identity: ProjectRepoIdentity,
+  excludeKey?: string,
+): { key: string; record: ProjectRecord } | null {
+  let best: { key: string; record: ProjectRecord } | null = null
+  for (const [key, record] of Object.entries(projects)) {
+    if (key === excludeKey || !record.repo) continue
+    if (!sameRepoIdentity(record.repo, identity)) continue
+    if (!best) {
+      best = { key, record }
+      continue
+    }
+    const bestMissing = !existsSync(best.record.path)
+    const candidateMissing = !existsSync(record.path)
+    if (candidateMissing && !bestMissing) {
+      best = { key, record }
+    } else if (
+      candidateMissing === bestMissing &&
+      record.lastActiveAt > best.record.lastActiveAt
+    ) {
+      best = { key, record }
+    }
+  }
+  return best
 }
 
 function summarizeProject(
@@ -141,6 +209,7 @@ function summarizeProject(
     scannedAt: record.project?.brief ? record.project.scannedAt : null,
     lastActiveAt: record.lastActiveAt,
     isActive,
+    exists: existsSync(record.path),
   }
 }
 
@@ -448,18 +517,109 @@ export class Store {
         runner: newRunner(),
         lastActiveAt:
           typeof record.lastActiveAt === "number" ? record.lastActiveAt : Date.now(),
+        repo: normalizeRepoIdentity(record.repo) ?? existing?.repo ?? null,
+      }
+    }
+
+    for (const record of Object.values(projects)) {
+      if (record.repo || !existsSync(record.path)) continue
+      try {
+        record.repo = normalizeRepoIdentity(await repoIdentity(record.path))
+      } catch {
+        record.repo = null
       }
     }
 
     const activeKey = projectKey(settings.projectPath)
-    if (activeKey && !projects[activeKey]) {
+    if (activeKey && !projects[activeKey] && settings.projectPath) {
       const legacy = recoverTasks(Array.isArray(parsed.tasks) ? parsed.tasks : [])
       for (const sessionID of legacy.orphanedSessionIDs) orphaned.add(sessionID)
-      const project = parsed.project ?? null
-      if (project) project.scanning = false
-      projects[activeKey] = createProjectRecord(settings.projectPath, legacy.tasks, project)
+      const legacyProject = parsed.project ?? null
+      if (legacyProject) legacyProject.scanning = false
+      let reattached = false
+      if (existsSync(settings.projectPath)) {
+        let identity: ProjectRepoIdentity | null = null
+        try {
+          identity = normalizeRepoIdentity(await repoIdentity(settings.projectPath))
+        } catch {
+          identity = null
+        }
+        if (identity) {
+          const stale = bestIdentityMatch(projects, identity, activeKey)
+          if (stale && (stale.record.tasks.length > 0 || legacy.tasks.length === 0)) {
+            const source = stale.record
+            const oldRoot = source.repo?.root ?? source.path
+            rewriteWorktreeRoots(source.tasks, oldRoot, identity.root)
+            if (source.project && source.project.path === source.path) {
+              source.project.path = settings.projectPath
+            }
+            if (source.tasks.length === 0) {
+              const seen = new Set(source.tasks.map((task) => task.id))
+              for (const task of legacy.tasks) {
+                if (!seen.has(task.id)) {
+                  seen.add(task.id)
+                  source.tasks.push(task)
+                }
+              }
+              source.project = source.project ?? legacyProject
+            }
+            source.path = settings.projectPath
+            source.repo = identity
+            delete projects[stale.key]
+            projects[activeKey] = source
+            reattached = true
+          }
+        }
+      }
+      if (!reattached) {
+        let freshRepo: ProjectRepoIdentity | null = null
+        if (existsSync(settings.projectPath)) {
+          try {
+            freshRepo = normalizeRepoIdentity(await repoIdentity(settings.projectPath))
+          } catch {
+            freshRepo = null
+          }
+        }
+        projects[activeKey] = createProjectRecord(
+          settings.projectPath,
+          legacy.tasks,
+          legacyProject,
+          freshRepo,
+        )
+      }
     } else if (activeKey && projects[activeKey]) {
-      settings.projectPath = projects[activeKey].path
+      const active = projects[activeKey]
+      settings.projectPath = active.path
+      if (!active.repo && existsSync(active.path)) {
+        try {
+          active.repo = normalizeRepoIdentity(await repoIdentity(active.path))
+        } catch {
+          active.repo = null
+        }
+      }
+      if (active.tasks.length === 0 && existsSync(active.path)) {
+        let identity: ProjectRepoIdentity | null = null
+        try {
+          identity = normalizeRepoIdentity(await repoIdentity(active.path))
+        } catch {
+          identity = null
+        }
+        if (identity) {
+          const stale = bestIdentityMatch(projects, identity, activeKey)
+          if (stale && stale.record.tasks.length > 0 && !existsSync(stale.record.path)) {
+            const source = stale.record
+            rewriteWorktreeRoots(source.tasks, source.repo?.root ?? source.path, identity.root)
+            if (source.project && source.project.path === source.path) {
+              source.project.path = active.path
+            }
+            active.tasks = source.tasks
+            active.project = active.project ?? source.project
+            active.lastActiveAt = Math.max(active.lastActiveAt, source.lastActiveAt)
+            active.repo = identity
+            delete projects[stale.key]
+          }
+        }
+      }
     }
 
     const state: InternalState = {
@@ -530,6 +690,138 @@ export class Store {
       state.projects[key] = record
     })
     return record
+  }
+
+  findRecordByIdentity(
+    identity: ProjectRepoIdentity | null | undefined,
+    excludeKey?: string,
+  ): { key: string; record: ProjectRecord } | null {
+    if (!identity) return null
+    return bestIdentityMatch(this.state.projects, identity, excludeKey)
+  }
+
+  moveRecordToPath(
+    fromKey: string,
+    toPath: string,
+    toIdentity?: ProjectRepoIdentity | null,
+  ): ProjectRecord | null {
+    const source = this.state.projects[fromKey]
+    if (!source) return null
+    const toKey = projectKey(toPath)
+    if (!toKey) return null
+    if (fromKey === toKey) {
+      this.update((state) => {
+        const record = state.projects[fromKey]
+        if (!record) return
+        record.path = toPath
+        if (toIdentity !== undefined) record.repo = toIdentity
+        record.lastActiveAt = Date.now()
+      })
+      return this.state.projects[fromKey] ?? null
+    }
+    const target = this.state.projects[toKey]
+    if (target && target.tasks.length > 0 && source.tasks.length > 0) {
+      return target
+    }
+    this.update((state) => {
+      const moving = state.projects[fromKey]
+      if (!moving) return
+      const occupied = state.projects[toKey]
+      if (occupied && occupied.tasks.length > 0 && moving.tasks.length > 0) return
+      const oldRoot = moving.repo?.root ?? moving.path
+      const newRoot = toIdentity?.root ?? toPath
+      rewriteWorktreeRoots(moving.tasks, oldRoot, newRoot)
+      if (moving.project && moving.project.path === moving.path) {
+        moving.project.path = toPath
+      }
+      moving.path = toPath
+      if (toIdentity !== undefined) moving.repo = toIdentity
+      else if (moving.repo && moving.repo.root === oldRoot && oldRoot !== toPath) {
+        moving.repo = { ...moving.repo, root: toPath }
+      }
+      delete state.projects[fromKey]
+      state.projects[toKey] = moving
+    })
+    return this.state.projects[toKey] ?? null
+  }
+
+  async resolveRepoIdentity(path: string): Promise<ProjectRepoIdentity | null> {
+    try {
+      return normalizeRepoIdentity(await repoIdentity(path))
+    } catch {
+      return null
+    }
+  }
+
+  async ensureProjectAt(path: string): Promise<ProjectRecord> {
+    const key = projectKey(path)
+    if (!key) throw new Error("A project path is required")
+    const identity = await this.resolveRepoIdentity(path)
+    const existing = this.state.projects[key]
+    if (existing) {
+      if (identity && !sameRepoIdentity(existing.repo, identity)) {
+        this.update((state) => {
+          const record = state.projects[key]
+          if (record) record.repo = identity
+        })
+      }
+      return this.state.projects[key] as ProjectRecord
+    }
+    if (identity) {
+      const stale = this.findRecordByIdentity(identity, key)
+      if (
+        stale &&
+        (!existsSync(stale.record.path) || stale.record.tasks.length === 0)
+      ) {
+        return this.moveRecordToPath(stale.key, path, identity) as ProjectRecord
+      }
+    }
+    const record = createProjectRecord(path, [], null, identity)
+    this.update((state) => {
+      state.projects[key] = record
+    })
+    return this.state.projects[key] as ProjectRecord
+  }
+
+  async activateProjectAt(path: string): Promise<ProjectRecord> {
+    const key = projectKey(path)
+    if (!key) throw new Error("A project path is required")
+    const identity = await this.resolveRepoIdentity(path)
+    const existing = this.state.projects[key]
+    if (existing) {
+      this.update((state) => {
+        const record = state.projects[key]
+        if (!record) return
+        state.settings.projectPath = path
+        record.path = path
+        if (identity) record.repo = identity
+        record.lastActiveAt = Date.now()
+      })
+      return this.state.projects[key] as ProjectRecord
+    }
+    if (identity) {
+      const stale = this.findRecordByIdentity(identity, key)
+      if (
+        stale &&
+        (!existsSync(stale.record.path) || stale.record.tasks.length === 0)
+      ) {
+        const moved = this.moveRecordToPath(stale.key, path, identity)
+        if (moved) {
+          this.update((state) => {
+            state.settings.projectPath = path
+            const record = state.projects[key]
+            if (record) record.lastActiveAt = Date.now()
+          })
+          return this.state.projects[key] as ProjectRecord
+        }
+      }
+    }
+    const record = createProjectRecord(path, [], null, identity)
+    this.update((state) => {
+      state.settings.projectPath = path
+      state.projects[key] = record
+    })
+    return this.state.projects[key] as ProjectRecord
   }
 
   toPublic(): AppState {

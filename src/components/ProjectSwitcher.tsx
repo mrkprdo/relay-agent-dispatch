@@ -28,7 +28,11 @@ function removeMessage(project: ProjectSummary): string {
   const active = project.isActive
     ? " This is the current project, so the view will be cleared; other projects keep running."
     : ""
-  return `“${project.path}” will be removed from Relay${jobs}. The folder and OpenCode sessions are not deleted.${active}`
+  const missing =
+    project.exists === false
+      ? " The folder itself is already gone, so only the Relay record is removed."
+      : ""
+  return `“${project.path}” will be removed from Relay${jobs}. The folder and OpenCode sessions are not deleted.${active}${missing}`
 }
 
 function ProjectRow({
@@ -49,12 +53,17 @@ function ProjectRow({
     `${project.done} done`,
   ]
   const name = projectName(project.path)
+  const stale = project.exists === false
   return (
-    <div className={`project-row${project.isActive ? " is-active" : ""}`}>
+    <div
+      className={`project-row${project.isActive ? " is-active" : ""}${stale ? " is-stale" : ""}`}
+      style={stale ? { opacity: 0.62 } : undefined}
+    >
       <button
         className="project-row__select"
         onClick={() => onSelect(project.path)}
-        disabled={project.isActive}
+        disabled={project.isActive || stale}
+        title={stale ? "Folder is missing — open its new location below or remove it" : undefined}
       >
         <span className="project-row__icon">
           <Icon name="folder" size={16} />
@@ -71,9 +80,15 @@ function ProjectRow({
             {project.isActive ? (
               <span className="status-chip status-chip--live">Current</span>
             ) : null}
+            {stale ? (
+              <span className="status-chip status-chip--idle">Missing</span>
+            ) : null}
           </span>
           <span className="project-row__path">{project.path}</span>
           <span className="project-row__meta">
+            {stale ? (
+              <span className="tone-bad">Folder moved, renamed, or deleted</span>
+            ) : null}
             {parts.join(" · ")}
             {project.failed > 0 ? (
               <span className="tone-bad">{project.failed} failed</span>
@@ -88,7 +103,7 @@ function ProjectRow({
             <span>worked {formatRelative(project.lastActiveAt, now)}</span>
           </span>
         </span>
-        {project.isActive ? null : (
+        {project.isActive || stale ? null : (
           <Icon name="chevron-right" size={13} className="project-row__chevron" />
         )}
       </button>
@@ -119,12 +134,15 @@ export function ProjectSwitcher({
 }: ProjectSwitcherProps) {
   const [folderOpen, setFolderOpen] = useState(false)
   const [removeTarget, setRemoveTarget] = useState<ProjectSummary | null>(null)
+  const [reattachPath, setReattachPath] = useState<string | null>(null)
   const initialPath = state.settings.projectPath || state.projects[0]?.path || ""
+  const staleProjects = state.projects.filter((project) => project.exists === false)
 
   useEffect(() => {
     if (!open) {
       setFolderOpen(false)
       setRemoveTarget(null)
+      setReattachPath(null)
     }
   }, [open])
 
@@ -137,12 +155,13 @@ export function ProjectSwitcher({
         meta="Switch the view without stopping any queue"
         size="md"
         variant="dialog"
-        disableEscape={folderOpen || Boolean(removeTarget)}
+        disableEscape={folderOpen || Boolean(removeTarget) || reattachPath !== null}
         footer={
           <div className="sheet__actions sheet__actions--spread">
             <span className="sheet__hint">
               Every project keeps its own queue. Opening a listed folder focuses it instead of
-              adding a duplicate. Remove old paths with the trash button.
+              adding a duplicate. Missing folders stay greyed until removed; opening their new
+              location reattaches the jobs.
             </span>
             <button className="button button--ghost" onClick={onClose} type="button">
               Close
@@ -185,6 +204,12 @@ export function ProjectSwitcher({
             </span>
             <Icon name="folder" size={15} className="project-row__chevron" />
           </button>
+          {staleProjects.length > 0 ? (
+            <p className="section-note">
+              Renamed or moved a folder? Open the new location — jobs from the old folder will
+              reappear here.
+            </p>
+          ) : null}
         </div>
       </Sheet>
 
@@ -194,7 +219,29 @@ export function ProjectSwitcher({
         onClose={() => setFolderOpen(false)}
         onSelect={(path) => {
           setFolderOpen(false)
-          onSelect(path)
+          const known = state.projects.some((project) => project.path === path)
+          if (!known && staleProjects.length > 0) {
+            setReattachPath(path)
+          } else {
+            onSelect(path)
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={reattachPath !== null}
+        title={reattachPath ? `Open “${projectName(reattachPath)}”?` : "Open folder?"}
+        message={
+          reattachPath
+            ? `“${reattachPath}” is not in the project list yet. If this is a renamed or moved folder, jobs from the old folder will reappear here instead of starting empty.`
+            : ""
+        }
+        confirmLabel="Open folder"
+        onClose={() => setReattachPath(null)}
+        onConfirm={() => {
+          const target = reattachPath
+          setReattachPath(null)
+          if (target) onSelect(target)
         }}
       />
 

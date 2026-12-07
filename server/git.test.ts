@@ -2,7 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import { execFile, spawn } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
@@ -19,6 +19,7 @@ import {
   projectGitStatus,
   pushCurrentBranch,
   removeWorktree,
+  repoIdentity,
 } from "./git"
 
 const run = promisify(execFile)
@@ -299,6 +300,94 @@ test("reports a friendly hash-algorithm error only when a SHA-256 push or fetch 
   }
 })
 
+test("repoIdentity returns equal fingerprints for the same repo via aliases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-identity-alias-"))
+  const link = join(tmpdir(), `relay-git-identity-link-${process.pid}`)
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    await git(root, "remote", "add", "origin", "https://example.com/acme/widget.git")
+
+    const direct = await repoIdentity(root)
+    assert.ok(direct)
+    assert.equal(direct.relative, "")
+    assert.equal(direct.remoteUrl, "https://example.com/acme/widget.git")
+    assert.ok(direct.rootCommit)
+
+    const dotted = await repoIdentity(`${root}/./.`)
+    assert.deepEqual(dotted, direct)
+
+    const canonical = await repoIdentity(await realpath(root))
+    assert.deepEqual(canonical, direct)
+
+    try {
+      await rm(link, { recursive: true, force: true })
+      await symlink(root, link, "junction")
+      const linked = await repoIdentity(link)
+      assert.deepEqual(linked, direct)
+    } catch {
+      // Symlinks need privileges on some machines; the string spellings above cover the alias case.
+    }
+  } finally {
+    await rm(link, { recursive: true, force: true }).catch(() => "")
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("repoIdentity survives a folder rename but stays distinct for independent repos", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "relay-git-identity-rename-"))
+  const alpha = join(parent, "repo-alpha")
+  const renamed = join(parent, "repo-renamed")
+  const other = join(parent, "other-repo")
+  try {
+    await mkdir(alpha)
+    await git(alpha, "init", "-b", "main")
+    await git(alpha, "config", "user.email", "relay@example.test")
+    await git(alpha, "config", "user.name", "Relay Test")
+    await writeFile(join(alpha, "a.txt"), "alpha\n", "utf8")
+    await git(alpha, "add", "-A")
+    await git(alpha, "commit", "-m", "base")
+    await git(alpha, "remote", "add", "origin", "https://example.com/acme/widget.git")
+
+    const before = await repoIdentity(alpha)
+    assert.ok(before?.rootCommit)
+    await rename(alpha, renamed)
+    const after = await repoIdentity(renamed)
+    assert.ok(after)
+    assert.equal(after.remoteUrl, before.remoteUrl)
+    assert.equal(after.rootCommit, before.rootCommit)
+    assert.equal(after.relative, before.relative)
+
+    await mkdir(other)
+    await git(other, "init", "-b", "main")
+    await git(other, "config", "user.email", "relay@example.test")
+    await git(other, "config", "user.name", "Relay Test")
+    await writeFile(join(other, "a.txt"), "something else entirely\n", "utf8")
+    await git(other, "add", "-A")
+    await git(other, "commit", "-m", "base")
+    const unrelated = await repoIdentity(other)
+    assert.ok(unrelated?.rootCommit)
+    assert.notDeepEqual(unrelated, after)
+    assert.notEqual(unrelated.rootCommit, after.rootCommit)
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("repoIdentity returns null for non-git and missing folders", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-identity-null-"))
+  try {
+    assert.equal(await repoIdentity(root), null)
+    assert.equal(await repoIdentity(join(root, "does-not-exist")), null)
+    assert.equal(await repoIdentity(join(root, "a.txt")), null)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 test("reports a path that is not a git repository", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-git-status-nonrepo-"))
   try {

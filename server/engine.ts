@@ -85,7 +85,12 @@ function sleep(ms: number): Promise<void> {
 
 async function assertDirectory(path: string): Promise<string> {
   const full = resolve(path)
-  const info = await stat(full)
+  const info = await stat(full).catch(() => null)
+  if (!info) {
+    throw new Error(
+      `Project folder not found: ${path}. It may have been renamed, moved, or deleted.`,
+    )
+  }
   if (!info.isDirectory()) throw new Error(`Not a directory: ${full}`)
   return full
 }
@@ -166,6 +171,21 @@ export class Engine {
     if (this.repo !== undefined && !force) return this.repo
     this.repo = await inspectRepo(this.record.path)
     return this.repo
+  }
+
+  invalidateRepo(): void {
+    this.repo = undefined
+  }
+
+  private async requireFolder(): Promise<string> {
+    const current = this.record.path
+    const info = await stat(resolve(current)).catch(() => null)
+    if (!info || !info.isDirectory()) {
+      throw new Error(
+        `Project folder not found: ${current}. It may have been renamed, moved, or deleted.`,
+      )
+    }
+    return resolve(current)
   }
 
   private capacity(): number {
@@ -271,6 +291,7 @@ export class Engine {
     const task = this.record.tasks.find((item) => item.id === taskID)
     if (!task) throw new Error("Job not found")
     if (this.runs.has(task.id)) throw new Error("This job is already running")
+    await this.requireFolder()
     const repo = await this.detectRepo()
     this.assertCanStart(repo, task.quickShot !== true)
     if (this.runs.has(task.id) || task.status !== "queued") {
@@ -287,6 +308,7 @@ export class Engine {
     quickShot = false,
     attachments: PreparedAttachment[] = [],
   ): Promise<Task> {
+    await this.requireFolder()
     const repo = await this.detectRepo()
     this.assertCanStart(repo, quickShot !== true)
     const task = await this.addTask(
@@ -311,6 +333,7 @@ export class Engine {
     const task = this.record.tasks.find((item) => item.id === taskID)
     if (!task) throw new Error("Job not found")
     if (startNow) {
+      await this.requireFolder()
       const repo = await this.detectRepo()
       this.assertCanStart(repo, task.quickShot !== true)
       this.resetTask(task, worktreeMode, continueSessions)
@@ -2015,13 +2038,28 @@ export class Engines {
     private readonly runtime: Runtime,
   ) {}
 
+  private pruneStale(): void {
+    for (const key of this.engines.keys()) {
+      if (!this.store.state.projects[key]) this.engines.delete(key)
+    }
+  }
+
   engineFor(path: string): Engine {
     const key = projectKey(path)
+    this.pruneStale()
     const existing = this.engines.get(key)
     if (existing) return existing
     if (!this.store.record(path)) throw new Error("Project not found")
     const engine = new Engine(this.store, this.runtime, key)
     this.engines.set(key, engine)
+    return engine
+  }
+
+  async engineForAt(path: string): Promise<Engine> {
+    const record = await this.store.ensureProjectAt(path)
+    this.pruneStale()
+    const engine = this.engineFor(record.path)
+    engine.invalidateRepo()
     return engine
   }
 
@@ -2041,6 +2079,7 @@ export class Engines {
   }
 
   all(): Engine[] {
+    this.pruneStale()
     for (const record of Object.values(this.store.state.projects)) {
       this.engineFor(record.path)
     }
@@ -2060,6 +2099,7 @@ export class Engines {
   }
 
   async removeProject(path: string): Promise<boolean> {
+    this.pruneStale()
     const key = projectKey(path)
     const engine = this.engines.get(key)
     if (!engine) return this.store.removeProject(path)
@@ -2069,6 +2109,7 @@ export class Engines {
     const stopping = engine.shutdown()
     const removed = this.store.removeProject(path)
     await stopping
+    this.pruneStale()
     if (removed) {
       await Promise.allSettled(taskIDs.map((taskID) => deleteTaskAttachments(taskID)))
     }
@@ -2094,6 +2135,11 @@ export class Engines {
   }
 
   async start(): Promise<void> {
+    const activePath = this.store.settings.projectPath
+    if (activePath) {
+      await this.store.ensureProjectAt(activePath).catch(() => null)
+    }
+    this.pruneStale()
     await this.refreshConnection()
     const orphaned = [...this.store.state.orphanedSessionIDs]
     this.store.update((state) => {
@@ -2102,6 +2148,7 @@ export class Engines {
     if (orphaned.length > 0) {
       await Promise.allSettled(orphaned.map((sessionID) => this.runtime.interrupt(sessionID)))
     }
+    for (const engine of this.engines.values()) engine.invalidateRepo()
     this.autoStartAll()
   }
 
