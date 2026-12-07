@@ -9,6 +9,7 @@ import type {
   VerificationStatus,
   WorktreeMode,
 } from "../../shared/types"
+import { isPreviewableImage } from "../../shared/types"
 import {
   formatBytes,
   formatClock,
@@ -27,6 +28,7 @@ import { collectTaskSessions, taskTranscriptFilename } from "../../shared/transc
 import { api } from "../api"
 import { downloadBlob } from "../lib/download"
 import { Icon, type IconName } from "./Icon"
+import { AttachmentPreview } from "./AttachmentPreview"
 import { FollowUpSheet } from "./FollowUpSheet"
 import { InquiryCard } from "./InquiryCard"
 import { RetrySheet } from "./RetrySheet"
@@ -581,7 +583,15 @@ export function TaskDetail({
                 <ul className="attachment-list attachment-list--detail">
                   {task.attachments.map((attachment) => (
                     <li className="attachment-item" key={attachment.id}>
-                      <Icon name="paperclip" size={14} />
+                      {isPreviewableImage(attachment.mime) ? (
+                        <AttachmentPreview
+                          src={`/api/tasks/${encodeURIComponent(task.id)}/attachments/${encodeURIComponent(attachment.id)}`}
+                          name={attachment.name}
+                          mime={attachment.mime}
+                        />
+                      ) : (
+                        <Icon name="paperclip" size={14} />
+                      )}
                       <span className="attachment-item__name" title={attachment.name}>
                         {attachment.name}
                       </span>
@@ -736,6 +746,23 @@ export function TaskDetail({
                             </span>
                           ) : null}
                         </div>
+
+                        {followUp.attachments?.some((attachment) =>
+                          isPreviewableImage(attachment.mime),
+                        ) ? (
+                          <div className="attachment-preview-row">
+                            {(followUp.attachments ?? [])
+                              .filter((attachment) => isPreviewableImage(attachment.mime))
+                              .map((attachment) => (
+                                <AttachmentPreview
+                                  key={attachment.id}
+                                  src={`/api/tasks/${encodeURIComponent(task.id)}/attachments/${encodeURIComponent(attachment.id)}`}
+                                  name={attachment.name}
+                                  mime={attachment.mime}
+                                />
+                              ))}
+                          </div>
+                        ) : null}
 
                         <p className="subtask__instructions">{followUp.text}</p>
 

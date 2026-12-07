@@ -259,6 +259,7 @@ export function NewTaskSheet({
         </label>
         <AttachmentInput
           ref={attachmentInputRef}
+          taskID={task?.id}
           existing={task?.attachments ?? []}
           removedExistingIDs={removedAttachmentIDs}
           onRemovedExistingChange={setRemovedAttachmentIDs}

@@ -3,11 +3,13 @@ import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
   MAX_TOTAL_ATTACHMENT_BYTES,
+  isPreviewableImage,
   type AttachmentInput as AttachmentInputData,
   type TaskAttachment,
 } from "../../shared/types"
 import { pastedFileName } from "../lib/clipboard-files"
 import { formatBytes } from "../lib/format"
+import { AttachmentPreview } from "./AttachmentPreview"
 import { Icon } from "./Icon"
 
 export interface AttachmentInputHandle {
@@ -48,6 +50,7 @@ function readFile(file: File, index: number): Promise<StagedAttachment> {
 }
 
 interface AttachmentInputProps {
+  taskID?: string
   existing?: TaskAttachment[]
   removedExistingIDs?: string[]
   onRemovedExistingChange?: (ids: string[]) => void
@@ -58,6 +61,7 @@ interface AttachmentInputProps {
 
 export const AttachmentInput = forwardRef<AttachmentInputHandle, AttachmentInputProps>(function AttachmentInput(
   {
+    taskID,
     existing = [],
     removedExistingIDs = [],
     onRemovedExistingChange,
@@ -153,7 +157,15 @@ export const AttachmentInput = forwardRef<AttachmentInputHandle, AttachmentInput
         <ul className="attachment-list">
           {keptExisting.map((attachment) => (
             <li className="attachment-item" key={attachment.id}>
-              <Icon name="paperclip" size={14} />
+              {taskID && isPreviewableImage(attachment.mime) ? (
+                <AttachmentPreview
+                  src={`/api/tasks/${encodeURIComponent(taskID)}/attachments/${encodeURIComponent(attachment.id)}`}
+                  name={attachment.name}
+                  mime={attachment.mime}
+                />
+              ) : (
+                <Icon name="paperclip" size={14} />
+              )}
               <span className="attachment-item__name" title={attachment.name}>
                 {attachment.name}
               </span>
@@ -172,7 +184,15 @@ export const AttachmentInput = forwardRef<AttachmentInputHandle, AttachmentInput
           ))}
           {staged.map((attachment) => (
             <li className="attachment-item" key={attachment.key}>
-              <Icon name="paperclip" size={14} />
+              {isPreviewableImage(attachment.mime) ? (
+                <AttachmentPreview
+                  src={`data:${attachment.mime};base64,${attachment.data}`}
+                  name={attachment.name}
+                  mime={attachment.mime}
+                />
+              ) : (
+                <Icon name="paperclip" size={14} />
+              )}
               <span className="attachment-item__name" title={attachment.name}>
                 {attachment.name}
               </span>
