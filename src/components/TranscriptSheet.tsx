@@ -9,6 +9,8 @@ import { Icon } from "./Icon"
 import { MessageContent } from "./MessageContent"
 import { Sheet } from "./Sheet"
 
+const REFRESH_MS = 2_000
+
 interface TranscriptSheetProps {
   sessionID: string | null
   title: string
@@ -21,28 +23,53 @@ export function TranscriptSheet({ sessionID, title, onClose }: TranscriptSheetPr
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const scrollRef = useRef<HTMLDivElement>(null)
+  const inFlightRef = useRef<number | null>(null)
+  const requestRef = useRef(0)
 
-  async function load(id: string) {
-    setLoading(true)
-    setError(null)
+  async function load(id: string, initial: boolean) {
+    if (inFlightRef.current !== null) return
+    const seq = ++requestRef.current
+    inFlightRef.current = seq
+    if (initial) {
+      setLoading(true)
+      setError(null)
+    }
     try {
       const next = await api.transcript(id)
+      if (requestRef.current !== seq) return
+      const node = scrollRef.current
+      const nearBottom =
+        !node || node.scrollHeight - node.scrollTop - node.clientHeight <= 80
+      setError(null)
       setTranscript(next)
-      requestAnimationFrame(() => {
-        const node = scrollRef.current
-        if (node) node.scrollTop = node.scrollHeight
-      })
+      if (initial || nearBottom) {
+        requestAnimationFrame(() => {
+          const current = scrollRef.current
+          if (current) current.scrollTop = current.scrollHeight
+        })
+      }
     } catch (caught) {
+      if (requestRef.current !== seq) return
       setError(caught instanceof Error ? caught.message : "Could not load the transcript")
     } finally {
-      setLoading(false)
+      if (inFlightRef.current === seq) inFlightRef.current = null
+      if (initial && requestRef.current === seq) setLoading(false)
     }
   }
 
   useEffect(() => {
+    requestRef.current += 1
+    inFlightRef.current = null
     setTranscript(null)
     setCopied(false)
-    if (sessionID) void load(sessionID)
+    if (!sessionID) {
+      setLoading(false)
+      setError(null)
+      return
+    }
+    void load(sessionID, true)
+    const timer = window.setInterval(() => void load(sessionID, false), REFRESH_MS)
+    return () => window.clearInterval(timer)
   }, [sessionID])
 
   return (
@@ -86,14 +113,6 @@ export function TranscriptSheet({ sessionID, title, onClose }: TranscriptSheetPr
             >
               <Icon name="download" size={13} />
               Download .txt
-            </button>
-            <button
-              className="button button--ghost button--small"
-              onClick={() => sessionID && void load(sessionID)}
-              disabled={loading || !sessionID}
-            >
-              <Icon name={loading ? "loader" : "retry"} size={13} className={loading ? "spin" : ""} />
-              Refresh
             </button>
           </div>
         </>
