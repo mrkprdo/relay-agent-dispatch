@@ -78,6 +78,20 @@ export interface TelegramTestResult {
   error: string | null
 }
 
+export interface TelegramResumeAction {
+  token: string
+  kind: "permission" | "cancel" | "retry" | "delete" | "start"
+  requestID?: string
+  sessionID?: string
+  taskID?: string | null
+}
+
+export interface TelegramResumeState {
+  offset: number
+  actionCounter: number
+  actions: TelegramResumeAction[]
+}
+
 export interface PlanSubtask {
   id: string
   title: string

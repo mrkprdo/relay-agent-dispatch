@@ -82,7 +82,10 @@ export const api = {
   }) =>
     request<TelegramTestResult>("/api/telegram/test", {
       method: "POST",
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        ...input,
+        token: input.token?.trim() ? input.token.trim() : undefined,
+      }),
     }),
   models: () => request<ServerModel[]>("/api/opencode/models"),
   agents: () => request<ServerAgent[]>("/api/opencode/agents"),

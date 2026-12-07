@@ -948,6 +948,11 @@ async function shutdown(signal: string): Promise<void> {
   telegram.shutdown()
   server.close()
   await engines.shutdown()
+  try {
+    await store.flush()
+  } catch (error) {
+    console.error(`Failed to save state on shutdown: ${formatError(error)}`)
+  }
   process.exit(0)
 }
 
