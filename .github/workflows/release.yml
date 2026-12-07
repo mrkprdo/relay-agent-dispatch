@@ -27,6 +27,13 @@ jobs:
   typecheck:
     name: Typecheck
     runs-on: ubuntu-latest
+    env:
+      # The GitHub remote uses the SHA-256 object format while a runner's
+      # `git init` defaults to SHA-1. actions/checkout runs init+fetch (not
+      # clone, which would learn the format from the server), so without
+      # this the fetch fails with
+      # "mismatched algorithms: client sha1; server sha256".
+      GIT_DEFAULT_HASH: sha256
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,6 +46,10 @@ jobs:
   package:
     name: Package (Windows)
     runs-on: windows-latest
+    env:
+      # Same as the typecheck job: the remote is SHA-256, the runner
+      # defaults to SHA-1, so checkout's init+fetch needs this.
+      GIT_DEFAULT_HASH: sha256
     steps:
       - uses: actions/checkout@v4
         with:
