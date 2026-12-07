@@ -195,7 +195,7 @@ test("reports no upstream and refuses to push without one", async () => {
   }
 })
 
-test("reports SHA-256 object format and refuses to fetch or push", async (t) => {
+test("reports SHA-256 status without blocking and pushes to a matching remote", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "relay-git-sha256-"))
   const remote = join(root, "remote.git")
   const repoDir = join(root, "repo")
@@ -213,7 +213,10 @@ test("reports SHA-256 object format and refuses to fetch or push", async (t) => 
     await git(repoDir, "add", "-A")
     await git(repoDir, "commit", "-m", "base")
 
-    await assert.rejects(pushCurrentBranch(repoDir), /SHA-256/)
+    const unpushed = await projectGitStatus(repoDir)
+    assert.equal(unpushed.error, null)
+    assert.equal(unpushed.objectFormat, "sha256")
+    await assert.rejects(pushCurrentBranch(repoDir), /No upstream is configured/)
 
     await git(root, "init", "--bare", "--object-format=sha256", remote)
     await git(repoDir, "remote", "add", "origin", remote)
@@ -224,17 +227,73 @@ test("reports SHA-256 object format and refuses to fetch or push", async (t) => 
     await git(repoDir, "commit", "-am", "next")
 
     const status = await projectGitStatus(repoDir)
-    assert.match(status.error ?? "", /SHA-256/)
-    assert.match(status.error ?? "", /SHA-1/)
+    assert.equal(status.error, null)
+    assert.equal(status.objectFormat, "sha256")
     assert.equal(status.branch, "main")
     assert.equal(status.upstream, "origin/main")
     assert.equal(status.ahead, 1)
     assert.equal(status.remoteUrl, remote)
 
-    await assert.rejects(pushCurrentBranch(repoDir), /SHA-256/)
-    await assert.rejects(pushCurrentBranch(repoDir), /SHA-1/)
+    assert.deepEqual(await pushCurrentBranch(repoDir), {
+      branch: "main",
+      upstream: "origin/main",
+    })
+    await fetchProject(repoDir)
+    assert.equal((await git(remote, "rev-parse", "main")).trim(), (await git(repoDir, "rev-parse", "HEAD")).trim())
+    assert.notEqual((await git(remote, "rev-parse", "main")).trim(), remoteHead)
+    assert.equal((await projectGitStatus(repoDir)).ahead, 0)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports a friendly hash-algorithm error only when a SHA-256 push or fetch actually fails", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-sha256-mismatch-"))
+  const remote = join(root, "remote.git")
+  const seedDir = join(root, "seed")
+  const repoDir = join(root, "repo")
+  try {
+    await mkdir(seedDir)
+    await mkdir(repoDir)
+    try {
+      await git(repoDir, "init", "-b", "main", "--object-format=sha256")
+    } catch {
+      t.skip("git init --object-format=sha256 is not supported")
+      return
+    }
+    await git(seedDir, "init", "-b", "main")
+    await git(seedDir, "config", "user.email", "relay@example.test")
+    await git(seedDir, "config", "user.name", "Relay Test")
+    await writeFile(join(seedDir, "a.txt"), "base\n", "utf8")
+    await git(seedDir, "add", "-A")
+    await git(seedDir, "commit", "-m", "base")
+    await git(root, "init", "--bare", remote)
+    assert.equal((await git(seedDir, "rev-parse", "--show-object-format")).trim(), "sha1")
+    await git(seedDir, "remote", "add", "origin", remote)
+    await git(seedDir, "push", "-u", "origin", "main")
+
+    await git(repoDir, "config", "user.email", "relay@example.test")
+    await git(repoDir, "config", "user.name", "Relay Test")
+    await writeFile(join(repoDir, "b.txt"), "other\n", "utf8")
+    await git(repoDir, "add", "-A")
+    await git(repoDir, "commit", "-m", "other")
+    await git(repoDir, "remote", "add", "origin", remote)
+
     await assert.rejects(fetchProject(repoDir), /SHA-256/)
-    assert.equal((await git(remote, "rev-parse", "main")).trim(), remoteHead)
+    await assert.rejects(fetchProject(repoDir), /mismatched algorithm/i)
+
+    await git(repoDir, "config", "branch.main.remote", "origin")
+    await git(repoDir, "config", "branch.main.merge", "refs/heads/main")
+    const head = (await git(repoDir, "rev-parse", "HEAD")).trim()
+    await git(repoDir, "update-ref", "refs/remotes/origin/main", head)
+
+    const status = await projectGitStatus(repoDir)
+    assert.equal(status.error, null)
+    assert.equal(status.objectFormat, "sha256")
+    assert.equal(status.upstream, "origin/main")
+
+    await assert.rejects(pushCurrentBranch(repoDir), /SHA-256/)
+    await assert.rejects(pushCurrentBranch(repoDir), /hash algorithm/i)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

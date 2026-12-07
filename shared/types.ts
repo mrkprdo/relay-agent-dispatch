@@ -228,6 +228,7 @@ export interface GitStatus {
   changes: GitChange[]
   remoteUrl: string | null
   error: string | null
+  objectFormat: string
   checkedAt: number
 }
 

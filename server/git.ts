@@ -495,6 +495,20 @@ export async function isMerged(worktree: TaskWorktree): Promise<boolean> {
 const SHA256_OBJECT_FORMAT_ERROR =
   "This repository uses the SHA-256 object format, which GitHub does not support. Convert the repository to SHA-1 before fetching or pushing."
 
+const HASH_ALGORITHM_FAILURE = /hash algorithm|mismatched algorithm|object[- ]format/i
+
+function failureDetail(error: unknown): string | null {
+  const failure = error as GitFailure
+  return failure.stderr?.trim() || failure.stdout?.trim() || null
+}
+
+function hashAlgorithmError(detail: string | null): Error | null {
+  if (detail && HASH_ALGORITHM_FAILURE.test(detail)) {
+    return new Error(`${SHA256_OBJECT_FORMAT_ERROR}: ${detail}`)
+  }
+  return null
+}
+
 async function objectFormat(repoRoot: string): Promise<string> {
   const shown = await tryGit(repoRoot, ["rev-parse", "--show-object-format"])
   const format = shown?.stdout.trim().toLowerCase()
@@ -614,6 +628,7 @@ export async function projectGitStatus(path: string): Promise<GitStatus> {
       changes: [],
       remoteUrl: null,
       error: "Not a git repository",
+      objectFormat: "sha1",
       checkedAt,
     }
   }
@@ -648,12 +663,8 @@ export async function projectGitStatus(path: string): Promise<GitStatus> {
     changeCount: parsed.count,
     changes: parsed.changes,
     remoteUrl: await remoteUrl(repo.root, repo.branch),
-    error:
-      format !== "sha1"
-        ? SHA256_OBJECT_FORMAT_ERROR
-        : statusResult
-          ? null
-          : "Could not read git status",
+    error: statusResult ? null : "Could not read git status",
+    objectFormat: format,
     checkedAt,
   }
 }
@@ -663,9 +674,6 @@ export async function pushCurrentBranch(
 ): Promise<{ branch: string; upstream: string }> {
   const repo = await statusRepo(path)
   if (!repo) throw new Error("Not a git repository")
-  if ((await objectFormat(repo.root)) !== "sha1") {
-    throw new Error(SHA256_OBJECT_FORMAT_ERROR)
-  }
   if (repo.branch === "HEAD") {
     throw new Error("The checkout is detached. Check out a branch before pushing.")
   }
@@ -703,10 +711,13 @@ export async function pushCurrentBranch(
   try {
     await git(repo.root, args)
   } catch (error) {
-    const detail = (error as GitFailure).stderr?.trim()
-    throw new Error(
-      `Could not push ${repo.branch} to ${upstream}${detail ? `: ${detail}` : ""}`,
-      { cause: error },
+    const detail = failureDetail(error)
+    throw (
+      hashAlgorithmError(detail) ??
+      new Error(
+        `Could not push ${repo.branch} to ${upstream}${detail ? `: ${detail}` : ""}`,
+        { cause: error },
+      )
     )
   }
   return { branch: repo.branch, upstream }
@@ -715,9 +726,6 @@ export async function pushCurrentBranch(
 export async function fetchProject(path: string): Promise<void> {
   const repo = await statusRepo(path)
   if (!repo) throw new Error("Not a git repository")
-  if ((await objectFormat(repo.root)) !== "sha1") {
-    throw new Error(SHA256_OBJECT_FORMAT_ERROR)
-  }
   const configured = await tryGit(repo.root, [
     "config",
     "--get",
@@ -729,10 +737,13 @@ export async function fetchProject(path: string): Promise<void> {
   try {
     await git(repo.root, args)
   } catch (error) {
-    const detail = (error as GitFailure).stderr?.trim()
-    throw new Error(`Could not fetch from the remote${detail ? `: ${detail}` : ""}`, {
-      cause: error,
-    })
+    const detail = failureDetail(error)
+    throw (
+      hashAlgorithmError(detail) ??
+      new Error(`Could not fetch from the remote${detail ? `: ${detail}` : ""}`, {
+        cause: error,
+      })
+    )
   }
 }
 

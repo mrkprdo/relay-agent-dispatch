@@ -50,6 +50,10 @@ function position(status: GitStatus): string {
   return `${parts.join(", ")} of ${status.upstream}`
 }
 
+function isHashFormatNotice(text: string): boolean {
+  return /sha-?256|object[- ]format|hash algorithm|mismatched algorithm/i.test(text)
+}
+
 interface GitStatusButtonProps {
   projectPath: string
   active: boolean
@@ -138,9 +142,16 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
   const dirty = status?.changeCount ?? 0
   const ahead = status?.ahead ?? 0
   const behind = status?.behind ?? 0
+  const isSha256 = (status?.objectFormat ?? "").toLowerCase() === "sha256"
+  const statusErrorIsHashNotice = status?.error
+    ? isHashFormatNotice(status.error)
+    : false
+  const blockingError =
+    status?.error && !statusErrorIsHashNotice ? status.error : null
+  const showShaNotice = Boolean(status) && (isSha256 || statusErrorIsHashNotice)
   const canPush = Boolean(
     status &&
-      !status.error &&
+      !blockingError &&
       !status.detached &&
       status.branch &&
       status.upstream &&
@@ -152,8 +163,8 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
     ? "Wait for running jobs to finish before pushing."
     : !status
       ? "Read the git status first"
-      : status.error
-        ? status.error
+      : blockingError
+        ? blockingError
         : status.detached
           ? "The checkout is detached. Check out a branch first."
           : !status.upstream
@@ -171,14 +182,14 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
         onClick={() => setOpen(true)}
         title={
           status
-            ? status.error ??
+            ? blockingError ??
               `${position(status)}${dirty ? ` · ${dirty} changed file(s)` : ""}`
             : "Git status"
         }
         aria-label="Project git status"
       >
         <Icon
-          name={loading && !status ? "loader" : status?.error ? "alert" : "git"}
+          name={loading && !status ? "loader" : blockingError ? "alert" : "git"}
           size={16}
           className={loading && !status ? "spin" : ""}
         />
@@ -281,13 +292,21 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
               <Icon name="loader" size={16} className="spin" />
               Reading git status…
             </div>
-          ) : status.error ? (
+          ) : blockingError ? (
             <div className="inline-warn">
               <Icon name="alert" size={15} />
-              {status.error}
+              {blockingError}
             </div>
           ) : (
             <>
+              {showShaNotice ? (
+                <div className="inline-warn">
+                  <Icon name="alert" size={15} />
+                  This repository uses the SHA-256 object format. Fetch and
+                  push are attempted normally; whether the remote accepts them
+                  is determined by the actual fetch or push result.
+                </div>
+              ) : null}
               <div className="git-facts">
                 <div className="git-fact">
                   <span className="git-fact__label">Branch</span>
