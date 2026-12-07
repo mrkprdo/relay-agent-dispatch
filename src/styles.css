@@ -4828,6 +4828,51 @@ button.runner__now:hover {
   }
 }
 
+@media (max-width: 1100px) {
+  .job-header {
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .job-header__main {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .job-header__title {
+    max-width: 100%;
+    font-size: 1.7rem;
+    line-height: 2.1rem;
+  }
+
+  .job-header__meta {
+    flex-wrap: wrap;
+  }
+
+  .job-header__chips {
+    flex-wrap: wrap;
+  }
+
+  .job-header__actions {
+    width: 100%;
+    flex-wrap: wrap;
+    padding-top: 0;
+  }
+
+  .job-header__actions .button {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .detail {
+    min-width: 0;
+  }
+
+  .detail__scroll {
+    overflow-x: clip;
+  }
+}
+
 @media (max-width: 1080px) {
   .connection-chip {
     padding: 0 9px;
