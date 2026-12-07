@@ -23,6 +23,9 @@ import {
   tokenBreakdown,
 } from "../lib/format"
 import { tokenUsageTotal } from "../../shared/usage"
+import { collectTaskSessions, taskTranscriptFilename } from "../../shared/transcript"
+import { api } from "../api"
+import { downloadBlob } from "../lib/download"
 import { Icon, type IconName } from "./Icon"
 import { FollowUpSheet } from "./FollowUpSheet"
 import { InquiryCard } from "./InquiryCard"
@@ -114,6 +117,8 @@ export function TaskDetail({
   const [followUpOpen, setFollowUpOpen] = useState(false)
   const [retryStartNow, setRetryStartNow] = useState<boolean | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [transcriptBusy, setTranscriptBusy] = useState(false)
+  const [transcriptError, setTranscriptError] = useState<string | null>(null)
   const detailRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
@@ -121,6 +126,8 @@ export function TaskDetail({
     setFollowUpOpen(false)
     setRetryStartNow(null)
     setContextOpen(false)
+    setTranscriptBusy(false)
+    setTranscriptError(null)
   }, [task?.id])
 
   if (!task) {
@@ -165,6 +172,23 @@ export function TaskDetail({
   const planContext = task.plan?.context ?? ""
   const contextLong = planContext.length > 280
   const effortOverride = effortOverrideLabel(task)
+  const hasTranscriptSessions = collectTaskSessions(task).length > 0
+
+  async function downloadTaskTranscript() {
+    if (transcriptBusy) return
+    setTranscriptBusy(true)
+    setTranscriptError(null)
+    try {
+      const blob = await api.taskTranscript(task!.id)
+      downloadBlob(blob, taskTranscriptFilename(task!))
+    } catch (caught) {
+      setTranscriptError(
+        caught instanceof Error ? caught.message : "Could not download the transcript",
+      )
+    } finally {
+      setTranscriptBusy(false)
+    }
+  }
 
   return (
     <section className="detail" tabIndex={0} aria-label="Job detail" ref={detailRef}>
@@ -271,6 +295,20 @@ export function TaskDetail({
           </div>
 
           <div className="job-header__actions">
+            {hasTranscriptSessions ? (
+              <button
+                className="button button--outlined"
+                onClick={() => void downloadTaskTranscript()}
+                disabled={transcriptBusy}
+              >
+                <Icon
+                  name={transcriptBusy ? "loader" : "download"}
+                  size={18}
+                  className={transcriptBusy ? "spin" : ""}
+                />
+                {transcriptBusy ? "Preparing…" : "Download transcript"}
+              </button>
+            ) : null}
             {queued ? (
               <>
                 <button
@@ -356,6 +394,13 @@ export function TaskDetail({
             ) : null}
           </div>
         </header>
+
+        {transcriptError ? (
+          <div className="inline-error" role="alert">
+            <Icon name="alert" size={15} />
+            {transcriptError}
+          </div>
+        ) : null}
 
         <div className="context-strip">
           <Icon name="scan" size={18} />
