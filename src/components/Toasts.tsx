@@ -1,9 +1,16 @@
-import { Icon } from "./Icon"
+import { Icon, type IconName } from "./Icon"
 
 export interface ToastItem {
   id: string
   kind: "error" | "info" | "success" | "warning"
   message: string
+}
+
+const kindIcons: Record<ToastItem["kind"], IconName> = {
+  error: "alert",
+  warning: "alert-circle",
+  success: "check-circle",
+  info: "message",
 }
 
 interface ToastsProps {
@@ -17,16 +24,7 @@ export function Toasts({ items, onDismiss }: ToastsProps) {
       {items.map((item) => (
         <div key={item.id} className={`toast toast--${item.kind}`}>
           <span className="toast__icon">
-            <Icon
-              name={
-                item.kind === "error"
-                  ? "alert"
-                  : item.kind === "success"
-                    ? "check"
-                    : "dot"
-              }
-              size={14}
-            />
+            <Icon name={kindIcons[item.kind]} size={14} />
           </span>
           <span className="toast__text">{item.message}</span>
           <button
