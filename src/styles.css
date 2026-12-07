@@ -1067,7 +1067,7 @@ button.runner__now:hover {
 
 .job-header__main {
   min-width: 0;
-  flex: 1 1 auto;
+  flex: 1 1 0;
 }
 
 .job-header__meta {
@@ -1081,12 +1081,12 @@ button.runner__now:hover {
 }
 
 .job-header__title {
-  max-width: 24ch;
+  max-width: min(38ch, 100%);
   margin-top: 6px;
   color: var(--md-sys-color-on-surface);
-  font-size: 2.25rem;
+  font-size: clamp(1.7rem, 1.35rem + 1.2vw, 2.25rem);
   font-weight: 500;
-  line-height: 2.75rem;
+  line-height: 1.22;
   letter-spacing: -0.025em;
   text-wrap: balance;
 }
@@ -1171,10 +1171,13 @@ button.runner__now:hover {
 
 .job-header__actions {
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   padding-top: 4px;
 }
 
@@ -4821,6 +4824,48 @@ button.runner__now:hover {
 @media (max-width: 1260px) {
   .layout {
     grid-template-columns: minmax(310px, 340px) minmax(0, 1fr);
+  }
+
+  .job-header {
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .job-header__main {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .job-header__title {
+    max-width: 100%;
+    font-size: clamp(1.6rem, 1.2rem + 1.5vw, 2rem);
+    line-height: 1.25;
+  }
+
+  .job-header__meta {
+    flex-wrap: wrap;
+  }
+
+  .job-header__actions {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    padding-top: 0;
+  }
+
+  .job-header__actions .button {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .detail {
+    min-width: 0;
+  }
+
+  .detail__scroll {
+    overflow-x: clip;
   }
 
   .job-grid {

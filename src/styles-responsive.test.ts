@@ -121,6 +121,87 @@ test("narrow desktop breakpoint hardens against horizontal overflow", () => {
   )
 })
 
+test("intermediate breakpoint stacks the job header at 1260px", () => {
+  const blocks = mediaBlocks(1260)
+  const header = ruleBodies(blocks, ".job-header")
+  assert.ok(
+    header.some((body) => hasDecl(body, "flex-direction", "column")),
+    "header must stack vertically below 1260px",
+  )
+
+  const main = ruleBodies(blocks, ".job-header__main")
+  assert.ok(
+    main.some((body) => hasDecl(body, "width", "100%")),
+    "header main must take full width",
+  )
+  assert.ok(
+    main.some((body) => hasDecl(body, "min-width", "0")),
+    "header main must be allowed to shrink",
+  )
+
+  const actions = ruleBodies(blocks, ".job-header__actions")
+  assert.ok(
+    actions.some((body) => hasDecl(body, "width", "100%")),
+    "actions must take full width",
+  )
+  assert.ok(
+    actions.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "actions must wrap instead of squeezing the title",
+  )
+})
+
+test("intermediate breakpoint keeps the job title fluid at 1260px", () => {
+  const blocks = mediaBlocks(1260)
+  const titles = ruleBodies(blocks, ".job-header__title")
+  assert.ok(
+    titles.some(
+      (body) =>
+        hasDecl(body, "max-width", "100%") ||
+        hasDecl(body, "max-width", "none") ||
+        /max-width:\s*min\([^;]*100%[^;]*\)/.test(body),
+    ),
+    "title must not be capped at a narrow ch width",
+  )
+  const sizes = titles.flatMap((body) =>
+    [...body.matchAll(/font-size:[^;]*?([\d.]+)rem/g)].map((match) => Number(match[1])),
+  )
+  assert.ok(sizes.length > 0, "title must have a bounded font-size")
+  assert.ok(
+    sizes.every((size) => size <= 2),
+    `title font-size exceeds 2rem: ${sizes.join(", ")}`,
+  )
+})
+
+test("intermediate breakpoint hardens against horizontal overflow at 1260px", () => {
+  const blocks = mediaBlocks(1260)
+  const metas = ruleBodies(blocks, ".job-header__meta")
+  assert.ok(
+    metas.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "header meta must wrap",
+  )
+  const scrolls = ruleBodies(blocks, ".detail__scroll")
+  assert.ok(
+    scrolls.some(
+      (body) => hasDecl(body, "overflow-x", "clip") || hasDecl(body, "overflow-x", "hidden"),
+    ),
+    "detail scroll must clip horizontal overflow",
+  )
+})
+
+test("base job title stays fluid outside breakpoints", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const titles = ruleBodies([base], ".job-header__title")
+  assert.ok(
+    titles.some((body) => body.includes("100%")),
+    "base title max-width must allow full width instead of a narrow ch cap",
+  )
+  assert.ok(
+    titles.some((body) => body.includes("clamp(")),
+    "base title font-size must scale fluidly instead of a fixed large size",
+  )
+})
+
 test("wide desktop header row and mobile breakpoints are unchanged", () => {
   const firstMedia = css.indexOf("@media (max-width")
   const base = css.slice(0, firstMedia)
