@@ -25,6 +25,12 @@ import { isTelegramToken } from "../shared/telegram"
 import { MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES } from "../shared/types"
 import { normalizeEffort } from "../shared/effort"
 import {
+  collectTaskSessions,
+  formatTaskTranscript,
+  taskTranscriptFilename,
+  type TaskTranscriptSection,
+} from "../shared/transcript"
+import {
   formatBytes,
   prepareAttachments,
   removeAttachmentFile,
@@ -666,6 +672,43 @@ app.post("/api/tasks/:taskID/cancel", (req, res) => {
   if (!found) fail("Job not found", 404)
   found.engine.cancelTask(req.params.taskID)
   res.json(store.toPublic())
+})
+
+app.get("/api/tasks/:taskID/transcript.txt", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  const sessions = collectTaskSessions(task)
+  if (sessions.length === 0) fail("This job has no session transcripts yet", 404)
+  const results = await Promise.allSettled(
+    sessions.map((session) => runtime.transcript(session.sessionID, { all: true })),
+  )
+  const sections: TaskTranscriptSection[] = sessions.map((session, index) => {
+    const result = results[index]
+    if (result && result.status === "fulfilled") {
+      return {
+        sessionID: session.sessionID,
+        labels: session.labels,
+        transcript: result.value,
+        error: null,
+      }
+    }
+    return {
+      sessionID: session.sessionID,
+      labels: session.labels,
+      transcript: null,
+      error:
+        result && result.status === "rejected"
+          ? formatError(result.reason)
+          : "Failed to load transcript",
+    }
+  })
+  res.setHeader("Content-Type", "text/plain; charset=utf-8")
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${taskTranscriptFilename(task)}"`,
+  )
+  res.send(formatTaskTranscript(task, sections))
 })
 
 app.post("/api/runner/start", (_req, res) => {

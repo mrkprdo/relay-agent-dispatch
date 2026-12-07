@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react"
 import { hasStructuredParts, splitMessage } from "../../shared/message-parts"
+import { formatTranscript, sessionTranscriptFilename } from "../../shared/transcript"
 import type { Transcript } from "../../shared/types"
 import { api } from "../api"
+import { downloadBlob } from "../lib/download"
 import { formatClock, shortID } from "../lib/format"
 import { Icon } from "./Icon"
 import { MessageContent } from "./MessageContent"
@@ -70,6 +72,21 @@ export function TranscriptSheet({ sessionID, title, onClose }: TranscriptSheetPr
                 {copied ? "Copied" : "Copy session ID"}
               </button>
             ) : null}
+            <button
+              className="button button--ghost button--small"
+              onClick={() => {
+                if (transcript && sessionID) {
+                  downloadBlob(
+                    formatTranscript(transcript, title),
+                    sessionTranscriptFilename(sessionID, title),
+                  )
+                }
+              }}
+              disabled={!transcript || !sessionID}
+            >
+              <Icon name="download" size={13} />
+              Download .txt
+            </button>
             <button
               className="button button--ghost button--small"
               onClick={() => sessionID && void load(sessionID)}

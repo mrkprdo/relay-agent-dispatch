@@ -7,6 +7,7 @@ import type {
   PermissionRequest,
   SessionInfo,
   SessionMessageAssistant,
+  SessionMessageInfo,
 } from "@opencode/client"
 import type {
   ModelChoice,
@@ -23,6 +24,7 @@ import { zeroSessionUsage } from "../shared/usage"
 const POLL_MS = 1500
 const SESSION_TIMEOUT_MS = 60 * 60 * 1000
 const MAX_TRANSCRIPT_MESSAGES = 200
+const MAX_FULL_TRANSCRIPT_MESSAGES = 10000
 
 export class CancelledError extends Error {
   constructor() {
@@ -173,6 +175,72 @@ function assistantText(message: SessionMessageAssistant): string {
     .map((part) => (part.type === "text" ? part.text : ""))
     .filter(Boolean)
     .join("\n")
+}
+
+function toTranscriptMessage(message: SessionMessageInfo): TranscriptMessage | null {
+  if (message.type === "user") {
+    return {
+      id: message.id,
+      role: "user",
+      at: message.time.created,
+      text: message.text,
+      reasoning: "",
+      tools: [],
+    }
+  }
+  if (message.type === "assistant") {
+    const text = message.content
+      .filter((part) => part.type === "text")
+      .map((part) => (part.type === "text" ? part.text : ""))
+      .filter(Boolean)
+      .join("\n")
+    const reasoning = message.content
+      .filter((part) => part.type === "reasoning")
+      .map((part) => (part.type === "reasoning" ? part.text : ""))
+      .filter(Boolean)
+      .join("\n")
+    const tools = message.content
+      .filter((part) => part.type === "tool")
+      .map((part) => {
+        const tool = part.type === "tool" ? part : null
+        if (!tool) return null
+        const state = tool.state
+        let input: string | null = null
+        if ("input" in state && state.input) {
+          input =
+            typeof state.input === "string"
+              ? state.input
+              : JSON.stringify(state.input).slice(0, 4000)
+        }
+        return {
+          id: tool.id,
+          name: tool.name,
+          status: state.status,
+          input,
+          error: "error" in state ? formatError(state.error) : null,
+        }
+      })
+      .filter((tool) => tool !== null)
+    return {
+      id: message.id,
+      role: "assistant",
+      at: message.time.created,
+      text,
+      reasoning,
+      tools,
+    }
+  }
+  if (message.type === "system") {
+    return {
+      id: message.id,
+      role: "system",
+      at: message.time.created,
+      text: "text" in message ? String(message.text) : "System message",
+      reasoning: "",
+      tools: [],
+    }
+  }
+  return null
 }
 
 export class Runtime {
@@ -502,79 +570,46 @@ export class Runtime {
     }
   }
 
-  async transcript(sessionID: string): Promise<Transcript> {
+  async transcript(sessionID: string, options?: { all?: boolean }): Promise<Transcript> {
     const client = await this.client()
-    const response = await client.message.list({
-      sessionID,
-      order: "asc",
-      limit: MAX_TRANSCRIPT_MESSAGES,
-    })
-    const messages: TranscriptMessage[] = []
-    for (const message of response.data) {
-      if (message.type === "user") {
-        messages.push({
-          id: message.id,
-          role: "user",
-          at: message.time.created,
-          text: message.text,
-          reasoning: "",
-          tools: [],
-        })
-        continue
-      }
-      if (message.type === "assistant") {
-        const text = message.content
-          .filter((part) => part.type === "text")
-          .map((part) => (part.type === "text" ? part.text : ""))
-          .filter(Boolean)
-          .join("\n")
-        const reasoning = message.content
-          .filter((part) => part.type === "reasoning")
-          .map((part) => (part.type === "reasoning" ? part.text : ""))
-          .filter(Boolean)
-          .join("\n")
-        const tools = message.content
-          .filter((part) => part.type === "tool")
-          .map((part) => {
-            const tool = part.type === "tool" ? part : null
-            if (!tool) return null
-            const state = tool.state
-            let input: string | null = null
-            if ("input" in state && state.input) {
-              input =
-                typeof state.input === "string"
-                  ? state.input
-                  : JSON.stringify(state.input).slice(0, 4000)
-            }
-            return {
-              id: tool.id,
-              name: tool.name,
-              status: state.status,
-              input,
-              error: "error" in state ? formatError(state.error) : null,
-            }
+    const raw: SessionMessageInfo[] = []
+    const seen = new Set<string>()
+    let cursor: string | undefined
+    for (;;) {
+      const response = cursor
+        ? await client.message.list({
+            sessionID,
+            limit: MAX_TRANSCRIPT_MESSAGES,
+            cursor,
           })
-          .filter((tool) => tool !== null)
-        messages.push({
-          id: message.id,
-          role: "assistant",
-          at: message.time.created,
-          text,
-          reasoning,
-          tools,
-        })
-        continue
+        : await client.message.list({
+            sessionID,
+            order: "asc",
+            limit: MAX_TRANSCRIPT_MESSAGES,
+          })
+      let added = 0
+      for (const message of response.data) {
+        if (seen.has(message.id) || raw.length >= MAX_FULL_TRANSCRIPT_MESSAGES) continue
+        seen.add(message.id)
+        raw.push(message)
+        added += 1
       }
-      if (message.type === "system") {
-        messages.push({
-          id: message.id,
-          role: "system",
-          at: message.time.created,
-          text: "text" in message ? String(message.text) : "System message",
-          reasoning: "",
-          tools: [],
-        })
+      if (!options?.all) break
+      if (
+        added === 0 ||
+        raw.length >= MAX_FULL_TRANSCRIPT_MESSAGES ||
+        response.data.length < MAX_TRANSCRIPT_MESSAGES
+      ) {
+        break
       }
+      const next = response.cursor?.next
+      if (!next || next === cursor) break
+      cursor = next
+    }
+    const messages: TranscriptMessage[] = []
+    for (const message of raw) {
+      const converted = toTranscriptMessage(message)
+      if (converted) messages.push(converted)
     }
     return { sessionID, messages }
   }

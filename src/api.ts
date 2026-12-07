@@ -134,6 +134,14 @@ export const api = {
     request<DirectoryListing>(`/api/fs?path=${encodeURIComponent(path)}`),
   transcript: (sessionID: string) =>
     request<Transcript>(`/api/sessions/${sessionID}/transcript`),
+  taskTranscript: async (taskID: string): Promise<Blob> => {
+    const response = await fetch(`/api/tasks/${taskID}/transcript.txt`)
+    if (!response.ok) {
+      const body = (await response.json().catch(() => null)) as { error?: string } | null
+      throw new Error(body?.error ?? `Request failed (${response.status})`)
+    }
+    return response.blob()
+  },
   replyPermission: (
     requestID: string,
     sessionID: string,
