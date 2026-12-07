@@ -213,8 +213,12 @@ async function applySettings(input: UpdateSettingsInput): Promise<void> {
   const previousPassword = store.settings.serverPassword
 
   if (nextProject !== undefined) {
-    store.activateProject(nextProject)
-    if (nextProject) engines.engineFor(nextProject)
+    if (!nextProject) {
+      store.activateProject(nextProject)
+    } else {
+      await store.activateProjectAt(nextProject)
+      await engines.engineForAt(nextProject)
+    }
   }
 
   store.update((state) => {
@@ -759,10 +763,11 @@ app.post("/api/project/rescan", async (_req, res) => {
 app.delete("/api/projects", async (req, res) => {
   const path = typeof req.query.path === "string" ? req.query.path.trim() : ""
   if (!path) fail("Project path is required")
-  if (!store.record(path)) fail("Project not found", 404)
-  const removed = await engines.removeProject(path)
+  const existing = store.record(path)
+  if (!existing) fail("Project not found", 404)
+  const removed = await engines.removeProject(existing.path)
   if (!removed) fail("Stop this project's running jobs before removing it", 409)
-  terminals.remove(path)
+  terminals.remove(existing.path)
   res.json(store.toPublic())
 })
 
