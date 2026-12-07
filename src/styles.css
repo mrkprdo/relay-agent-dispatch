@@ -4373,6 +4373,7 @@ button.runner__now:hover {
   border-radius: var(--md-sys-shape-corner-large);
   background: var(--md-sys-color-inverse-surface);
   color: var(--md-sys-color-inverse-on-surface);
+  font-family: inherit;
   box-shadow: var(--md-sys-elevation-level3);
   pointer-events: auto;
   animation: toast-in var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-spring);
@@ -4389,15 +4390,19 @@ button.runner__now:hover {
 }
 
 .toast--error .toast__icon {
-  color: var(--md-sys-color-error);
+  color: var(--md-sys-color-error-container);
 }
 
 .toast--success .toast__icon {
-  color: var(--md-sys-color-success);
+  color: var(--md-sys-color-success-container);
 }
 
 .toast--warning .toast__icon {
-  color: var(--md-sys-color-warning);
+  color: var(--md-sys-color-warning-container);
+}
+
+.toast--info .toast__icon {
+  color: var(--md-sys-color-info-container);
 }
 
 .toast__text {
@@ -4417,7 +4422,8 @@ button.runner__now:hover {
   opacity: 0.7;
 }
 
-.toast__close:hover {
+.toast__close:hover,
+.toast__close:focus-visible {
   background: color-mix(in srgb, currentColor 10%, transparent);
   opacity: 1;
 }
