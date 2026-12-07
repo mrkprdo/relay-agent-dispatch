@@ -31,8 +31,10 @@ import {
   type TaskTranscriptSection,
 } from "../shared/transcript"
 import {
+  cleanupOrphanAttachments,
   formatBytes,
   prepareAttachments,
+  readAttachmentFile,
   removeAttachmentFile,
   saveAttachments,
 } from "./attachments"
@@ -709,6 +711,31 @@ app.get("/api/tasks/:taskID/transcript.txt", async (req, res) => {
     `attachment; filename="${taskTranscriptFilename(task)}"`,
   )
   res.send(formatTaskTranscript(task, sections))
+})
+
+app.get("/api/tasks/:taskID/attachments/:attachmentID", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Attachment not found", 404)
+  const { task } = found
+  const attachmentID = req.params.attachmentID
+  const meta = [
+    ...task.attachments,
+    ...(task.followUps ?? []).flatMap((followUp) => followUp.attachments ?? []),
+  ].find((attachment) => attachment.id === attachmentID)
+  if (!meta) fail("Attachment not found", 404)
+  const bytes = await readAttachmentFile(task.id, attachmentID)
+  if (bytes === null) fail("Attachment not found", 404)
+  res.setHeader("Content-Type", meta.mime)
+  res.setHeader("Content-Length", bytes.length)
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox")
+  res.setHeader("Cache-Control", "private, max-age=31536000, immutable")
+  res.send(bytes)
+})
+
+app.post("/api/attachments/cleanup", async (_req, res) => {
+  if (isBusy()) fail("Wait for running jobs before clearing unused attachment files", 409)
+  res.json(await cleanupOrphanAttachments(store.attachmentReferences()))
 })
 
 app.post("/api/runner/start", (_req, res) => {

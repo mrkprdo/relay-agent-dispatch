@@ -503,6 +503,23 @@ export class Store {
     return key ? (this.state.projects[key] ?? null) : null
   }
 
+  attachmentReferences(): Set<string> {
+    const references = new Set<string>()
+    for (const record of Object.values(this.state.projects)) {
+      for (const task of record.tasks) {
+        for (const attachment of task.attachments ?? []) {
+          references.add(`${task.id}/${attachment.id}`)
+        }
+        for (const followUp of task.followUps ?? []) {
+          for (const attachment of followUp.attachments ?? []) {
+            references.add(`${task.id}/${attachment.id}`)
+          }
+        }
+      }
+    }
+    return references
+  }
+
   ensureProject(path: string): ProjectRecord {
     const existing = this.record(path)
     if (existing) return existing

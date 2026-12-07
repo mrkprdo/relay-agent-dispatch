@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, readFile, readdir, rm, rmdir, stat, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import {
   MAX_ATTACHMENT_BYTES,
@@ -31,6 +31,89 @@ export function formatBytes(size: number): string {
 function attachmentDir(taskID: string): string {
   if (!SAFE_ID.test(taskID)) throw new Error("Invalid job id for attachments")
   return join(DATA_DIR, "attachments", taskID)
+}
+
+export function attachmentFilePath(taskID: string, attachmentID: string): string {
+  if (!SAFE_ID.test(attachmentID)) throw new Error("Invalid attachment id")
+  return resolve(attachmentDir(taskID), attachmentID)
+}
+
+export async function readAttachmentFile(
+  taskID: string,
+  attachmentID: string,
+): Promise<Buffer | null> {
+  if (!SAFE_ID.test(taskID) || !SAFE_ID.test(attachmentID)) return null
+  try {
+    return await readFile(attachmentFilePath(taskID, attachmentID))
+  } catch {
+    return null
+  }
+}
+
+export interface AttachmentCleanupOptions {
+  minAgeMs?: number
+}
+
+export interface AttachmentCleanupResult {
+  filesRemoved: number
+  bytesRemoved: number
+  dirsRemoved: number
+}
+
+export async function cleanupOrphanAttachments(
+  referenced: ReadonlySet<string>,
+  opts: AttachmentCleanupOptions = {},
+): Promise<AttachmentCleanupResult> {
+  const result: AttachmentCleanupResult = { filesRemoved: 0, bytesRemoved: 0, dirsRemoved: 0 }
+  const minAgeMs = opts.minAgeMs ?? 60000
+  const root = join(DATA_DIR, "attachments")
+  let taskDirs
+  try {
+    taskDirs = await readdir(root, { withFileTypes: true })
+  } catch {
+    return result
+  }
+  const now = Date.now()
+  for (const taskDir of taskDirs) {
+    if (!taskDir.isDirectory() || !SAFE_ID.test(taskDir.name)) continue
+    const dirPath = join(root, taskDir.name)
+    let entries
+    try {
+      entries = await readdir(dirPath, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const entry of entries) {
+      if (!entry.isFile() || !SAFE_ID.test(entry.name)) continue
+      if (referenced.has(`${taskDir.name}/${entry.name}`)) continue
+      const filePath = join(dirPath, entry.name)
+      let info
+      try {
+        info = await stat(filePath)
+      } catch {
+        continue
+      }
+      if (!info.isFile()) continue
+      if (now - info.mtimeMs < minAgeMs) continue
+      try {
+        await rm(filePath, { force: false })
+      } catch {
+        continue
+      }
+      result.filesRemoved += 1
+      result.bytesRemoved += info.size
+    }
+    try {
+      const remaining = await readdir(dirPath)
+      if (remaining.length === 0) {
+        await rmdir(dirPath)
+        result.dirsRemoved += 1
+      }
+    } catch {
+      continue
+    }
+  }
+  return result
 }
 
 function cleanName(value: unknown): string {
@@ -101,13 +184,16 @@ export async function saveAttachments(
   const dir = attachmentDir(taskID)
   await mkdir(dir, { recursive: true })
   for (const attachment of prepared) {
-    await writeFile(resolve(dir, attachment.meta.id), Buffer.from(attachment.data, "base64"))
+    await writeFile(
+      attachmentFilePath(taskID, attachment.meta.id),
+      Buffer.from(attachment.data, "base64"),
+    )
   }
 }
 
 export async function removeAttachmentFile(taskID: string, attachmentID: string): Promise<void> {
   if (!SAFE_ID.test(attachmentID)) return
-  await rm(resolve(attachmentDir(taskID), attachmentID), { force: true }).catch(() => undefined)
+  await rm(attachmentFilePath(taskID, attachmentID), { force: true }).catch(() => undefined)
 }
 
 export async function deleteTaskAttachments(taskID: string): Promise<void> {
@@ -122,19 +208,15 @@ export async function readPromptFiles(
   const files: PromptFileArg[] = []
   const missing: string[] = []
   for (const attachment of attachments) {
-    if (!SAFE_ID.test(attachment.id)) {
+    const bytes = await readAttachmentFile(taskID, attachment.id)
+    if (bytes === null) {
       missing.push(attachment.name)
       continue
     }
-    try {
-      const bytes = await readFile(resolve(attachmentDir(taskID), attachment.id))
-      files.push({
-        uri: `data:${attachment.mime};base64,${bytes.toString("base64")}`,
-        name: attachment.name,
-      })
-    } catch {
-      missing.push(attachment.name)
-    }
+    files.push({
+      uri: `data:${attachment.mime};base64,${bytes.toString("base64")}`,
+      name: attachment.name,
+    })
   }
   return { files, missing }
 }

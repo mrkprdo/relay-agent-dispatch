@@ -20,6 +20,12 @@ import type {
   WorktreeMode,
 } from "../shared/types"
 
+export interface AttachmentCleanupResult {
+  filesRemoved: number
+  bytesRemoved: number
+  dirsRemoved: number
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -44,6 +50,8 @@ export const api = {
     }),
   resetSettings: () =>
     request<AppState>("/api/settings/reset", { method: "POST" }),
+  cleanupAttachments: () =>
+    request<AttachmentCleanupResult>("/api/attachments/cleanup", { method: "POST" }),
   gitStatus: () => request<GitStatus>("/api/git/status"),
   gitFetch: () => request<GitStatus>("/api/git/fetch", { method: "POST" }),
   gitPush: () => request<GitPushResult>("/api/git/push", { method: "POST" }),

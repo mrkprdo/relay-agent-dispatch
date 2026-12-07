@@ -10,7 +10,7 @@ import type {
   UpdateSettingsInput,
 } from "../../shared/types"
 import { api } from "../api"
-import { formatCost, formatRelative } from "../lib/format"
+import { formatBytes, formatCost, formatRelative, plural } from "../lib/format"
 import {
   effortOptions,
   modelKey,
@@ -113,6 +113,14 @@ export function SettingsSheet({
   const [catalogError, setCatalogError] = useState<string | null>(null)
   const [folderOpen, setFolderOpen] = useState(false)
   const [resetOpen, setResetOpen] = useState(false)
+  const [attachmentsCleanupOpen, setAttachmentsCleanupOpen] = useState(false)
+  const [attachmentsCleaning, setAttachmentsCleaning] = useState(false)
+  const [attachmentCleanupResult, setAttachmentCleanupResult] = useState<{
+    filesRemoved: number
+    bytesRemoved: number
+    dirsRemoved: number
+  } | null>(null)
+  const [attachmentCleanupError, setAttachmentCleanupError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<ConnectionStatus | null>(null)
@@ -133,6 +141,9 @@ export function SettingsSheet({
     setTestResult(null)
     setTelegramTest(null)
     setFolderOpen(false)
+    setAttachmentsCleanupOpen(false)
+    setAttachmentCleanupResult(null)
+    setAttachmentCleanupError(null)
   }, [open])
 
   useEffect(() => {
@@ -377,6 +388,24 @@ export function SettingsSheet({
     }
   }
 
+  async function confirmCleanupAttachments() {
+    if (attachmentsCleaning) return
+    setAttachmentsCleanupOpen(false)
+    setAttachmentsCleaning(true)
+    setAttachmentCleanupError(null)
+    try {
+      const result = await api.cleanupAttachments()
+      setAttachmentCleanupResult(result)
+    } catch (caught) {
+      setAttachmentCleanupResult(null)
+      setAttachmentCleanupError(
+        caught instanceof Error ? caught.message : "Could not clear unused attachment files",
+      )
+    } finally {
+      setAttachmentsCleaning(false)
+    }
+  }
+
   const selectedHarness = parseModelKey(form.harnessModel)
   const selectedSubagent = parseModelKey(form.subagentModel)
   const harnessVariants = variantsFor(models, selectedHarness)
@@ -404,7 +433,7 @@ export function SettingsSheet({
         title="Settings"
         meta="Agent runtime and queue behavior"
         size="lg"
-        disableEscape={folderOpen || resetOpen}
+        disableEscape={folderOpen || resetOpen || attachmentsCleanupOpen}
         footer={
           <div className="sheet__actions sheet__actions--spread">
             <button className="text-button text-button--danger" onClick={reset} type="button">
@@ -1135,6 +1164,49 @@ export function SettingsSheet({
           <section className="settings__section">
             <header className="section-head">
               <div>
+                <h3>Attachment files</h3>
+              </div>
+            </header>
+            <p className="section-note">
+              Attachment files live in the app data folder under data/attachments/ (gitignored),
+              with a folder per job. Deleting a job or removing an attachment deletes its files.
+              This button only removes unreferenced leftover files, such as those from interrupted
+              saves, and never touches files used by existing jobs. Very recent leftovers may be
+              kept briefly.
+            </p>
+            <div className="settings__row">
+              <button
+                className="button button--ghost button--small"
+                onClick={() => setAttachmentsCleanupOpen(true)}
+                disabled={attachmentsCleaning}
+                type="button"
+              >
+                <Icon
+                  name={attachmentsCleaning ? "loader" : "trash"}
+                  size={13}
+                  className={attachmentsCleaning ? "spin" : ""}
+                />
+                {attachmentsCleaning ? "Clearing…" : "Clear unused attachment files"}
+              </button>
+            </div>
+            {attachmentCleanupError ? (
+              <div className="inline-error">
+                <Icon name="alert" size={15} />
+                {attachmentCleanupError}
+              </div>
+            ) : null}
+            {attachmentCleanupResult ? (
+              <div className="inline-ok">
+                <Icon name="check" size={15} />
+                Cleared {plural(attachmentCleanupResult.filesRemoved, "file")} and freed{" "}
+                {formatBytes(attachmentCleanupResult.bytesRemoved)}.
+              </div>
+            ) : null}
+          </section>
+
+          <section className="settings__section">
+            <header className="section-head">
+              <div>
                 <h3>About</h3>
               </div>
             </header>
@@ -1189,6 +1261,15 @@ export function SettingsSheet({
         tone="danger"
         onClose={() => setResetOpen(false)}
         onConfirm={() => void confirmReset()}
+      />
+
+      <ConfirmDialog
+        open={attachmentsCleanupOpen}
+        title="Clear unused attachment files?"
+        message="Remove unreferenced leftover files from data/attachments/? Files used by existing jobs are kept, and very recent leftovers may be kept briefly."
+        confirmLabel="Clear unused files"
+        onClose={() => setAttachmentsCleanupOpen(false)}
+        onConfirm={() => void confirmCleanupAttachments()}
       />
     </>
   )

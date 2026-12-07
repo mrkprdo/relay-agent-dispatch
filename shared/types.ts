@@ -140,6 +140,23 @@ export const MAX_ATTACHMENTS = 10
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
 export const MAX_TOTAL_ATTACHMENT_BYTES = 20 * 1024 * 1024
 
+export const PREVIEWABLE_IMAGE_MIMES = [
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/svg+xml",
+] as const
+
+const PREVIEWABLE_IMAGE_MIME_SET: ReadonlySet<string> = new Set(PREVIEWABLE_IMAGE_MIMES)
+
+export function isPreviewableImage(mime: unknown): boolean {
+  if (typeof mime !== "string") return false
+  const normalized = mime.trim().toLowerCase().split(";")[0]?.trim() ?? ""
+  return PREVIEWABLE_IMAGE_MIME_SET.has(normalized)
+}
+
 export interface TaskAttachment {
   id: string
   name: string
