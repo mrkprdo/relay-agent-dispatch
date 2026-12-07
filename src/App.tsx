@@ -17,6 +17,7 @@ import {
   type ProjectCycleDirection,
 } from "./lib/shortcuts"
 import { useNow } from "./lib/useNow"
+import { FollowUpSheet } from "./components/FollowUpSheet"
 import { NewTaskSheet } from "./components/NewTaskSheet"
 import { ConfirmDialog } from "./components/ConfirmDialog"
 import { ProjectSwitcher } from "./components/ProjectSwitcher"
@@ -68,6 +69,8 @@ export default function App() {
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null)
   const [transcript, setTranscript] = useState<{ sessionID: string; title: string } | null>(null)
+  const [followUpOpen, setFollowUpOpen] = useState(false)
+  const [followUpSessionID, setFollowUpSessionID] = useState<string | null>(null)
   const [toasts, setToasts] = useState<ToastItem[]>([])
   const [terminalOpen, setTerminalOpen] = useState(storedTerminalOpen)
   const [terminalHeight, setTerminalHeight] = useState(storedTerminalHeight)
@@ -169,6 +172,16 @@ export default function App() {
   }, [state, selectedID])
 
   const selectedTask = state?.tasks.find((task) => task.id === selectedID) ?? null
+
+  useEffect(() => {
+    setFollowUpOpen(false)
+    setFollowUpSessionID(null)
+  }, [selectedID])
+
+  function openFollowUp(sessionID?: string) {
+    setFollowUpSessionID(sessionID ?? null)
+    setFollowUpOpen(true)
+  }
 
   async function run<T>(work: () => Promise<T>, success?: string): Promise<T | null> {
     try {
@@ -420,6 +433,15 @@ export default function App() {
       : jobSlotsFull
         ? "All job slots are busy. Add it to the queue instead."
         : undefined
+  const transcriptFollowUpSessionID =
+    transcript &&
+    selectedTask &&
+    (selectedTask.status === "done" ||
+      selectedTask.status === "failed" ||
+      selectedTask.status === "cancelled") &&
+    selectedTask.subtasks.some((subtask) => subtask.sessionID === transcript.sessionID)
+      ? transcript.sessionID
+      : null
 
   return (
     <div
@@ -487,18 +509,7 @@ export default function App() {
             notify("success", startNow ? "Job started again" : "Job queued again")
           }}
           onCancel={() => selectedTask && void cancelTask(selectedTask)}
-          onFollowUp={(sessionID, text, quickShot, attachments, createWorktree) =>
-            selectedTask
-              ? followUpTask(
-                  selectedTask,
-                  sessionID,
-                  text,
-                  quickShot,
-                  attachments,
-                  createWorktree,
-                )
-              : Promise.reject(new Error("Job not found"))
-          }
+          onFollowUpOpen={openFollowUp}
           onFork={(input) =>
             selectedTask
               ? forkTask(selectedTask, input)
@@ -607,9 +618,33 @@ export default function App() {
         onConfirm={() => void confirmDelete()}
       />
 
+      <FollowUpSheet
+        open={followUpOpen}
+        task={selectedTask}
+        verifyEnabled={state.settings.verify}
+        initialSessionID={followUpSessionID}
+        onClose={() => {
+          setFollowUpOpen(false)
+          setFollowUpSessionID(null)
+        }}
+        onSubmit={(sessionID, text, quickShot, attachments, createWorktree) =>
+          selectedTask
+            ? followUpTask(selectedTask, sessionID, text, quickShot, attachments, createWorktree)
+            : Promise.reject(new Error("Job not found"))
+        }
+      />
+
       <TranscriptSheet
         sessionID={transcript?.sessionID ?? null}
         title={transcript?.title ?? "Session transcript"}
+        onFollowUp={
+          transcriptFollowUpSessionID
+            ? (sessionID) => {
+                setTranscript(null)
+                openFollowUp(sessionID)
+              }
+            : undefined
+        }
         onClose={() => setTranscript(null)}
       />
 

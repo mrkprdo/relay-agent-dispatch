@@ -14,10 +14,11 @@ const REFRESH_MS = 2_000
 interface TranscriptSheetProps {
   sessionID: string | null
   title: string
+  onFollowUp?: (sessionID: string) => void
   onClose: () => void
 }
 
-export function TranscriptSheet({ sessionID, title, onClose }: TranscriptSheetProps) {
+export function TranscriptSheet({ sessionID, title, onFollowUp, onClose }: TranscriptSheetProps) {
   const [transcript, setTranscript] = useState<Transcript | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -85,6 +86,15 @@ export function TranscriptSheet({ sessionID, title, onClose }: TranscriptSheetPr
             {transcript ? `${transcript.messages.length} messages` : ""}
           </span>
           <div className="sheet__actions">
+            {sessionID && onFollowUp ? (
+              <button
+                className="button button--ghost button--small"
+                onClick={() => onFollowUp(sessionID)}
+              >
+                <Icon name="message" size={13} />
+                Follow up
+              </button>
+            ) : null}
             {sessionID ? (
               <button
                 className="button button--ghost button--small"

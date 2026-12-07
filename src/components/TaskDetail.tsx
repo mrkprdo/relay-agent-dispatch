@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import type {
   AppState,
-  AttachmentInput,
   ForkTaskInput,
   InquiryAnswer,
   SubtaskStatus,
@@ -31,7 +30,6 @@ import { api } from "../api"
 import { downloadBlob } from "../lib/download"
 import { Icon, type IconName } from "./Icon"
 import { AttachmentPreview } from "./AttachmentPreview"
-import { FollowUpSheet } from "./FollowUpSheet"
 import { ForkSheet } from "./ForkSheet"
 import { InquiryCard } from "./InquiryCard"
 import { RetrySheet } from "./RetrySheet"
@@ -74,13 +72,7 @@ interface TaskDetailProps {
   onRun: () => void
   onRetry: (startNow: boolean, worktree: WorktreeMode, continueSessions: boolean) => Promise<void>
   onCancel: () => void
-  onFollowUp: (
-    sessionID: string,
-    text: string,
-    quickShot: boolean,
-    attachments: AttachmentInput[],
-    createWorktree: boolean,
-  ) => Promise<void>
+  onFollowUpOpen: (sessionID?: string) => void
   onFork: (input: ForkTaskInput) => Promise<void>
   onDelete: () => void
   onEdit: () => void
@@ -106,7 +98,7 @@ export function TaskDetail({
   onRun,
   onRetry,
   onCancel,
-  onFollowUp,
+  onFollowUpOpen,
   onFork,
   onDelete,
   onEdit,
@@ -122,7 +114,6 @@ export function TaskDetail({
 }: TaskDetailProps) {
   const [permissionBusy, setPermissionBusy] = useState<string | null>(null)
   const [inquiryBusy, setInquiryBusy] = useState<string | null>(null)
-  const [followUpOpen, setFollowUpOpen] = useState(false)
   const [forkOpen, setForkOpen] = useState(false)
   const [retryStartNow, setRetryStartNow] = useState<boolean | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
@@ -132,7 +123,6 @@ export function TaskDetail({
 
   useEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0
-    setFollowUpOpen(false)
     setForkOpen(false)
     setRetryStartNow(null)
     setContextOpen(false)
@@ -171,6 +161,12 @@ export function TaskDetail({
   const jobSlotsFull = activeJobs >= state.settings.maxConcurrentJobs
   const tone = statusTone(task.status)
   const projectReady = state.settings.projectPath && state.connection.ok
+  const followUpDisabled = !projectReady || jobSlotsFull
+  const followUpBlockedTitle = !projectReady
+    ? "Connect OpenCode and choose a project first"
+    : jobSlotsFull
+      ? "All job slots are busy. Wait for a run to finish."
+      : null
   const worktree = task.worktree
   const cached =
     state.project &&
@@ -360,14 +356,11 @@ export function TaskDetail({
             {finished && followUpTargets.length > 0 ? (
               <button
                 className="button button--tonal"
-                onClick={() => setFollowUpOpen(true)}
-                disabled={!projectReady || jobSlotsFull}
+                onClick={() => onFollowUpOpen()}
+                disabled={followUpDisabled}
                 title={
-                  !projectReady
-                    ? "Connect OpenCode and choose a project first"
-                    : jobSlotsFull
-                      ? "All job slots are busy. Wait for a run to finish."
-                      : "Continue an existing session with a steering message"
+                  followUpBlockedTitle ??
+                  "Continue an existing session with a steering message"
                 }
               >
                 <Icon name="message" size={18} />
@@ -693,6 +686,12 @@ export function TaskDetail({
                       now={now}
                       onTranscript={onTranscript}
                       defaultReportOpen={task.quickShot}
+                      onFollowUp={finished ? onFollowUpOpen : undefined}
+                      followUpDisabled={followUpDisabled}
+                      followUpTitle={
+                        followUpBlockedTitle ??
+                        "Continue this subagent session with a steering message"
+                      }
                     />
                   ))}
                 </div>
@@ -809,18 +808,37 @@ export function TaskDetail({
                           </details>
                         ) : null}
 
-                        <button
-                          className="button button--text button--small"
-                          onClick={() =>
-                            onTranscript(
-                              followUp.sessionID,
-                              `Follow-up · ${task.title}`,
-                            )
-                          }
-                        >
-                          <Icon name="external" size={16} />
-                          View transcript
-                        </button>
+                        <div className="subtask__actions">
+                          <button
+                            className="button button--text button--small"
+                            onClick={() =>
+                              onTranscript(
+                                followUp.sessionID,
+                                `Follow-up · ${task.title}`,
+                              )
+                            }
+                          >
+                            <Icon name="external" size={16} />
+                            View transcript
+                          </button>
+                          {finished &&
+                          followUpTargets.some(
+                            (target) => target.sessionID === followUp.sessionID,
+                          ) ? (
+                            <button
+                              className="button button--text button--small"
+                              onClick={() => onFollowUpOpen(followUp.sessionID)}
+                              disabled={followUpDisabled}
+                              title={
+                                followUpBlockedTitle ??
+                                "Continue this session with a steering message"
+                              }
+                            >
+                              <Icon name="message" size={16} />
+                              Follow up
+                            </button>
+                          ) : null}
+                        </div>
                       </article>
                     )
                   })}
@@ -889,6 +907,22 @@ export function TaskDetail({
                   ) : null}
                 </header>
                 <p className="body-copy">{task.summary}</p>
+                {finished && followUpTargets.length > 0 ? (
+                  <div className="card__actions">
+                    <button
+                      className="button button--text button--small"
+                      onClick={() => onFollowUpOpen()}
+                      disabled={followUpDisabled}
+                      title={
+                        followUpBlockedTitle ??
+                        "Continue the latest session with a steering message"
+                      }
+                    >
+                      <Icon name="message" size={16} />
+                      Follow up
+                    </button>
+                  </div>
+                ) : null}
               </section>
             ) : null}
 
@@ -938,14 +972,6 @@ export function TaskDetail({
           </aside>
         </div>
       </div>
-
-      <FollowUpSheet
-        open={followUpOpen}
-        task={task}
-        verifyEnabled={state.settings.verify}
-        onClose={() => setFollowUpOpen(false)}
-        onSubmit={onFollowUp}
-      />
 
       <ForkSheet
         open={forkOpen}

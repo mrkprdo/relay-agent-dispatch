@@ -1251,6 +1251,13 @@ button.runner__now:hover {
   line-height: 1.25rem;
 }
 
+.card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
 .track-card {
   overflow: hidden;
   background: var(--md-sys-color-secondary-container);
@@ -1629,6 +1636,13 @@ button.runner__now:hover {
 
 .subtask__progress {
   width: 100%;
+}
+
+.subtask__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .subtask__report {
