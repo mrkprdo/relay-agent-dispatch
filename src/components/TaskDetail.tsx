@@ -79,6 +79,7 @@ interface TaskDetailProps {
     text: string,
     quickShot: boolean,
     attachments: AttachmentInput[],
+    createWorktree: boolean,
   ) => Promise<void>
   onFork: (input: ForkTaskInput) => Promise<void>
   onDelete: () => void

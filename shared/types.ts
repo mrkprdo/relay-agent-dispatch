@@ -489,6 +489,7 @@ export interface FollowUpTaskInput {
   text: string
   attachments?: AttachmentInput[]
   quickShot?: boolean
+  createWorktree?: boolean
 }
 
 export interface RetryTaskInput {

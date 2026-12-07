@@ -366,7 +366,11 @@ export class Engine {
     taskID: string,
     sessionID: string,
     text: string,
-    options: { quickShot?: boolean; attachments?: PreparedAttachment[] } = {},
+    options: {
+      quickShot?: boolean
+      createWorktree?: boolean
+      attachments?: PreparedAttachment[]
+    } = {},
   ): Promise<void> {
     const quickShot = options.quickShot === true
     const prepared = options.attachments ?? []
@@ -380,9 +384,29 @@ export class Engine {
     }
     const subtask = task.subtasks.find((item) => item.sessionID === sessionID)
     if (!subtask) throw new Error("Choose a subagent session to continue")
-    if (!quickShot && !task.worktree) throw new Error("This job has no worktree")
     if (this.runs.size >= this.capacity()) {
       throw new Error("All job slots are busy. Wait for a run to finish.")
+    }
+    if (!quickShot && !task.worktree) {
+      if (options.createWorktree !== true || task.quickShot) {
+        throw new Error("This job has no worktree")
+      }
+      await this.requireFolder()
+      const repo = await this.detectRepo()
+      if (!repo) {
+        throw new Error(
+          "Relay requires a git repository so every job can run in its own worktree",
+        )
+      }
+      const worktree = await createWorktree(repo, task.id, "continue")
+      task.worktree = worktree
+      addLog(
+        task,
+        "info",
+        `Created worktree ${worktree.branch} at ${worktree.workspace} for this follow-up`,
+      )
+      if (worktree.warning) addLog(task, "warn", worktree.warning)
+      this.touch()
     }
     await saveAttachments(task.id, prepared)
     this.cancelled.delete(task.id)
