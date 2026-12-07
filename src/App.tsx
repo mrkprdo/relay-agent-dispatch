@@ -3,6 +3,7 @@ import type { CSSProperties } from "react"
 import type {
   AppState,
   AttachmentInput,
+  ForkTaskInput,
   InquiryAnswer,
   Task,
   TaskEffort,
@@ -246,6 +247,17 @@ export default function App() {
     notify("success", "Follow-up sent")
   }
 
+  async function forkTask(task: Task, input: ForkTaskInput) {
+    const result = await api.forkTask(task.id, input)
+    setState(result.state)
+    setSelectedID(result.taskID)
+    const created = result.state.tasks.find((item) => item.id === result.taskID)
+    notify(
+      "success",
+      created && created.status !== "queued" ? "Fork started" : "Fork added to queue",
+    )
+  }
+
   async function replyPermission(
     requestID: string,
     sessionID: string,
@@ -470,6 +482,11 @@ export default function App() {
           onFollowUp={(sessionID, text, quickShot, attachments) =>
             selectedTask
               ? followUpTask(selectedTask, sessionID, text, quickShot, attachments)
+              : Promise.reject(new Error("Job not found"))
+          }
+          onFork={(input) =>
+            selectedTask
+              ? forkTask(selectedTask, input)
               : Promise.reject(new Error("Job not found"))
           }
           onDelete={() => selectedTask && requestDelete(selectedTask)}

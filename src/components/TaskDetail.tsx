@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import type {
   AppState,
   AttachmentInput,
+  ForkTaskInput,
   InquiryAnswer,
   SubtaskStatus,
   Task,
@@ -10,6 +11,7 @@ import type {
   WorktreeMode,
 } from "../../shared/types"
 import { isPreviewableImage } from "../../shared/types"
+import { canForkTask } from "../../shared/fork"
 import {
   formatBytes,
   formatClock,
@@ -30,6 +32,7 @@ import { downloadBlob } from "../lib/download"
 import { Icon, type IconName } from "./Icon"
 import { AttachmentPreview } from "./AttachmentPreview"
 import { FollowUpSheet } from "./FollowUpSheet"
+import { ForkSheet } from "./ForkSheet"
 import { InquiryCard } from "./InquiryCard"
 import { RetrySheet } from "./RetrySheet"
 import { SubtaskCard } from "./SubtaskCard"
@@ -77,6 +80,7 @@ interface TaskDetailProps {
     quickShot: boolean,
     attachments: AttachmentInput[],
   ) => Promise<void>
+  onFork: (input: ForkTaskInput) => Promise<void>
   onDelete: () => void
   onEdit: () => void
   onNew: () => void
@@ -102,6 +106,7 @@ export function TaskDetail({
   onRetry,
   onCancel,
   onFollowUp,
+  onFork,
   onDelete,
   onEdit,
   onNew,
@@ -117,6 +122,7 @@ export function TaskDetail({
   const [permissionBusy, setPermissionBusy] = useState<string | null>(null)
   const [inquiryBusy, setInquiryBusy] = useState<string | null>(null)
   const [followUpOpen, setFollowUpOpen] = useState(false)
+  const [forkOpen, setForkOpen] = useState(false)
   const [retryStartNow, setRetryStartNow] = useState<boolean | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
   const [transcriptBusy, setTranscriptBusy] = useState(false)
@@ -126,6 +132,7 @@ export function TaskDetail({
   useEffect(() => {
     if (detailRef.current) detailRef.current.scrollTop = 0
     setFollowUpOpen(false)
+    setForkOpen(false)
     setRetryStartNow(null)
     setContextOpen(false)
     setTranscriptBusy(false)
@@ -263,6 +270,15 @@ export function TaskDetail({
                   Quick shot
                 </span>
               ) : null}
+              {task.forkedFrom ? (
+                <span
+                  className="meta-chip"
+                  title={`Forked from job #${task.forkedFrom.seq}: ${task.forkedFrom.title}`}
+                >
+                  <Icon name="fork" size={16} />
+                  Forked from #{task.forkedFrom.seq}
+                </span>
+              ) : null}
               {worktree ? (
                 <span
                   className="meta-chip"
@@ -355,6 +371,16 @@ export function TaskDetail({
               >
                 <Icon name="message" size={18} />
                 Follow up
+              </button>
+            ) : null}
+            {finished && canForkTask(task) ? (
+              <button
+                className="button button--tonal"
+                onClick={() => setForkOpen(true)}
+                title="Start a fresh job that carries the important context from this one"
+              >
+                <Icon name="fork" size={18} />
+                Fork job
               </button>
             ) : null}
             {finished ? (
@@ -918,6 +944,21 @@ export function TaskDetail({
         verifyEnabled={state.settings.verify}
         onClose={() => setFollowUpOpen(false)}
         onSubmit={onFollowUp}
+      />
+
+      <ForkSheet
+        open={forkOpen}
+        task={task}
+        canStartNow={Boolean(projectReady) && !jobSlotsFull}
+        startNowHint={
+          !projectReady
+            ? "Connect OpenCode and choose a project first"
+            : jobSlotsFull
+              ? "All job slots are busy. Add the fork to the queue instead."
+              : undefined
+        }
+        onClose={() => setForkOpen(false)}
+        onSubmit={onFork}
       />
 
       <RetrySheet

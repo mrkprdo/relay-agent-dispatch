@@ -9,6 +9,7 @@ import type {
   DirectoryEntry,
   DirectoryListing,
   FollowUpTaskInput,
+  ForkTaskInput,
   InquiryAnswer,
   RetryTaskInput,
   TerminalShellId,
@@ -24,6 +25,7 @@ import { TelegramBot } from "./telegram"
 import { isTelegramToken } from "../shared/telegram"
 import { MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES } from "../shared/types"
 import { normalizeEffort } from "../shared/effort"
+import { canForkTask } from "../shared/fork"
 import {
   collectTaskSessions,
   formatTaskTranscript,
@@ -671,6 +673,34 @@ app.post("/api/tasks/:taskID/follow-up", async (req, res) => {
     attachments,
   })
   res.status(202).json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/fork", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (!canForkTask(task)) {
+    fail("Only finished jobs (done or failed, not quick shots) can be forked", 409)
+  }
+  const body = (req.body ?? {}) as ForkTaskInput
+  let title: string | undefined
+  if (body.title !== undefined) {
+    title = text(body.title, 120)
+    if (!title) fail("A job title is required")
+  }
+  if (
+    body.startNow === true &&
+    found.engine.activeCount >= store.settings.maxConcurrentJobs
+  ) {
+    fail("All job slots are busy. Wait for a run to finish.", 409)
+  }
+  const forked = await found.engine.forkTask(task.id, {
+    title,
+    instruction: text(body.instruction, 20000),
+    startNow: body.startNow === true,
+    copyAttachments: body.copyAttachments !== false,
+  })
+  res.status(201).json({ state: store.toPublic(), taskID: forked.id })
 })
 
 app.post("/api/tasks/:taskID/cancel", (req, res) => {

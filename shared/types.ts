@@ -252,6 +252,12 @@ export interface GitPushResult {
   status: GitStatus
 }
 
+export interface TaskFork {
+  taskID: string
+  seq: number
+  title: string
+}
+
 export interface Task {
   id: string
   seq: number
@@ -260,6 +266,7 @@ export interface Task {
   attachments: TaskAttachment[]
   effort: TaskEffort
   quickShot?: boolean
+  forkedFrom?: TaskFork | null
   status: TaskStatus
   createdAt: number
   startedAt: number | null
@@ -468,6 +475,13 @@ export interface CreateTaskInput {
   startNow?: boolean
   effort?: TaskEffort
   quickShot?: boolean
+}
+
+export interface ForkTaskInput {
+  title?: string
+  instruction?: string
+  startNow?: boolean
+  copyAttachments?: boolean
 }
 
 export interface FollowUpTaskInput {

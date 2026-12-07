@@ -46,6 +46,7 @@ export type IconName =
   | "more-vert"
   | "menu"
   | "message"
+  | "fork"
   | "paperclip"
   | "minimize"
   | "maximize"
@@ -162,6 +163,14 @@ const paths: Record<IconName, React.ReactNode> = {
   ),
   menu: <path d="M4 6h16M4 12h16M4 18h16" />,
   message: <path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5" />,
+  fork: (
+    <>
+      <circle cx="6.5" cy="5.5" r="2.5" />
+      <circle cx="17.5" cy="5.5" r="2.5" />
+      <circle cx="12" cy="18.5" r="2.5" />
+      <path d="M6.5 8v2a4 4 0 0 0 4 4h1M17.5 8v2a4 4 0 0 1-4 4h-1" />
+    </>
+  ),
   paperclip: (
     <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.2a2 2 0 0 1-2.83-2.83l8.49-8.48" />
   ),
