@@ -1,7 +1,8 @@
-import { useEffect, useState, type FormEvent } from "react"
+import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { AttachmentInput as AttachmentInputData, Task } from "../../shared/types"
+import { filesFromClipboard } from "../lib/clipboard-files"
 import { statusLabel, statusTone } from "../lib/format"
-import { AttachmentInput, toAttachmentInput, type StagedAttachment } from "./AttachmentInput"
+import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
@@ -32,6 +33,7 @@ export function FollowUpSheet({
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const attachmentInputRef = useRef<AttachmentInputHandle>(null)
 
   useEffect(() => {
     if (!open) return
@@ -157,6 +159,12 @@ export function FollowUpSheet({
             className="textarea"
             value={text}
             onChange={(event) => setText(event.target.value)}
+            onPaste={(event) => {
+              const files = filesFromClipboard(event.clipboardData)
+              if (files.length === 0) return
+              event.preventDefault()
+              void attachmentInputRef.current?.addFiles(files)
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
                 event.preventDefault()
@@ -172,6 +180,7 @@ export function FollowUpSheet({
         </label>
 
         <AttachmentInput
+          ref={attachmentInputRef}
           staged={stagedAttachments}
           onStagedChange={setStagedAttachments}
           disabled={submitting}
