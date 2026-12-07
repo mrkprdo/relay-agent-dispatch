@@ -241,8 +241,16 @@ export default function App() {
     text: string,
     quickShot: boolean,
     attachments: AttachmentInput[],
+    createWorktree: boolean,
   ) {
-    const next = await api.followUpTask(task.id, sessionID, text, quickShot, attachments)
+    const next = await api.followUpTask(
+      task.id,
+      sessionID,
+      text,
+      quickShot,
+      attachments,
+      createWorktree,
+    )
     setState(next)
     notify("success", "Follow-up sent")
   }
@@ -479,9 +487,16 @@ export default function App() {
             notify("success", startNow ? "Job started again" : "Job queued again")
           }}
           onCancel={() => selectedTask && void cancelTask(selectedTask)}
-          onFollowUp={(sessionID, text, quickShot, attachments) =>
+          onFollowUp={(sessionID, text, quickShot, attachments, createWorktree) =>
             selectedTask
-              ? followUpTask(selectedTask, sessionID, text, quickShot, attachments)
+              ? followUpTask(
+                  selectedTask,
+                  sessionID,
+                  text,
+                  quickShot,
+                  attachments,
+                  createWorktree,
+                )
               : Promise.reject(new Error("Job not found"))
           }
           onFork={(input) =>

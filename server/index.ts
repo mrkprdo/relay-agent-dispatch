@@ -671,6 +671,7 @@ app.post("/api/tasks/:taskID/follow-up", async (req, res) => {
   await found.engine.followUpTask(req.params.taskID, body.sessionID.trim(), prompt, {
     quickShot: body.quickShot === true,
     attachments,
+    createWorktree: body.createWorktree === true,
   })
   res.status(202).json(store.toPublic())
 })

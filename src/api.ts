@@ -125,10 +125,11 @@ export const api = {
     text: string,
     quickShot = false,
     attachments?: AttachmentInput[],
+    createWorktree = false,
   ) =>
     request<AppState>(`/api/tasks/${id}/follow-up`, {
       method: "POST",
-      body: JSON.stringify({ sessionID, text, quickShot, attachments }),
+      body: JSON.stringify({ sessionID, text, quickShot, attachments, createWorktree }),
     }),
   forkTask: (id: string, input: ForkTaskInput) =>
     request<{ state: AppState; taskID: string }>(`/api/tasks/${id}/fork`, {

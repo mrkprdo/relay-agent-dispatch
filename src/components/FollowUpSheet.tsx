@@ -16,7 +16,13 @@ interface FollowUpSheetProps {
     text: string,
     quickShot: boolean,
     attachments: AttachmentInputData[],
+    createWorktree: boolean,
   ) => Promise<void>
+}
+
+export function followUpNeedsWorktree(task: Task | null, quickShot: boolean): boolean {
+  if (!task) return false
+  return !quickShot && !task.worktree && task.quickShot !== true
 }
 
 export function FollowUpSheet({
@@ -33,6 +39,7 @@ export function FollowUpSheet({
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [confirmWorktree, setConfirmWorktree] = useState(false)
   const [estimate, setEstimate] = useState<number | null>(null)
   const attachmentInputRef = useRef<AttachmentInputHandle>(null)
 
@@ -47,6 +54,7 @@ export function FollowUpSheet({
     setStagedAttachments([])
     setError(null)
     setSubmitting(false)
+    setConfirmWorktree(false)
     setEstimate(null)
   }, [open, task?.id])
 
@@ -72,9 +80,13 @@ export function FollowUpSheet({
     }
   }, [open, text])
 
-  async function submit(event?: FormEvent) {
+  async function submit(createWorktree = false, event?: FormEvent) {
     event?.preventDefault()
     if (submitting) return
+    if (task?.quickShot === true && !quickShot) {
+      setError("Quick-shot jobs can only send quick-shot follow-ups. Check Quick shot.")
+      return
+    }
     if (!sessionID) {
       setError("Choose a subagent session to continue.")
       return
@@ -83,6 +95,11 @@ export function FollowUpSheet({
       setError("Describe what should change.")
       return
     }
+    if (followUpNeedsWorktree(task, quickShot) && !createWorktree) {
+      setConfirmWorktree(true)
+      return
+    }
+    setConfirmWorktree(false)
     setSubmitting(true)
     setError(null)
     try {
@@ -91,6 +108,7 @@ export function FollowUpSheet({
         text.trim(),
         quickShot,
         stagedAttachments.map(toAttachmentInput),
+        createWorktree,
       )
       onClose()
     } catch (caught) {
@@ -103,6 +121,8 @@ export function FollowUpSheet({
   }
 
   const selected = targets.find((subtask) => subtask.sessionID === sessionID)
+  const needsWorktree = followUpNeedsWorktree(task, quickShot)
+  const quickShotConflict = task?.quickShot === true && !quickShot
 
   return (
     <Sheet
@@ -131,7 +151,7 @@ export function FollowUpSheet({
             <button
               className="button button--primary"
               onClick={() => void submit()}
-              disabled={submitting || targets.length === 0}
+              disabled={submitting || targets.length === 0 || quickShotConflict}
             >
               <Icon
                 name={submitting ? "loader" : "message"}
@@ -144,7 +164,7 @@ export function FollowUpSheet({
         </>
       }
     >
-      <form className="form" onSubmit={(event) => void submit(event)}>
+      <form className="form" onSubmit={(event) => void submit(false, event)}>
         <label className="field">
           <span className="field__label">
             Session
@@ -217,7 +237,10 @@ export function FollowUpSheet({
           <input
             type="checkbox"
             checked={quickShot}
-            onChange={(event) => setQuickShot(event.target.checked)}
+            onChange={(event) => {
+              setQuickShot(event.target.checked)
+              setConfirmWorktree(false)
+            }}
           />
           <span className="check-row__text">
             <span className="check-row__label">Quick shot</span>
@@ -227,6 +250,16 @@ export function FollowUpSheet({
             </span>
           </span>
         </label>
+
+        {quickShotConflict ? (
+          <div className="inline-warn">
+            <Icon name="alert" size={16} />
+            <span>
+              Quick-shot jobs run in the project folder and have no worktree. Check Quick
+              shot to send a read-only follow-up.
+            </span>
+          </div>
+        ) : null}
 
         {quickShot ? (
           <div className="inline-ok">
@@ -249,6 +282,37 @@ export function FollowUpSheet({
 
         {targets.length === 0 ? (
           <p className="panel__empty">This job has no subagent sessions to continue.</p>
+        ) : null}
+
+        {confirmWorktree && needsWorktree ? (
+          <>
+            <div className="inline-warn">
+              <Icon name="alert" size={16} />
+              <span>
+                <strong>This job has no worktree</strong>
+                <br />
+                Relay will create a temporary git worktree from the current HEAD, then
+                run this follow-up in the selected session.
+              </span>
+            </div>
+            <div className="sheet__actions">
+              <button
+                className="button button--ghost"
+                type="button"
+                onClick={() => setConfirmWorktree(false)}
+              >
+                Cancel
+              </button>
+              <button
+                className="button button--primary"
+                type="button"
+                onClick={() => void submit(true)}
+                disabled={submitting}
+              >
+                Create worktree and continue
+              </button>
+            </div>
+          </>
         ) : null}
 
         {error ? (
