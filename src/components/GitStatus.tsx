@@ -156,12 +156,9 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
       status.branch &&
       status.upstream &&
       ahead > 0 &&
-      behind === 0 &&
-      !active,
+      behind === 0,
   )
-  const pushHint = active
-    ? "Wait for running jobs to finish before pushing."
-    : !status
+  const pushHint = !status
       ? "Read the git status first"
       : blockingError
         ? blockingError
