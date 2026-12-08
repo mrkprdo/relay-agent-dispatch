@@ -157,12 +157,7 @@ export function ProjectSwitcher({
         variant="dialog"
         disableEscape={folderOpen || Boolean(removeTarget) || reattachPath !== null}
         footer={
-          <div className="sheet__actions sheet__actions--spread">
-            <span className="sheet__hint">
-              Every project keeps its own queue. Opening a listed folder focuses it instead of
-              adding a duplicate. Missing folders stay greyed until removed; opening their new
-              location reattaches the jobs.
-            </span>
+          <div className="sheet__actions">
             <button className="button button--ghost" onClick={onClose} type="button">
               Close
             </button>

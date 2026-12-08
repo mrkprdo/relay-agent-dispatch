@@ -146,13 +146,6 @@ export const AttachmentInput = forwardRef<AttachmentInputHandle, AttachmentInput
           </span>
         ) : null}
       </span>
-      <span className="field__help">
-        Screenshots, documents, logs, or reference files, sent to the agent with this request. Up
-        to {MAX_ATTACHMENTS} files, {formatBytes(MAX_ATTACHMENT_BYTES)} each,{" "}
-        {formatBytes(MAX_TOTAL_ATTACHMENT_BYTES)} total. You can also paste files straight into
-        the text box above.
-      </span>
-
       {visibleCount > 0 ? (
         <ul className="attachment-list">
           {keptExisting.map((attachment) => (
