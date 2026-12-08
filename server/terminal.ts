@@ -5,16 +5,20 @@ import {
   spawnSync,
   type ChildProcess,
 } from "node:child_process"
-import { existsSync } from "node:fs"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { existsSync, type Dirent } from "node:fs"
+import { readdir, stat } from "node:fs/promises"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 import { StringDecoder } from "node:string_decoder"
 import type {
+  TerminalCompletionCandidate,
   TerminalServerEvent,
   TerminalShellId,
   TerminalShellInfo,
 } from "../shared/types"
 
 const HISTORY_LIMIT = 200_000
+const COMPLETION_LIMIT = 200
 const SHELL_ORDER: TerminalShellId[] = ["powershell", "cmd", "gitbash", "wsl"]
 
 export interface ShellCommand {
@@ -266,6 +270,71 @@ export function terminalCwdKey(cwd: string): string {
   return process.platform === "win32" ? trimmed.toLowerCase() : trimmed
 }
 
+function windowsChildPids(pid: number): number[] {
+  try {
+    const out = execFileSync(
+      "powershell.exe",
+      [
+        "-NoProfile",
+        "-Command",
+        `(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${pid}") | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`,
+      ],
+      { encoding: "utf8", windowsHide: true, timeout: 8000 },
+    )
+    const pids: number[] = []
+    for (const line of out.split(/\r?\n/)) {
+      const match = /^\s*(\d+)\s+(\S+)\s*$/.exec(line)
+      if (!match) continue
+      const name = (match[2] ?? "").toLowerCase()
+      if (name === "conhost.exe" || name === "openconsole.exe") continue
+      const value = Number(match[1])
+      if (Number.isInteger(value) && value > 0) pids.push(value)
+    }
+    return pids
+  } catch {
+    return []
+  }
+}
+
+export async function listTerminalCompletions(
+  cwd: string,
+  dirPart: string,
+): Promise<TerminalCompletionCandidate[]> {
+  const raw = dirPart
+  let target: string
+  if (!raw) {
+    target = resolve(cwd)
+  } else if (raw === "~") {
+    target = homedir()
+  } else if (raw.startsWith("~/") || raw.startsWith("~\\")) {
+    target = resolve(homedir(), raw.slice(2))
+  } else if (isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw) || /^[A-Za-z]:$/.test(raw)) {
+    target = resolve(raw)
+  } else {
+    target = resolve(cwd, raw)
+  }
+  let info: Awaited<ReturnType<typeof stat>>
+  try {
+    info = await stat(target)
+  } catch {
+    return []
+  }
+  if (!info.isDirectory()) return []
+  let dirents: Dirent[]
+  try {
+    dirents = await readdir(target, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  return dirents
+    .map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() }))
+    .sort((a, b) => {
+      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
+      return a.name.localeCompare(b.name, undefined, { numeric: true })
+    })
+    .slice(0, COMPLETION_LIMIT)
+}
+
 function killProcessTree(proc: ChildProcess): void {
   const pid = proc.pid
   if (process.platform === "win32" && pid) {
@@ -378,6 +447,43 @@ export class TerminalSession {
     } catch {
       return false
     }
+  }
+
+  interrupt(): boolean {
+    const proc = this.proc
+    if (!proc) return false
+    if (process.platform !== "win32") {
+      try {
+        proc.stdin?.write("\x03")
+      } catch {}
+    }
+    if (process.platform === "win32") {
+      const pid = proc.pid
+      if (pid) {
+        for (const childPid of windowsChildPids(pid)) {
+          if (childPid === pid) continue
+          try {
+            spawnSync("taskkill.exe", ["/PID", String(childPid), "/T", "/F"], {
+              windowsHide: true,
+              timeout: 10_000,
+              stdio: "ignore",
+            })
+          } catch {}
+        }
+      }
+      return true
+    }
+    const pid = proc.pid
+    if (pid) {
+      try {
+        process.kill(-pid, "SIGINT")
+        return true
+      } catch {}
+    }
+    try {
+      proc.kill("SIGINT")
+    } catch {}
+    return true
   }
 
   terminate(): void {

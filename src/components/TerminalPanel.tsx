@@ -1,11 +1,20 @@
 import { useEffect, useRef, useState } from "react"
-import type { FormEvent, PointerEvent as ReactPointerEvent } from "react"
+import type { PointerEvent as ReactPointerEvent } from "react"
 import type {
+  TerminalCompletionCandidate,
   TerminalServerEvent,
   TerminalShellId,
   TerminalShellInfo,
 } from "../../shared/types"
 import { api } from "../api"
+import {
+  commandCandidates,
+  commonPrefix,
+  filterCandidates,
+  mergeCompletion,
+  splitCompletionToken,
+} from "../lib/terminal-completion"
+import { terminalKeyAction } from "../lib/terminal-keys"
 import { Icon } from "./Icon"
 
 const MIN_HEIGHT = 140
@@ -85,6 +94,18 @@ class TerminalBuffer {
   }
 }
 
+interface CompletionDropdown {
+  entries: TerminalCompletionCandidate[]
+  start: number
+  dirPart: string
+  quote: string
+  selectedIndex: number
+}
+
+function completionSeparator(shellId: TerminalShellId): string {
+  return shellId === "powershell" || shellId === "cmd" ? "\\" : "/"
+}
+
 interface TerminalPanelProps {
   open: boolean
   projectPath: string
@@ -132,6 +153,7 @@ export function TerminalPanel({
   const historyRef = useRef<string[]>([])
   const historyIndexRef = useRef(-1)
   const draftRef = useRef("")
+  const completionRequestRef = useRef(0)
   const [renderTick, setRenderTick] = useState(0)
   const [line, setLine] = useState("")
   const [cwd, setCwd] = useState(projectPath)
@@ -141,6 +163,7 @@ export function TerminalPanel({
   const [status, setStatus] = useState<"connecting" | "ready" | "exited" | "error">(
     "connecting",
   )
+  const [completions, setCompletions] = useState<CompletionDropdown | null>(null)
 
   function scheduleRender(): void {
     if (frameRef.current !== null) return
@@ -162,6 +185,11 @@ export function TerminalPanel({
       return
     }
   }, [shellId])
+
+  useEffect(() => {
+    completionRequestRef.current += 1
+    setCompletions(null)
+  }, [open, projectPath, shellId])
 
   useEffect(() => {
     if (!open) return
@@ -246,8 +274,84 @@ export function TerminalPanel({
     [],
   )
 
-  async function submit(event: FormEvent): Promise<void> {
-    event.preventDefault()
+  function restoreCaret(caret: number): void {
+    window.requestAnimationFrame(() => {
+      inputRef.current?.setSelectionRange(caret, caret)
+    })
+  }
+
+  function replaceLine(nextLine: string, caret: number): void {
+    setLine(nextLine)
+    restoreCaret(caret)
+  }
+
+  function closeCompletions(): void {
+    completionRequestRef.current += 1
+    setCompletions(null)
+  }
+
+  function applyCompletion(
+    entry: TerminalCompletionCandidate,
+    snapshot: CompletionDropdown,
+  ): void {
+    const caret = inputRef.current?.selectionStart ?? line.length
+    const nameStart = snapshot.start + snapshot.quote.length + snapshot.dirPart.length
+    const completed =
+      entry.name +
+      (entry.isDirectory ? completionSeparator(shellId) : " ")
+    const nextLine = line.slice(0, nameStart) + completed + line.slice(caret)
+    closeCompletions()
+    replaceLine(nextLine, nameStart + completed.length)
+  }
+
+  async function startCompletion(): Promise<void> {
+    const caret = inputRef.current?.selectionStart ?? line.length
+    const split = splitCompletionToken(line, caret)
+    const separator = completionSeparator(shellId)
+    const requestID = (completionRequestRef.current += 1)
+    let candidates: TerminalCompletionCandidate[]
+    if (split.isFirstToken) {
+      candidates = commandCandidates(shellId, historyRef.current).map((name) => ({
+        name,
+        isDirectory: false,
+      }))
+    } else {
+      try {
+        candidates = await api.terminalCompletions(split.dirPart)
+      } catch {
+        candidates = []
+      }
+      if (requestID !== completionRequestRef.current) return
+    }
+    const filtered = filterCandidates(candidates, split.namePrefix)
+    if (filtered.length === 0) return
+    if (filtered.length === 1) {
+      const entry = filtered[0]
+      if (!entry) return
+      const result = mergeCompletion(line, caret, entry, separator)
+      replaceLine(result.line, result.caret)
+      return
+    }
+    const prefix = commonPrefix(filtered.map((entry) => entry.name))
+    if (prefix.length > split.namePrefix.length) {
+      const nameStart = split.start + split.quote.length + split.dirPart.length
+      replaceLine(
+        line.slice(0, nameStart) + prefix + line.slice(caret),
+        nameStart + prefix.length,
+      )
+      return
+    }
+    setCompletions({
+      entries: filtered,
+      start: split.start,
+      dirPart: split.dirPart,
+      quote: split.quote,
+      selectedIndex: -1,
+    })
+  }
+
+  async function submitLine(): Promise<void> {
+    closeCompletions()
     const value = line
     setLine("")
     historyIndexRef.current = -1
@@ -262,6 +366,21 @@ export function TerminalPanel({
     }
     try {
       await api.terminalInput(`${value}\n`)
+    } catch (caught) {
+      appendNotice(
+        `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}`,
+      )
+    }
+  }
+
+  async function interrupt(): Promise<void> {
+    closeCompletions()
+    setLine("")
+    historyIndexRef.current = -1
+    draftRef.current = ""
+    appendNotice("^C")
+    try {
+      await api.terminalInterrupt()
     } catch (caught) {
       appendNotice(
         `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}`,
@@ -293,10 +412,102 @@ export function TerminalPanel({
   }
 
   function onInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
-    if (event.ctrlKey && event.key.toLowerCase() === "l") {
+    const plainKey =
+      !event.ctrlKey && !event.altKey && !event.metaKey
+    if (completions && plainKey) {
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        event.preventDefault()
+        const count = completions.entries.length
+        if (count > 0) {
+          const selectedIndex =
+            event.key === "ArrowDown"
+              ? (completions.selectedIndex + 1) % count
+              : completions.selectedIndex <= 0
+                ? count - 1
+                : completions.selectedIndex - 1
+          setCompletions({ ...completions, selectedIndex })
+        }
+        return
+      }
+      if (event.key === "Enter") {
+        event.preventDefault()
+        const entry = completions.entries[completions.selectedIndex]
+        if (entry) applyCompletion(entry, completions)
+        return
+      }
+      if (event.key === "Escape") {
+        event.preventDefault()
+        closeCompletions()
+        return
+      }
+      if (event.key === "Tab") {
+        event.preventDefault()
+        const count = completions.entries.length
+        if (count > 0) {
+          const selectedIndex = event.shiftKey
+            ? completions.selectedIndex <= 0
+              ? count - 1
+              : completions.selectedIndex - 1
+            : (completions.selectedIndex + 1) % count
+          setCompletions({ ...completions, selectedIndex })
+        }
+        return
+      }
+    }
+    if (event.key === "Tab" && plainKey) {
       event.preventDefault()
-      bufferRef.current.reset()
-      scheduleRender()
+      void startCompletion()
+      return
+    }
+    const input = inputRef.current
+    const hasSelection =
+      window.getSelection()?.isCollapsed === false ||
+      (input !== null && input.selectionStart !== input.selectionEnd)
+    const action = terminalKeyAction(event, { hasSelection })
+    if (action) {
+      if (action.type === "interrupt") {
+        event.preventDefault()
+        void interrupt()
+        return
+      }
+      if (action.type === "send") {
+        event.preventDefault()
+        void api
+          .terminalInput(action.data)
+          .catch((caught: unknown) => {
+            appendNotice(
+              `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}`,
+            )
+          })
+        return
+      }
+      if (action.type === "clear-output") {
+        event.preventDefault()
+        bufferRef.current.reset()
+        scheduleRender()
+        return
+      }
+      if (action.type === "submit-line") {
+        event.preventDefault()
+        void submitLine()
+        return
+      }
+      event.preventDefault()
+      const caret = input?.selectionStart ?? line.length
+      if (action.edit === "home") {
+        restoreCaret(0)
+      } else if (action.edit === "end") {
+        restoreCaret(line.length)
+      } else if (action.edit === "kill-to-end") {
+        replaceLine(line.slice(0, caret), caret)
+      } else if (action.edit === "kill-line") {
+        replaceLine("", 0)
+      } else {
+        let start = caret
+        while (start > 0 && /\s/.test(line.charAt(start - 1))) start -= 1
+        while (start > 0 && !/\s/.test(line.charAt(start - 1))) start -= 1
+        replaceLine(line.slice(0, start) + line.slice(caret), start)
+      }
       return
     }
     if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -418,6 +629,16 @@ export function TerminalPanel({
             <button
               type="button"
               className="terminal-head__button"
+              onClick={() => void interrupt()}
+              disabled={status !== "ready"}
+              title="Interrupt running command (Ctrl+C)"
+              aria-label="Interrupt running command"
+            >
+              <Icon name="stop" size={14} />
+            </button>
+            <button
+              type="button"
+              className="terminal-head__button"
               onClick={() => void restart()}
               title="Restart shell in the project folder"
               aria-label="Restart shell"
@@ -449,33 +670,88 @@ export function TerminalPanel({
             {!text.trim() ? (
               <p className="terminal-output__hint">
                 Commands run in your shell, in the project folder. Try{" "}
-                <code>git status</code>. Full-screen apps need a real terminal
-                window.
+                <code>git status</code>. Press Tab to complete commands and
+                paths, and Ctrl+C to interrupt a running command. Full-screen
+                apps need a real terminal window.
               </p>
             ) : null}
           </div>
-          <form className="terminal-inputrow" onSubmit={(event) => void submit(event)}>
-            <span className="terminal-inputrow__prompt" aria-hidden="true">
-              ›
-            </span>
-            <input
-              ref={inputRef}
-              className="terminal-inputrow__input"
-              value={line}
-              onChange={(event) => setLine(event.target.value)}
-              onKeyDown={onInputKeyDown}
-              placeholder={
-                projectPath
-                  ? "Type a command, then Enter"
-                  : "Choose a project folder to run commands there"
-              }
-              aria-label="Terminal command"
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-            />
-          </form>
+          <div className="terminal-inputwrap">
+            {completions ? (
+              <div
+                className="terminal-completions"
+                id="terminal-completions"
+                role="listbox"
+                aria-label="Terminal completions"
+              >
+                {completions.entries.map((entry, index) => (
+                  <div
+                    key={`${entry.name}-${index}`}
+                    id={`terminal-completion-${index}`}
+                    role="option"
+                    aria-selected={index === completions.selectedIndex}
+                    className={
+                      index === completions.selectedIndex
+                        ? "terminal-completions__option is-selected"
+                        : "terminal-completions__option"
+                    }
+                    ref={(element) => {
+                      if (index === completions.selectedIndex) {
+                        element?.scrollIntoView({ block: "nearest" })
+                      }
+                    }}
+                    onMouseDown={(mouseEvent) => {
+                      mouseEvent.preventDefault()
+                      applyCompletion(entry, completions)
+                    }}
+                  >
+                    {entry.name}
+                    {entry.isDirectory ? completionSeparator(shellId) : ""}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            <form
+              className="terminal-inputrow"
+              onSubmit={(event) => {
+                event.preventDefault()
+                void submitLine()
+              }}
+            >
+              <span className="terminal-inputrow__prompt" aria-hidden="true">
+                ›
+              </span>
+              <input
+                ref={inputRef}
+                className="terminal-inputrow__input"
+                value={line}
+                onChange={(event) => setLine(event.target.value)}
+                onKeyDown={onInputKeyDown}
+                onBlur={() => closeCompletions()}
+                placeholder={
+                  projectPath
+                    ? "Type a command, then Enter"
+                    : "Choose a project folder to run commands there"
+                }
+                aria-label="Terminal command"
+                role="combobox"
+                aria-expanded={completions !== null}
+                aria-haspopup="listbox"
+                aria-controls={
+                  completions ? "terminal-completions" : undefined
+                }
+                aria-activedescendant={
+                  completions && completions.selectedIndex >= 0
+                    ? `terminal-completion-${completions.selectedIndex}`
+                    : undefined
+                }
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+              />
+            </form>
+          </div>
         </section>
       ) : null}
       <div className="terminal-bar">

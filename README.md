@@ -16,7 +16,7 @@ queued → planning → running → reviewing → done
 - **Attachments** — Add screenshots, documents, or logs (up to 10 files, 10 MB each, 20 MB total) to a job's prompts — planner, subagents, and verifier all see them. Image attachments and pasted screenshots show previews (thumbnail plus enlarged view). Files are stored locally under `data/attachments/<job id>/`; **Settings → Attachment files → Clear unused attachment files** removes only unreferenced leftovers.
 - **Permissions and questions** — Auto-approve is on by default, or turn it off and approve edits and shell commands yourself. Subagents can raise a blocking question that waits for your answer in the UI.
 - **Telegram remote control** — Optionally drive the queue from your phone via an allowlisted-only bot: add jobs, run/pause, retry, cancel, follow up, approve permissions, and answer questions. No public URL or webhook needed.
-- **Built-in terminal, themes, shortcuts** — A resizable shell panel docked at the bottom (`Ctrl+J`), light/dark/system themes with a choice of source color, and keyboard shortcuts (`Ctrl+N` new job, `Ctrl+Tab` cycle projects). Each project keeps its own terminal session, and switching projects does not stop it or the processes running in it.
+- **Built-in terminal, themes, shortcuts** — A resizable shell panel docked at the bottom (`Ctrl+J`) with `Tab` completion for commands and paths and `Ctrl+C` to interrupt a running command, light/dark/system themes with a choice of source color, and keyboard shortcuts (`Ctrl+N` new job, `Ctrl+Tab` cycle projects). Each project keeps its own terminal session, and switching projects does not stop it or the processes running in it.
 - **Web or desktop** — Run it in the browser or as a Windows desktop app (below), with local-folder or URL update feeds.
 
 ## Screenshots
@@ -105,7 +105,7 @@ Everything in the Settings sheet applies immediately and is saved in `data/state
 | Verify with a fresh session | Run a separate verifier after dispatch. Skipped if any subtask failed. |
 | Stop queue on failure | Pause the project's queue after a failed or cancelled job. |
 
-Shortcuts: `Ctrl+J` / `` Ctrl+` `` toggles the terminal panel, `Ctrl+N` opens the new-job sheet, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles projects. In a browser, Chrome may reserve some of these (such as `Ctrl+N`); they work reliably in the desktop app.
+Shortcuts: `Ctrl+J` / `` Ctrl+` `` toggles the terminal panel, `Ctrl+N` opens the new-job sheet, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles projects. In the terminal, `Tab` completes commands and file paths (resolved against the project folder), `Ctrl+C` interrupts the running command (interrupting a shell builtin loop may still need the terminal's restart button), `Ctrl+L` clears output, and `Ctrl+A`/`E`/`K`/`U`/`W` edit the command line. In a browser, Chrome may reserve some of these (such as `Ctrl+N`); they work reliably in the desktop app.
 
 ## Telegram
 
@@ -155,5 +155,5 @@ Relay is released under the [MIT License](LICENSE). Anyone may use, copy, modify
 
 - Single-user and local-only: no cloud sync, multi-user auth, or remote deployment. Telegram control is limited to allowlisted chat IDs with no per-user roles.
 - Jobs are isolated per job, not per subtask: subtasks of one job share its worktree (the planner is told to avoid same-file parallelism). Concurrent jobs branch from the same `HEAD`, so overlapping changes can conflict at merge time — the later branch is left for review.
-- Relay does not push and does not wait for remote CI. The terminal panel is a piped shell, not a pseudo-terminal, so full-screen programs (vim, less, an interactive `opencode` session) belong in a real terminal window.
+- Relay does not push and does not wait for remote CI. The terminal panel is a piped shell, not a pseudo-terminal, so full-screen programs (vim, less, an interactive `opencode` session) belong in a real terminal window. `Ctrl+C` (or the terminal's stop button) interrupts a running external command and `Tab` completes commands and paths relative to the project folder, but interrupting a shell builtin loop may still need the restart button, and a `cd` typed into the shell is not tracked for later completions.
 - Fork carries text context and copies attachments only: it does not reuse the source job's worktree or OpenCode sessions, so inspect the source branch from the brief when you need the old changes; quick shots are not forkable in v1.

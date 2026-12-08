@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { test } from "node:test"
 import {
+  listTerminalCompletions,
   listTerminalShells,
   terminalCwdKey,
   TerminalSession,
@@ -42,6 +43,24 @@ function grandchildShell(prefix: string): ShellCommand {
     args: [
       "-e",
       "const { spawn } = require('node:child_process');" +
+        "const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });" +
+        "process.stdout.write('GRANDCHILD:' + gc.pid + '\\n');" +
+        "process.stdin.on('data', (d) => process.stdout.write('" +
+        prefix +
+        ":' + d));" +
+        "setInterval(() => {}, 1000);",
+    ],
+    label: prefix,
+  }
+}
+
+function sigintIgnoringGrandchildShell(prefix: string): ShellCommand {
+  return {
+    command: process.execPath,
+    args: [
+      "-e",
+      "process.on('SIGINT', () => {});" +
+        "const { spawn } = require('node:child_process');" +
         "const gc = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });" +
         "process.stdout.write('GRANDCHILD:' + gc.pid + '\\n');" +
         "process.stdin.on('data', (d) => process.stdout.write('" +
@@ -375,5 +394,76 @@ test("shell catalog lists all four shells in order", async () => {
   if (process.platform === "win32") {
     assert.equal(shells.find((entry) => entry.id === "powershell")?.available, true)
     assert.equal(shells.find((entry) => entry.id === "cmd")?.available, true)
+  }
+})
+
+test("interrupt stops a foreground process but the shell stays alive", async () => {
+  const session = new TerminalSession({
+    shells: { powershell: sigintIgnoringGrandchildShell("PS") },
+    cwd: process.cwd(),
+  })
+  try {
+    session.ensure(process.cwd(), "powershell")
+    await waitFor(() => /GRANDCHILD:\d+/.test(session.history()))
+    const pid = grandchildPid(session.history())
+    assert.equal(processAlive(pid), true)
+    assert.equal(session.interrupt(), true)
+    await waitFor(() => !processAlive(pid), 8000)
+    assert.equal(session.running, true)
+    session.write("after\n")
+    await waitFor(() => session.history().includes("PS:after"))
+  } finally {
+    session.dispose()
+  }
+})
+
+test("interrupt on a never-started session returns false", () => {
+  const session = makeSession()
+  assert.equal(session.interrupt(), false)
+})
+
+test("listTerminalCompletions returns files and directories sorted", async () => {
+  const dir = tempProjectDir()
+  try {
+    mkdirSync(join(dir, "z-dir"))
+    mkdirSync(join(dir, "a-dir"))
+    writeFileSync(join(dir, "m.txt"), "m")
+    writeFileSync(join(dir, "b.txt"), "b")
+    mkdirSync(join(dir, "nested"))
+    writeFileSync(join(dir, "nested", "inner.txt"), "inner")
+    mkdirSync(join(dir, "nested", "sub"))
+    const entries = await listTerminalCompletions(dir, "")
+    assert.deepEqual(entries, [
+      { name: "a-dir", isDirectory: true },
+      { name: "nested", isDirectory: true },
+      { name: "z-dir", isDirectory: true },
+      { name: "b.txt", isDirectory: false },
+      { name: "m.txt", isDirectory: false },
+    ])
+    const nested = await listTerminalCompletions(dir, "nested")
+    assert.deepEqual(nested, [
+      { name: "sub", isDirectory: true },
+      { name: "inner.txt", isDirectory: false },
+    ])
+    const parent = await listTerminalCompletions(join(dir, "nested"), "..")
+    assert.deepEqual(parent, entries)
+    assert.deepEqual(await listTerminalCompletions(dir, "does-not-exist-xyz"), [])
+    assert.deepEqual(await listTerminalCompletions(dir, "b.txt"), [])
+  } finally {
+    removeDir(dir)
+  }
+})
+
+test("listTerminalCompletions caps results at 200 entries", async () => {
+  const dir = tempProjectDir()
+  try {
+    for (let index = 0; index < 250; index += 1) {
+      writeFileSync(join(dir, `file${index}.txt`), "")
+    }
+    const entries = await listTerminalCompletions(dir, "")
+    assert.equal(entries.length, 200)
+    assert.ok(entries.every((entry) => !entry.isDirectory))
+  } finally {
+    removeDir(dir)
   }
 })
