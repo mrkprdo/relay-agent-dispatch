@@ -15,6 +15,9 @@ interface SubtaskCardProps {
   now: number
   onTranscript: (sessionID: string, title: string) => void
   defaultReportOpen?: boolean
+  onFollowUp?: (sessionID: string) => void
+  followUpDisabled?: boolean
+  followUpTitle?: string
 }
 
 function iconFor(subtask: Subtask): IconName {
@@ -30,6 +33,9 @@ export function SubtaskCard({
   now,
   onTranscript,
   defaultReportOpen,
+  onFollowUp,
+  followUpDisabled,
+  followUpTitle,
 }: SubtaskCardProps) {
   const tone = statusTone(subtask.status)
   const live = subtask.status === "running"
@@ -120,15 +126,28 @@ export function SubtaskCard({
       ) : null}
 
       {subtask.sessionID ? (
-        <button
-          className="button button--text button--small"
-          onClick={() =>
-            onTranscript(subtask.sessionID!, `Subagent ${subtask.id} · ${subtask.title}`)
-          }
-        >
-          <Icon name="external" size={16} />
-          View transcript
-        </button>
+        <div className="subtask__actions">
+          <button
+            className="button button--text button--small"
+            onClick={() =>
+              onTranscript(subtask.sessionID!, `Subagent ${subtask.id} · ${subtask.title}`)
+            }
+          >
+            <Icon name="external" size={16} />
+            View transcript
+          </button>
+          {onFollowUp ? (
+            <button
+              className="button button--text button--small"
+              onClick={() => onFollowUp(subtask.sessionID!)}
+              disabled={followUpDisabled}
+              title={followUpTitle}
+            >
+              <Icon name="message" size={16} />
+              Follow up
+            </button>
+          ) : null}
+        </div>
       ) : null}
     </article>
   )

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react"
 import type { AttachmentInput as AttachmentInputData, Task } from "../../shared/types"
 import { filesFromClipboard } from "../lib/clipboard-files"
 import { formatTokenCount, statusLabel, statusTone } from "../lib/format"
+import { pickFollowUpSession } from "../lib/followup"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
@@ -10,6 +11,7 @@ interface FollowUpSheetProps {
   open: boolean
   task: Task | null
   verifyEnabled: boolean
+  initialSessionID?: string | null
   onClose: () => void
   onSubmit: (
     sessionID: string,
@@ -29,6 +31,7 @@ export function FollowUpSheet({
   open,
   task,
   verifyEnabled,
+  initialSessionID,
   onClose,
   onSubmit,
 }: FollowUpSheetProps) {
@@ -45,10 +48,7 @@ export function FollowUpSheet({
 
   useEffect(() => {
     if (!open) return
-    const latest = [...targets].sort(
-      (a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0),
-    )[0]
-    setSessionID(latest?.sessionID ?? "")
+    setSessionID(pickFollowUpSession(targets, initialSessionID))
     setText("")
     setQuickShot(false)
     setStagedAttachments([])
@@ -56,7 +56,7 @@ export function FollowUpSheet({
     setSubmitting(false)
     setConfirmWorktree(false)
     setEstimate(null)
-  }, [open, task?.id])
+  }, [open, task?.id, initialSessionID])
 
   useEffect(() => {
     if (!open) return
