@@ -63,7 +63,7 @@ function hasDecl(body: string, prop: string, value: string): boolean {
 }
 
 test("narrow desktop breakpoint stacks the job header", () => {
-  const blocks = mediaBlocks(1260)
+  const blocks = mediaBlocks(1680)
   const header = ruleBodies(blocks, ".job-header")
   assert.ok(
     header.some((body) => hasDecl(body, "flex-direction", "column")),
@@ -91,8 +91,42 @@ test("narrow desktop breakpoint stacks the job header", () => {
   )
 })
 
+test("Electron default 1320px width stacks the job header instead of squeezing the title", () => {
+  const widths = [
+    ...new Set(
+      [...css.matchAll(/@media \(max-width: (\d+)px\)/g)].map((match) => Number(match[1])),
+    ),
+  ]
+  const stackingWidths = widths.filter((width) =>
+    mediaBlocks(width).some((block) => /\.job-header\s*\{[^}]*flex-direction:\s*column/.test(block)),
+  )
+  assert.ok(
+    stackingWidths.some((width) => width >= 1320),
+    `a stacking breakpoint at or above the 1320px Electron default must exist: ${stackingWidths.join(", ")}`,
+  )
+  assert.ok(
+    stackingWidths.every((width) => width < 1920),
+    `stacking must not apply at maximized 1920px widths: ${stackingWidths.join(", ")}`,
+  )
+  const blocks = mediaBlocks(1680)
+  const main = ruleBodies(blocks, ".job-header__main")
+  assert.ok(
+    main.some((body) => hasDecl(body, "flex", "0 1 auto")),
+    "stacked header main must size to its content height",
+  )
+})
+
+test("visual harness sweeps startup, breakpoint and maximized widths", () => {
+  const harness = readFileSync(new URL("../scripts/visual-check.mjs", import.meta.url), "utf8")
+  for (const size of ["920x620", "1240x800", "1320x880", "1680x900", "1681x900", "1920x1080"]) {
+    assert.ok(harness.includes(size), `visual harness must capture ${size}`)
+  }
+  assert.ok(harness.includes(".track-card"), "visual harness must measure the pipeline card")
+  assert.ok(harness.includes("headerActionButtons"), "visual harness must measure every header action")
+})
+
 test("narrow desktop breakpoint bounds the job title", () => {
-  const blocks = mediaBlocks(1260)
+  const blocks = mediaBlocks(1680)
   const titles = ruleBodies(blocks, ".job-header__title")
   assert.ok(
     titles.some(
@@ -114,7 +148,7 @@ test("narrow desktop breakpoint bounds the job title", () => {
 })
 
 test("narrow desktop breakpoint hardens against horizontal overflow", () => {
-  const blocks = mediaBlocks(1260)
+  const blocks = mediaBlocks(1680)
   const metas = ruleBodies(blocks, ".job-header__meta")
   assert.ok(
     metas.some((body) => hasDecl(body, "flex-wrap", "wrap")),
@@ -154,6 +188,19 @@ test("wide desktop header row and mobile breakpoints are unchanged", () => {
   assert.ok(
     header.every((body) => !body.includes("flex-direction")),
     "base header must not set flex-direction",
+  )
+  assert.ok(
+    header.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "base header must wrap actions below the title instead of starving it",
+  )
+  const main = ruleBodies([base], ".job-header__main")
+  assert.ok(
+    main.some((body) => hasDecl(body, "flex", "1 1 340px")),
+    "base header main must keep a 340px flex basis",
+  )
+  assert.ok(
+    main.some((body) => hasDecl(body, "min-width", "min(340px, 100%)")),
+    "base header main must keep a 340px minimum that still fits narrow viewports",
   )
 
   const mobile = mediaBlocks(860)
@@ -332,7 +379,7 @@ test("D6: 1100px block only refines the title and dead fab rules are removed", (
   ]) {
     assert.ok(
       blocks1100.every((block) => !block.includes(selector)),
-      `1100px block must not duplicate the 1260px ${selector} rules`,
+      `1100px block must not duplicate the 1680px ${selector} rules`,
     )
   }
   const mobile = mediaBlocks(860)
@@ -393,8 +440,8 @@ test("D8: maximized detail content is capped and centered and the empty state st
   )
 })
 
-test("D9: delete icon-button aligns right when header actions wrap at 1260px and resets at 560px", () => {
-  const narrow = mediaBlocks(1260)
+test("D9: delete icon-button aligns right when header actions wrap at 1680px and resets at 560px", () => {
+  const narrow = mediaBlocks(1680)
   const narrowButton = ruleBodies(narrow, ".job-header__actions .icon-button")
   assert.ok(
     narrowButton.some((body) => hasDecl(body, "margin-left", "auto")),

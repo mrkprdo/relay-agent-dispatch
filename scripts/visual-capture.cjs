@@ -76,6 +76,17 @@ function collectMetrics() {
   overflowElements.sort(
     (a, b) => b.rightExcess + b.leftExcess - (a.rightExcess + a.leftExcess),
   )
+  const actionsElement = document.querySelector(".job-header__actions")
+  const headerActionButtons = actionsElement
+    ? [...actionsElement.querySelectorAll("button")].map((button) => ({
+        text: (button.getAttribute("aria-label") || button.textContent || "")
+          .trim()
+          .replace(/\s+/g, " "),
+        rect: rectOf(button),
+      }))
+    : []
+  const titleElement = document.querySelector(".job-header__title")
+  const titleStyle = titleElement ? window.getComputedStyle(titleElement) : null
   const appElement = document.querySelector(".app")
   return {
     viewport: {
@@ -98,12 +109,21 @@ function collectMetrics() {
       ".detail",
       ".detail__scroll",
       ".job-header",
+      ".job-header__main",
+      ".job-header__title",
+      ".job-header__meta",
+      ".job-header__chips",
+      ".job-header__actions",
+      ".context-strip",
+      ".track-card",
       ".fab",
       ".toasts",
       ".sheet",
       ".terminal-bar",
       ".terminal-dock",
     ]),
+    headerActionButtons,
+    titleLineHeightPx: titleStyle ? round(parseFloat(titleStyle.lineHeight) || 0) : null,
     overflowElementCount: overflowElements.length,
     unfilteredOverflowCount: unfilteredCount,
     overflowElements: overflowElements.slice(0, 50),
