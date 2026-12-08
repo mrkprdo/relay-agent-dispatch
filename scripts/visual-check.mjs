@@ -24,6 +24,7 @@ const SIZES = [
   { label: "390x844", width: 390, height: 844 },
   { label: "920x620", width: 920, height: 620 },
   { label: "1240x800", width: 1240, height: 800 },
+  { label: "1320x880", width: 1320, height: 880 },
   { label: "1920x1080", width: 1920, height: 1080 },
 ]
 
@@ -444,6 +445,12 @@ function seedStateFile(dataDir) {
   writeFileSync(join(dataDir, "state.json"), `${JSON.stringify(state, null, 2)}\n`)
 }
 
+const HEADER_MIN_WIDTH_PX = 300
+const TITLE_MAX_LINES = 10
+const META_MAX_HEIGHT_PX = 24
+const CONTEXT_STRIP_MAX_GAP_PX = 64
+const PIPELINE_MAX_GAP_PX = 200
+
 function verdictFor(capture) {
   const metrics = JSON.parse(readFileSync(capture.metrics, "utf8"))
   const pageOverflow = metrics.pageHorizontalOverflow === true
@@ -451,12 +458,92 @@ function verdictFor(capture) {
     typeof metrics.unfilteredOverflowCount === "number"
       ? metrics.unfilteredOverflowCount
       : (metrics.overflowElements ?? []).filter((entry) => !entry.hasOverflowAncestor).length
+  const headerMain = metrics.rects?.[".job-header__main"] ?? null
+  const headerTitle = metrics.rects?.[".job-header__title"] ?? null
+  const headerActions = metrics.rects?.[".job-header__actions"] ?? null
+  const populatedDesktop =
+    capture.name.startsWith("populated-") && metrics.viewport.innerWidth >= 920
+  const headerSqueezed =
+    populatedDesktop &&
+    (!headerMain ||
+      !headerTitle ||
+      headerMain.width < HEADER_MIN_WIDTH_PX ||
+      headerTitle.width < HEADER_MIN_WIDTH_PX)
+  const header = metrics.rects?.[".job-header"] ?? null
+  const headerMeta = metrics.rects?.[".job-header__meta"] ?? null
+  const detailScroll = metrics.rects?.[".detail__scroll"] ?? null
+  const contextStrip = metrics.rects?.[".context-strip"] ?? null
+  const pipelineCard = metrics.rects?.[".track-card"] ?? null
+  const actionButtons = metrics.headerActionButtons ?? []
+  const titleLineHeightPx = metrics.titleLineHeightPx ?? null
+  const titleLines =
+    headerTitle && titleLineHeightPx ? headerTitle.height / titleLineHeightPx : null
+  const contextStripGap =
+    header && contextStrip ? contextStrip.top - header.bottom : null
+  const pipelineGap = header && pipelineCard ? pipelineCard.top - header.bottom : null
+  const headerIssues = []
+  if (headerSqueezed) {
+    headerIssues.push(
+      `squeezed job header: main width ${headerMain?.width ?? "missing"}, title width ${headerTitle?.width ?? "missing"} (minimum ${HEADER_MIN_WIDTH_PX}px)`,
+    )
+  }
+  if (populatedDesktop) {
+    if (!actionButtons.length) {
+      headerIssues.push("no header action buttons found")
+    }
+    for (const button of actionButtons) {
+      const label = button.text || "(unlabeled)"
+      if (!button.rect || button.rect.width <= 0 || button.rect.height <= 0) {
+        headerIssues.push(`header action "${label}" has no visible rect`)
+      } else if (
+        button.rect.right > metrics.viewport.innerWidth + 1 ||
+        (detailScroll && button.rect.right > detailScroll.right + 1) ||
+        (detailScroll && button.rect.left < detailScroll.left - 1)
+      ) {
+        headerIssues.push(
+          `header action "${label}" is clipped horizontally: rect=${JSON.stringify(button.rect)} detailScrollRight=${detailScroll?.right ?? "n/a"}`,
+        )
+      }
+    }
+    if (titleLines !== null && titleLines > TITLE_MAX_LINES) {
+      headerIssues.push(
+        `job title wraps onto ~${Math.round(titleLines)} lines (maximum ${TITLE_MAX_LINES})`,
+      )
+    }
+    if (!headerMeta || headerMeta.height > META_MAX_HEIGHT_PX) {
+      headerIssues.push(
+        `job meta is squeezed or missing: height ${headerMeta?.height ?? "missing"} (maximum ${META_MAX_HEIGHT_PX}px)`,
+      )
+    }
+    if (contextStripGap === null || contextStripGap < 0 || contextStripGap > CONTEXT_STRIP_MAX_GAP_PX) {
+      headerIssues.push(
+        `context strip is not immediately below the header: gap ${contextStripGap ?? "missing"}px (maximum ${CONTEXT_STRIP_MAX_GAP_PX}px)`,
+      )
+    }
+    if (pipelineGap === null || pipelineGap < 0 || pipelineGap > PIPELINE_MAX_GAP_PX) {
+      headerIssues.push(
+        `pipeline card is pushed too far below the header: gap ${pipelineGap ?? "missing"}px (maximum ${PIPELINE_MAX_GAP_PX}px)`,
+      )
+    }
+  }
   return {
     capture,
     metrics,
     pageOverflow,
     unfiltered,
-    failed: pageOverflow || unfiltered > 0,
+    headerMain,
+    headerTitle,
+    headerActions,
+    headerMeta,
+    contextStrip,
+    pipelineCard,
+    actionButtons,
+    titleLines,
+    contextStripGap,
+    pipelineGap,
+    headerSqueezed,
+    headerIssues,
+    failed: pageOverflow || unfiltered > 0 || headerSqueezed || headerIssues.length > 0,
   }
 }
 
@@ -502,6 +589,8 @@ try {
       width: size.width,
       height: size.height,
     })),
+    { name: "populated-1680x900", path: "/", width: 1680, height: 900 },
+    { name: "populated-1681x900", path: "/", width: 1681, height: 900 },
     { name: "populated-settings-390x844", path: "/?sheet=settings", width: 390, height: 844 },
     { name: "populated-settings-1240x800", path: "/?sheet=settings", width: 1240, height: 800 },
   ])
@@ -519,8 +608,14 @@ try {
     console.log(
       `[visual-check] ${status} ${capture.name}: viewport=${m.viewport.innerWidth}x${m.viewport.innerHeight} (requested ${m.requestedWidth}x${m.requestedHeight}) ` +
         `scrollWidth=${m.viewport.scrollWidth} clientWidth=${m.viewport.clientWidth} ` +
-        `overflowElements=${m.overflowElementCount} unfiltered=${verdict.unfiltered} png=${capture.png}`,
+        `overflowElements=${m.overflowElementCount} unfiltered=${verdict.unfiltered} ` +
+        `headerMain=${verdict.headerMain?.width ?? "n/a"} headerTitle=${verdict.headerTitle?.width ?? "n/a"} headerActions=${verdict.headerActions?.width ?? "n/a"} ` +
+        `metaH=${verdict.headerMeta?.height ?? "n/a"} titleLines=${verdict.titleLines === null ? "n/a" : verdict.titleLines.toFixed(1)} ` +
+        `actions=${verdict.actionButtons.length} contextGap=${verdict.contextStripGap ?? "n/a"} pipelineGap=${verdict.pipelineGap ?? "n/a"} png=${capture.png}`,
     )
+    for (const issue of verdict.headerIssues) {
+      console.log(`[visual-check]   ${issue}`)
+    }
     if (verdict.failed) {
       for (const entry of (m.overflowElements ?? []).filter((item) => !item.hasOverflowAncestor).slice(0, 10)) {
         console.log(`[visual-check]   unfiltered ${entry.tag} rect=${JSON.stringify(entry.rect)} rightExcess=${entry.rightExcess} leftExcess=${entry.leftExcess}`)
@@ -528,10 +623,10 @@ try {
     }
   }
   if (failures > 0) {
-    console.error(`[visual-check] ${failures} capture(s) show unfiltered horizontal overflow`)
+    console.error(`[visual-check] ${failures} capture(s) fail the overflow or squeezed-header check`)
     exitCode = 1
   } else {
-    console.log("[visual-check] all captures pass the horizontal-overflow check")
+    console.log("[visual-check] all captures pass the overflow and squeezed-header checks")
   }
 } catch (error) {
   exitCode = 1

@@ -1059,6 +1059,7 @@ button.runner__now:hover {
 
 .job-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 24px;
@@ -1066,8 +1067,8 @@ button.runner__now:hover {
 }
 
 .job-header__main {
-  min-width: 0;
-  flex: 1 1 0;
+  min-width: min(340px, 100%);
+  flex: 1 1 340px;
 }
 
 .job-header__meta {
@@ -4916,7 +4917,7 @@ button.runner__now:hover {
 
 /* ---------- Adaptive ---------- */
 
-@media (max-width: 1260px) {
+@media (max-width: 1680px) {
   .layout {
     grid-template-columns: minmax(310px, 340px) minmax(0, 1fr);
   }
@@ -4929,6 +4930,7 @@ button.runner__now:hover {
   .job-header__main {
     width: 100%;
     min-width: 0;
+    flex: 0 1 auto;
   }
 
   .job-header__title {
