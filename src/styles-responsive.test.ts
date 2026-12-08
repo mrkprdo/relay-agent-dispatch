@@ -721,6 +721,78 @@ test("860px and 560px context strip wraps full-width yet stays right-aligned and
   )
 })
 
+test("queue job cards are fixed height with a one-line ellipsis title and nowrap meta", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const cards = ruleBodies([base], ".job-card")
+  assert.ok(
+    cards.some((body) => hasDecl(body, "height", "78px")),
+    "base job card must be fixed at 78px",
+  )
+  assert.ok(
+    cards.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "base job card must not shrink in the scrolling queue list",
+  )
+  const titles = ruleBodies([base], ".job-card__title")
+  assert.ok(
+    titles.some((body) => hasDecl(body, "white-space", "nowrap")),
+    "job card title must stay on one line at rest",
+  )
+  assert.ok(
+    titles.some((body) => hasDecl(body, "text-overflow", "ellipsis")),
+    "job card title must ellipsize at rest",
+  )
+  assert.ok(
+    titles.every((body) => !hasDecl(body, "-webkit-line-clamp", "2")),
+    "job card title must not keep the two-line clamp",
+  )
+  const metas = ruleBodies([base], ".job-card__meta")
+  assert.ok(
+    metas.some((body) => hasDecl(body, "flex-wrap", "nowrap")),
+    "job card meta must stay on one line",
+  )
+})
+
+test("hovered or focused queue job cards expand to the full wrapped title", () => {
+  const hoveredCards = ruleBodies([css], ".job-card:hover")
+  assert.ok(
+    hoveredCards.some((body) => hasDecl(body, "height", "auto")),
+    "hovered job card must grow to fit the full title",
+  )
+  const hoveredTitles = ruleBodies([css], ".job-card:hover .job-card__title")
+  assert.ok(
+    hoveredTitles.some((body) => hasDecl(body, "white-space", "normal")),
+    "hovered job card title must wrap",
+  )
+  assert.ok(
+    hoveredTitles.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+    "hovered job card title must break long no-space tokens",
+  )
+  const focusedTitles = ruleBodies([css], ".job-card:focus-within .job-card__title")
+  assert.ok(
+    focusedTitles.some((body) => hasDecl(body, "white-space", "normal")),
+    "focused job card title must wrap",
+  )
+  assert.ok(
+    focusedTitles.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+    "focused job card title must break long no-space tokens",
+  )
+  const focusedCards = ruleBodies([css], ".job-card:focus-within")
+  assert.ok(
+    focusedCards.some((body) => hasDecl(body, "height", "auto")),
+    "focused job card must grow to fit the full title",
+  )
+})
+
+test("small-screen queue job cards keep a fixed height for their smaller padding", () => {
+  const small = mediaBlocks(560)
+  const cards = ruleBodies(small, ".job-card")
+  assert.ok(
+    cards.some((body) => hasDecl(body, "height", "74px")),
+    "560px job card must be fixed at 74px",
+  )
+})
+
 test("D9: delete icon-button aligns right when header actions wrap at 1680px and resets at 560px", () => {
   const narrow = mediaBlocks(1680)
   const narrowButton = ruleBodies(narrow, ".job-header__actions .icon-button")
