@@ -1198,8 +1198,14 @@ button.runner__now:hover {
 .context-strip {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin-left: auto;
+  justify-content: flex-end;
   gap: 9px;
-  padding: 10px 14px;
+  padding: 4px 6px 4px 12px;
   border-radius: var(--md-sys-shape-corner-large);
   background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface-variant);
@@ -1208,15 +1214,22 @@ button.runner__now:hover {
 }
 
 .context-strip > svg {
+  flex: 0 0 auto;
   color: var(--md-sys-color-primary);
 }
 
+.context-strip .button {
+  flex: 0 0 auto;
+}
+
 .context-strip__text {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
 .context-strip__error {
+  min-width: 0;
+  overflow-wrap: anywhere;
   color: var(--md-sys-color-error);
   font-weight: 600;
 }
@@ -5160,6 +5173,25 @@ button.runner__now:hover {
     top: 8px;
   }
 
+  .context-strip {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: flex-end;
+  }
+
+  .context-strip__text {
+    min-width: 0;
+  }
+
+  .context-strip__error {
+    flex-basis: 100%;
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
   .job-grid__side {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -5311,7 +5343,27 @@ button.runner__now:hover {
   }
 
   .context-strip {
+    flex: 1 1 100%;
     flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    justify-content: flex-end;
+  }
+
+  .context-strip__text {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  .context-strip__error {
+    flex-basis: 100%;
+    min-width: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+
+  .context-strip .button {
+    flex: 0 0 auto;
   }
 
   .subtask__head {

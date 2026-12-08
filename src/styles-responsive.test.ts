@@ -562,6 +562,165 @@ test("TaskDetail renders exactly one job actions bar after the job header", () =
   )
 })
 
+test("context strip sits next to the harness transcript chip inside the job header", () => {
+  const source = readFileSync(new URL("./components/TaskDetail.tsx", import.meta.url), "utf8")
+  assert.equal(
+    (source.match(/className="context-strip"/g) ?? []).length,
+    1,
+    "exactly one context strip must exist in TaskDetail",
+  )
+  assert.equal(
+    (source.match(/onClick=\{onRescan\}/g) ?? []).length,
+    1,
+    "exactly one Rescan button must exist in TaskDetail",
+  )
+  const headerOpen = source.indexOf('<header className="job-header">')
+  const headerClose = source.indexOf("</header>", headerOpen)
+  const harnessIndex = source.indexOf("Harness transcript")
+  const contextIndex = source.indexOf('className="context-strip"')
+  const actionsIndex = source.indexOf("job-header__actions job-actions")
+  assert.ok(headerOpen !== -1 && headerClose !== -1, "job header must exist")
+  assert.ok(harnessIndex !== -1, "harness transcript chip must exist")
+  assert.ok(contextIndex !== -1, "context strip must exist")
+  assert.ok(actionsIndex !== -1, "job actions must exist")
+  assert.ok(harnessIndex < contextIndex, "context strip must follow the harness transcript chip")
+  assert.ok(contextIndex < headerClose, "context strip must stay inside the job header")
+  assert.ok(contextIndex < actionsIndex, "context strip must not sit below the job actions bar")
+})
+
+test("base context strip right-aligns beside the header chips and can shrink", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const strip = ruleBodies([base], ".context-strip")
+  assert.ok(
+    strip.some((body) => hasDecl(body, "margin-left", "auto")),
+    "base context strip must right-align via margin-left auto",
+  )
+  assert.ok(
+    strip.some((body) => hasDecl(body, "min-width", "0")),
+    "base context strip must be allowed to shrink",
+  )
+  assert.ok(
+    strip.some((body) => hasDecl(body, "max-width", "100%")),
+    "base context strip must not exceed the chips row",
+  )
+  assert.ok(
+    strip.some((body) => hasDecl(body, "justify-content", "flex-end")),
+    "base context strip content must hug the right edge",
+  )
+  assert.ok(
+    strip.some((body) => hasDecl(body, "flex", "0 1 auto")),
+    "base context strip must size to its content while staying shrinkable",
+  )
+  assert.ok(
+    strip.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "context strip icon and Rescan button must not be squished",
+  )
+
+  const text = ruleBodies([base], ".context-strip__text")
+  assert.ok(
+    text.some((body) => hasDecl(body, "flex", "0 1 auto")),
+    "context strip text must hug its content and shrink when needed",
+  )
+  assert.ok(
+    text.some((body) => hasDecl(body, "min-width", "0")),
+    "context strip text must be allowed to shrink below its content",
+  )
+
+  const error = ruleBodies([base], ".context-strip__error")
+  assert.ok(
+    error.some((body) => hasDecl(body, "min-width", "0")),
+    "context strip error must be allowed to shrink",
+  )
+  assert.ok(
+    error.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+    "context strip error must wrap long project errors instead of overflowing",
+  )
+})
+
+test("860px and 560px context strip wraps full-width yet stays right-aligned and visible", () => {
+  const mobile = mediaBlocks(860)
+  const mobileStrip = ruleBodies(mobile, ".context-strip")
+  assert.ok(
+    mobileStrip.some((body) => hasDecl(body, "flex", "1 1 100%")),
+    "860px context strip must drop to its own full-width line below the chips",
+  )
+  assert.ok(
+    mobileStrip.some((body) => hasDecl(body, "justify-content", "flex-end")),
+    "860px context strip must stay right-aligned on its own line",
+  )
+  assert.ok(
+    mobileStrip.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "860px context strip must wrap its error below the text",
+  )
+  assert.ok(
+    mobileStrip.every((body) => !hasDecl(body, "display", "none")),
+    "860px context strip must never be hidden",
+  )
+  const mobileError = ruleBodies(mobile, ".context-strip__error")
+  assert.ok(
+    mobileError.some((body) => hasDecl(body, "flex-basis", "100%")),
+    "860px context strip error must take its own line",
+  )
+  assert.ok(
+    mobileError.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+    "860px context strip error must wrap long text",
+  )
+
+  const small = mediaBlocks(560)
+  const smallStrip = ruleBodies(small, ".context-strip")
+  assert.ok(
+    smallStrip.some((body) => hasDecl(body, "flex", "1 1 100%")),
+    "560px context strip must take the full width of its own line",
+  )
+  assert.ok(
+    smallStrip.some((body) => hasDecl(body, "justify-content", "flex-end")),
+    "560px context strip must stay right-aligned",
+  )
+  assert.ok(
+    smallStrip.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "560px context strip must wrap instead of overflowing",
+  )
+  assert.ok(
+    smallStrip.some((body) => hasDecl(body, "max-width", "100%")),
+    "560px context strip must stay within the viewport",
+  )
+  assert.ok(
+    smallStrip.every((body) => !hasDecl(body, "display", "none")),
+    "560px context strip must never be hidden",
+  )
+
+  const smallText = ruleBodies(small, ".context-strip__text")
+  assert.ok(
+    smallText.some((body) => hasDecl(body, "flex", "1 1 auto")),
+    "560px context strip text must shrink and wrap within the strip",
+  )
+  assert.ok(
+    smallText.some((body) => hasDecl(body, "min-width", "0")),
+    "560px context strip text must be allowed to shrink",
+  )
+
+  const smallError = ruleBodies(small, ".context-strip__error")
+  assert.ok(
+    smallError.some((body) => hasDecl(body, "flex-basis", "100%")),
+    "560px context strip error must take its own line",
+  )
+  assert.ok(
+    smallError.some((body) => hasDecl(body, "text-align", "right")),
+    "560px context strip error must stay right-aligned on its own line",
+  )
+  assert.ok(
+    smallError.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+    "560px context strip error must wrap long text",
+  )
+
+  const smallButtons = ruleBodies(small, ".context-strip .button")
+  assert.ok(
+    smallButtons.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "560px Rescan button must keep its natural width and stay visible",
+  )
+})
+
 test("D9: delete icon-button aligns right when header actions wrap at 1680px and resets at 560px", () => {
   const narrow = mediaBlocks(1680)
   const narrowButton = ruleBodies(narrow, ".job-header__actions .icon-button")

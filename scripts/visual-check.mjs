@@ -449,7 +449,7 @@ function seedStateFile(dataDir) {
 const HEADER_MIN_WIDTH_PX = 300
 const TITLE_MAX_LINES = 10
 const META_MAX_HEIGHT_PX = 24
-const CONTEXT_STRIP_MAX_GAP_PX = 64
+const CONTEXT_STRIP_EDGE_TOLERANCE_PX = 4
 const PIPELINE_MAX_GAP_PX = 200
 const STICKY_TOP_OFFSET_PX = 12
 const STICKY_TOP_TOLERANCE_PX = 2
@@ -482,6 +482,7 @@ function verdictFor(capture) {
   const header = metrics.rects?.[".job-header"] ?? null
   const headerMeta = metrics.rects?.[".job-header__meta"] ?? null
   const detailScroll = metrics.rects?.[".detail__scroll"] ?? null
+  const headerChips = metrics.rects?.[".job-header__chips"] ?? null
   const contextStrip = metrics.rects?.[".context-strip"] ?? null
   const pipelineCard = metrics.rects?.[".track-card"] ?? null
   const actionButtons = metrics.headerActionButtons ?? []
@@ -489,8 +490,9 @@ function verdictFor(capture) {
   const titleLines =
     headerTitle && titleLineHeightPx ? headerTitle.height / titleLineHeightPx : null
   const gapAnchor = jobActions ?? headerActions
-  const contextStripGap =
-    gapAnchor && contextStrip ? contextStrip.top - gapAnchor.bottom : null
+  const contextEdgeAnchor = headerChips ?? headerMain ?? header
+  const contextStripRightDelta =
+    contextEdgeAnchor && contextStrip ? Math.abs(contextStrip.right - contextEdgeAnchor.right) : null
   const pipelineGap = gapAnchor && pipelineCard ? pipelineCard.top - gapAnchor.bottom : null
   const stickyDelta =
     isScrolled && jobActions && detail
@@ -577,10 +579,25 @@ function verdictFor(capture) {
       )
     }
     if (!isScrolled) {
-      if (contextStripGap === null || contextStripGap < 0 || contextStripGap > CONTEXT_STRIP_MAX_GAP_PX) {
-        headerIssues.push(
-          `context strip is not immediately below the job actions bar: gap ${contextStripGap ?? "missing"}px (maximum ${CONTEXT_STRIP_MAX_GAP_PX}px)`,
-        )
+      if (!contextStrip || contextStrip.width <= 0 || contextStrip.height <= 0) {
+        headerIssues.push("context strip is missing from the job header chips row")
+      } else {
+        if (
+          contextStripRightDelta === null ||
+          contextStripRightDelta > CONTEXT_STRIP_EDGE_TOLERANCE_PX
+        ) {
+          headerIssues.push(
+            `context strip right edge does not align with the job header chips row: delta ${contextStripRightDelta ?? "missing"}px (maximum ${CONTEXT_STRIP_EDGE_TOLERANCE_PX}px)`,
+          )
+        }
+        const contextInsideHeader =
+          !header || contextStrip.bottom <= header.bottom + CONTEXT_STRIP_EDGE_TOLERANCE_PX
+        const contextAboveJobActions = !jobActions || contextStrip.top < jobActions.top
+        if (!contextInsideHeader || !contextAboveJobActions) {
+          headerIssues.push(
+            `context strip is not inside the job header above the job actions bar: contextStrip=${JSON.stringify(contextStrip)} header=${JSON.stringify(header)} jobActions=${JSON.stringify(jobActions)}`,
+          )
+        }
       }
       if (pipelineGap === null || pipelineGap < 0 || pipelineGap > PIPELINE_MAX_GAP_PX) {
         headerIssues.push(
@@ -621,7 +638,7 @@ function verdictFor(capture) {
     pipelineCard,
     actionButtons,
     titleLines,
-    contextStripGap,
+    contextStripRightDelta,
     pipelineGap,
     headerSqueezed,
     headerIssues,
@@ -694,7 +711,7 @@ try {
         `overflowElements=${m.overflowElementCount} unfiltered=${verdict.unfiltered} ` +
         `headerMain=${verdict.headerMain?.width ?? "n/a"} headerTitle=${verdict.headerTitle?.width ?? "n/a"} headerActions=${verdict.headerActions?.width ?? "n/a"} jobActions=${verdict.jobActions?.width ?? "n/a"} jobActionsTop=${verdict.jobActions?.top ?? "n/a"} detailTop=${verdict.detail?.top ?? "n/a"} stickyDelta=${verdict.stickyDelta ?? "n/a"} ` +
         `metaH=${verdict.headerMeta?.height ?? "n/a"} titleLines=${verdict.titleLines === null ? "n/a" : verdict.titleLines.toFixed(1)} ` +
-        `actions=${verdict.actionButtons.length} contextGap=${verdict.contextStripGap ?? "n/a"} pipelineGap=${verdict.pipelineGap ?? "n/a"} png=${capture.png}`,
+        `actions=${verdict.actionButtons.length} contextRightDelta=${verdict.contextStripRightDelta ?? "n/a"} pipelineGap=${verdict.pipelineGap ?? "n/a"} png=${capture.png}`,
     )
     for (const issue of verdict.headerIssues) {
       console.log(`[visual-check]   ${issue}`)

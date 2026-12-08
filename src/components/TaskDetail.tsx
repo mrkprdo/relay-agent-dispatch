@@ -307,6 +307,28 @@ export function TaskDetail({
                   <Icon name="external" size={14} />
                 </button>
               ) : null}
+              <div className="context-strip">
+                <Icon name="scan" size={18} />
+                <span className="context-strip__text">
+                  {cached
+                    ? `Repository context cached ${formatRelative(cached.scannedAt, now)}`
+                    : state.project?.scanning
+                      ? "Scanning repository context…"
+                      : "Repository context not scanned yet"}
+                </span>
+                {state.project?.error ? (
+                  <span className="context-strip__error">{state.project.error}</span>
+                ) : null}
+                <button
+                  className="button button--text button--small"
+                  onClick={onRescan}
+                  disabled={!state.settings.projectPath || activeJobs > 0 || state.project?.scanning}
+                  title={state.settings.projectPath ? "Rescan the repository" : "Choose a project first"}
+                >
+                  <Icon name="retry" size={16} />
+                  Rescan
+                </button>
+              </div>
             </div>
           </div>
         </header>
@@ -426,29 +448,6 @@ export function TaskDetail({
             {transcriptError}
           </div>
         ) : null}
-
-        <div className="context-strip">
-          <Icon name="scan" size={18} />
-          <span className="context-strip__text">
-            {cached
-              ? `Repository context cached ${formatRelative(cached.scannedAt, now)}`
-              : state.project?.scanning
-                ? "Scanning repository context…"
-                : "Repository context not scanned yet"}
-          </span>
-          {state.project?.error ? (
-            <span className="context-strip__error">{state.project.error}</span>
-          ) : null}
-          <button
-            className="button button--text button--small"
-            onClick={onRescan}
-            disabled={!state.settings.projectPath || activeJobs > 0 || state.project?.scanning}
-            title={state.settings.projectPath ? "Rescan the repository" : "Choose a project first"}
-          >
-            <Icon name="retry" size={16} />
-            Rescan
-          </button>
-        </div>
 
         <Track task={task} verifyEnabled={state.settings.verify} now={now} />
 
