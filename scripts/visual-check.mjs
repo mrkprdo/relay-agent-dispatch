@@ -180,6 +180,7 @@ function makeCaptures(baseUrl, specs) {
     height: spec.height,
     png: join(outDir, `${spec.name}.png`),
     metrics: join(outDir, `${spec.name}.json`),
+    ...(spec.scroll !== undefined ? { scroll: spec.scroll } : {}),
   }))
 }
 
@@ -450,6 +451,8 @@ const TITLE_MAX_LINES = 10
 const META_MAX_HEIGHT_PX = 24
 const CONTEXT_STRIP_MAX_GAP_PX = 64
 const PIPELINE_MAX_GAP_PX = 200
+const STICKY_TOP_OFFSET_PX = 12
+const STICKY_TOP_TOLERANCE_PX = 2
 
 function verdictFor(capture) {
   const metrics = JSON.parse(readFileSync(capture.metrics, "utf8"))
@@ -461,8 +464,15 @@ function verdictFor(capture) {
   const headerMain = metrics.rects?.[".job-header__main"] ?? null
   const headerTitle = metrics.rects?.[".job-header__title"] ?? null
   const headerActions = metrics.rects?.[".job-header__actions"] ?? null
-  const populatedDesktop =
-    capture.name.startsWith("populated-") && metrics.viewport.innerWidth >= 920
+  const jobActions = metrics.rects?.[".job-actions"] ?? headerActions
+  const detail = metrics.rects?.[".detail"] ?? null
+  const isScrolled =
+    (capture.scroll !== undefined && capture.scroll !== null && capture.scroll !== false) ||
+    (metrics.scroll !== undefined && metrics.scroll !== null && metrics.scroll !== false) ||
+    capture.name.includes("scrolled")
+  const isNarrowSwipeable = metrics.viewport.innerWidth <= 860
+  const populated = capture.name.startsWith("populated-")
+  const populatedDesktop = populated && metrics.viewport.innerWidth >= 920
   const headerSqueezed =
     populatedDesktop &&
     (!headerMain ||
@@ -478,9 +488,14 @@ function verdictFor(capture) {
   const titleLineHeightPx = metrics.titleLineHeightPx ?? null
   const titleLines =
     headerTitle && titleLineHeightPx ? headerTitle.height / titleLineHeightPx : null
+  const gapAnchor = jobActions ?? headerActions
   const contextStripGap =
-    header && contextStrip ? contextStrip.top - header.bottom : null
-  const pipelineGap = header && pipelineCard ? pipelineCard.top - header.bottom : null
+    gapAnchor && contextStrip ? contextStrip.top - gapAnchor.bottom : null
+  const pipelineGap = gapAnchor && pipelineCard ? pipelineCard.top - gapAnchor.bottom : null
+  const stickyDelta =
+    isScrolled && jobActions && detail
+      ? Math.abs(jobActions.top - (detail.top + STICKY_TOP_OFFSET_PX))
+      : null
   const headerIssues = []
   if (headerSqueezed) {
     headerIssues.push(
@@ -491,18 +506,64 @@ function verdictFor(capture) {
     if (!actionButtons.length) {
       headerIssues.push("no header action buttons found")
     }
-    for (const button of actionButtons) {
-      const label = button.text || "(unlabeled)"
-      if (!button.rect || button.rect.width <= 0 || button.rect.height <= 0) {
-        headerIssues.push(`header action "${label}" has no visible rect`)
+    if (isScrolled) {
+      if (!jobActions || jobActions.width <= 0 || jobActions.height <= 0) {
+        headerIssues.push("scrolled capture has no visible .job-actions bar")
+      } else if (!detail) {
+        headerIssues.push("scrolled capture has no .detail rect to compare the sticky bar against")
+      } else if (stickyDelta === null || stickyDelta > STICKY_TOP_TOLERANCE_PX) {
+        headerIssues.push(
+          `job actions bar is not stuck at detail top + ${STICKY_TOP_OFFSET_PX}px after scrolling: top=${jobActions.top} detailTop=${detail.top} expected=${detail.top + STICKY_TOP_OFFSET_PX} delta=${stickyDelta ?? "missing"}px (tolerance ${STICKY_TOP_TOLERANCE_PX}px)`,
+        )
+      }
+      for (const button of actionButtons) {
+        const label = button.text || "(unlabeled)"
+        if (!button.rect || button.rect.width <= 0 || button.rect.height <= 0) {
+          headerIssues.push(`header action "${label}" has no visible rect`)
+        } else if (
+          button.rect.left < -1 ||
+          button.rect.right > metrics.viewport.innerWidth + 1 ||
+          button.rect.top < -1 ||
+          button.rect.bottom > metrics.viewport.innerHeight + 1 ||
+          (detail && button.rect.left < detail.left - 1) ||
+          (detail && button.rect.right > detail.right + 1) ||
+          (detail && button.rect.top < detail.top - 1) ||
+          (detail && button.rect.bottom > detail.bottom + 1)
+        ) {
+          headerIssues.push(
+            `header action "${label}" is not fully inside the viewport and detail after scrolling: rect=${JSON.stringify(button.rect)} viewport=${metrics.viewport.innerWidth}x${metrics.viewport.innerHeight} detail=${JSON.stringify(detail)}`,
+          )
+        }
+      }
+    } else if (isNarrowSwipeable) {
+      const bar = jobActions ?? headerActions
+      if (!bar || bar.width <= 0 || bar.height <= 0) {
+        headerIssues.push("job actions bar has no visible rect")
       } else if (
-        button.rect.right > metrics.viewport.innerWidth + 1 ||
-        (detailScroll && button.rect.right > detailScroll.right + 1) ||
-        (detailScroll && button.rect.left < detailScroll.left - 1)
+        bar.right > metrics.viewport.innerWidth + 1 ||
+        (detail && bar.right > detail.right + 1) ||
+        (detail && bar.left < detail.left - 1) ||
+        (detailScroll && bar.right > detailScroll.right + 1) ||
+        (detailScroll && bar.left < detailScroll.left - 1)
       ) {
         headerIssues.push(
-          `header action "${label}" is clipped horizontally: rect=${JSON.stringify(button.rect)} detailScrollRight=${detailScroll?.right ?? "n/a"}`,
+          `job actions bar is clipped horizontally: rect=${JSON.stringify(bar)} detailScrollRight=${detailScroll?.right ?? "n/a"}`,
         )
+      }
+    } else {
+      for (const button of actionButtons) {
+        const label = button.text || "(unlabeled)"
+        if (!button.rect || button.rect.width <= 0 || button.rect.height <= 0) {
+          headerIssues.push(`header action "${label}" has no visible rect`)
+        } else if (
+          button.rect.right > metrics.viewport.innerWidth + 1 ||
+          (detailScroll && button.rect.right > detailScroll.right + 1) ||
+          (detailScroll && button.rect.left < detailScroll.left - 1)
+        ) {
+          headerIssues.push(
+            `header action "${label}" is clipped horizontally: rect=${JSON.stringify(button.rect)} detailScrollRight=${detailScroll?.right ?? "n/a"}`,
+          )
+        }
       }
     }
     if (titleLines !== null && titleLines > TITLE_MAX_LINES) {
@@ -515,14 +576,31 @@ function verdictFor(capture) {
         `job meta is squeezed or missing: height ${headerMeta?.height ?? "missing"} (maximum ${META_MAX_HEIGHT_PX}px)`,
       )
     }
-    if (contextStripGap === null || contextStripGap < 0 || contextStripGap > CONTEXT_STRIP_MAX_GAP_PX) {
-      headerIssues.push(
-        `context strip is not immediately below the header: gap ${contextStripGap ?? "missing"}px (maximum ${CONTEXT_STRIP_MAX_GAP_PX}px)`,
-      )
+    if (!isScrolled) {
+      if (contextStripGap === null || contextStripGap < 0 || contextStripGap > CONTEXT_STRIP_MAX_GAP_PX) {
+        headerIssues.push(
+          `context strip is not immediately below the job actions bar: gap ${contextStripGap ?? "missing"}px (maximum ${CONTEXT_STRIP_MAX_GAP_PX}px)`,
+        )
+      }
+      if (pipelineGap === null || pipelineGap < 0 || pipelineGap > PIPELINE_MAX_GAP_PX) {
+        headerIssues.push(
+          `pipeline card is pushed too far below the job actions bar: gap ${pipelineGap ?? "missing"}px (maximum ${PIPELINE_MAX_GAP_PX}px)`,
+        )
+      }
     }
-    if (pipelineGap === null || pipelineGap < 0 || pipelineGap > PIPELINE_MAX_GAP_PX) {
+  } else if (populated && isNarrowSwipeable && !isScrolled) {
+    const bar = jobActions ?? headerActions
+    if (!bar || bar.width <= 0 || bar.height <= 0) {
+      headerIssues.push("job actions bar has no visible rect")
+    } else if (
+      bar.right > metrics.viewport.innerWidth + 1 ||
+      (detail && bar.right > detail.right + 1) ||
+      (detail && bar.left < detail.left - 1) ||
+      (detailScroll && bar.right > detailScroll.right + 1) ||
+      (detailScroll && bar.left < detailScroll.left - 1)
+    ) {
       headerIssues.push(
-        `pipeline card is pushed too far below the header: gap ${pipelineGap ?? "missing"}px (maximum ${PIPELINE_MAX_GAP_PX}px)`,
+        `job actions bar is clipped horizontally: rect=${JSON.stringify(bar)} detailScrollRight=${detailScroll?.right ?? "n/a"}`,
       )
     }
   }
@@ -534,6 +612,10 @@ function verdictFor(capture) {
     headerMain,
     headerTitle,
     headerActions,
+    jobActions,
+    detail,
+    isScrolled,
+    stickyDelta,
     headerMeta,
     contextStrip,
     pipelineCard,
@@ -591,6 +673,7 @@ try {
     })),
     { name: "populated-1680x900", path: "/", width: 1680, height: 900 },
     { name: "populated-1681x900", path: "/", width: 1681, height: 900 },
+    { name: "populated-scrolled-1320x880", path: "/", width: 1320, height: 880, scroll: 900 },
     { name: "populated-settings-390x844", path: "/?sheet=settings", width: 390, height: 844 },
     { name: "populated-settings-1240x800", path: "/?sheet=settings", width: 1240, height: 800 },
   ])
@@ -609,7 +692,7 @@ try {
       `[visual-check] ${status} ${capture.name}: viewport=${m.viewport.innerWidth}x${m.viewport.innerHeight} (requested ${m.requestedWidth}x${m.requestedHeight}) ` +
         `scrollWidth=${m.viewport.scrollWidth} clientWidth=${m.viewport.clientWidth} ` +
         `overflowElements=${m.overflowElementCount} unfiltered=${verdict.unfiltered} ` +
-        `headerMain=${verdict.headerMain?.width ?? "n/a"} headerTitle=${verdict.headerTitle?.width ?? "n/a"} headerActions=${verdict.headerActions?.width ?? "n/a"} ` +
+        `headerMain=${verdict.headerMain?.width ?? "n/a"} headerTitle=${verdict.headerTitle?.width ?? "n/a"} headerActions=${verdict.headerActions?.width ?? "n/a"} jobActions=${verdict.jobActions?.width ?? "n/a"} jobActionsTop=${verdict.jobActions?.top ?? "n/a"} detailTop=${verdict.detail?.top ?? "n/a"} stickyDelta=${verdict.stickyDelta ?? "n/a"} ` +
         `metaH=${verdict.headerMeta?.height ?? "n/a"} titleLines=${verdict.titleLines === null ? "n/a" : verdict.titleLines.toFixed(1)} ` +
         `actions=${verdict.actionButtons.length} contextGap=${verdict.contextStripGap ?? "n/a"} pipelineGap=${verdict.pipelineGap ?? "n/a"} png=${capture.png}`,
     )
