@@ -22,7 +22,7 @@ import type {
 import { zeroSessionUsage } from "../shared/usage"
 
 const POLL_MS = 1500
-const SESSION_TIMEOUT_MS = 24 * 60 * 1000
+const SESSION_TIMEOUT_MS = 24 * 60 * 60 * 1000
 const MAX_TRANSCRIPT_MESSAGES = 200
 const MAX_FULL_TRANSCRIPT_MESSAGES = 10000
 
