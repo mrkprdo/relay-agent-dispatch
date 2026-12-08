@@ -1,0 +1,254 @@
+const { app, BrowserWindow } = require("electron")
+const fs = require("node:fs")
+const os = require("node:os")
+const path = require("node:path")
+
+app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "relay-visual-electron-")))
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch("disable-gpu")
+app.commandLine.appendSwitch("force-device-scale-factor", "1")
+
+function collectMetrics() {
+  const round = (value) => Math.round(value * 10) / 10
+  const rectOf = (element) => {
+    if (!element) return null
+    const rect = element.getBoundingClientRect()
+    return {
+      left: round(rect.left),
+      top: round(rect.top),
+      right: round(rect.right),
+      bottom: round(rect.bottom),
+      width: round(rect.width),
+      height: round(rect.height),
+    }
+  }
+  const selectorRects = (selectors) => {
+    const out = {}
+    for (const selector of selectors) {
+      out[selector] = rectOf(document.querySelector(selector))
+    }
+    return out
+  }
+  const tagOf = (element) => {
+    const rawClass =
+      element.className && typeof element.className === "object"
+        ? element.className.baseVal ?? ""
+        : String(element.className ?? "")
+    const classes = rawClass.trim().split(/\s+/).filter(Boolean)
+    return classes.length > 0
+      ? `${element.tagName.toLowerCase()}.${classes.join(".")}`
+      : element.tagName.toLowerCase()
+  }
+  const containers = new Set(["auto", "scroll", "hidden", "clip"])
+  const findOverflowAncestor = (element) => {
+    let node = element.parentElement
+    while (node) {
+      const overflowX = window.getComputedStyle(node).overflowX
+      if (containers.has(overflowX)) {
+        return { tag: tagOf(node), overflowX }
+      }
+      node = node.parentElement
+    }
+    return null
+  }
+  const doc = document.documentElement
+  const innerWidth = window.innerWidth
+  const overflowElements = []
+  let unfilteredCount = 0
+  for (const element of document.querySelectorAll("*")) {
+    const rect = element.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) continue
+    const style = window.getComputedStyle(element)
+    if (style.display === "none" || style.visibility === "hidden") continue
+    if (rect.right <= innerWidth + 1 && rect.left >= -1) continue
+    const ancestor = findOverflowAncestor(element)
+    const entry = {
+      tag: tagOf(element),
+      rect: rectOf(element),
+      rightExcess: round(Math.max(0, rect.right - innerWidth)),
+      leftExcess: round(Math.max(0, -rect.left)),
+      hasOverflowAncestor: ancestor !== null,
+      overflowAncestor: ancestor,
+    }
+    if (!ancestor) unfilteredCount += 1
+    overflowElements.push(entry)
+  }
+  overflowElements.sort(
+    (a, b) => b.rightExcess + b.leftExcess - (a.rightExcess + a.leftExcess),
+  )
+  const appElement = document.querySelector(".app")
+  return {
+    viewport: {
+      innerWidth,
+      innerHeight: window.innerHeight,
+      devicePixelRatio: window.devicePixelRatio,
+      scrollWidth: doc.scrollWidth,
+      clientWidth: doc.clientWidth,
+      scrollHeight: doc.scrollHeight,
+      clientHeight: doc.clientHeight,
+    },
+    pageHorizontalOverflow: doc.scrollWidth > doc.clientWidth + 1,
+    terminalDockOffset: appElement
+      ? window.getComputedStyle(appElement).getPropertyValue("--terminal-dock-offset").trim()
+      : null,
+    rects: selectorRects([
+      ".topbar",
+      ".layout",
+      ".queue",
+      ".detail",
+      ".detail__scroll",
+      ".job-header",
+      ".fab",
+      ".toasts",
+      ".sheet",
+      ".terminal-bar",
+      ".terminal-dock",
+    ]),
+    overflowElementCount: overflowElements.length,
+    unfilteredOverflowCount: unfilteredCount,
+    overflowElements: overflowElements.slice(0, 50),
+  }
+}
+
+function sleep(ms) {
+  return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
+}
+
+function parseConfig() {
+  const raw = process.env.VISUAL_CAPTURE_CONFIG ?? ""
+  if (!raw.trim()) throw new Error("VISUAL_CAPTURE_CONFIG is not set")
+  const parsed = JSON.parse(raw)
+  const captures = Array.isArray(parsed) ? parsed : parsed.captures
+  if (!Array.isArray(captures) || captures.length === 0) {
+    throw new Error("VISUAL_CAPTURE_CONFIG must contain a non-empty captures array")
+  }
+  for (const capture of captures) {
+    if (
+      typeof capture.name !== "string" ||
+      typeof capture.url !== "string" ||
+      typeof capture.png !== "string" ||
+      typeof capture.metrics !== "string" ||
+      !Number.isFinite(capture.width) ||
+      !Number.isFinite(capture.height)
+    ) {
+      throw new Error(`Invalid capture entry: ${JSON.stringify(capture)}`)
+    }
+  }
+  return captures
+}
+
+async function waitForReady(win, url) {
+  let needsSheet = false
+  try {
+    needsSheet = new URL(url).searchParams.get("sheet") !== null
+  } catch {
+    needsSheet = url.includes("sheet=")
+  }
+  const deadline = Date.now() + 20_000
+  for (;;) {
+    try {
+      const ready = await win.webContents.executeJavaScript(
+        `(async () => {
+          await document.fonts.ready
+          return {
+            queue: !!document.querySelector(".queue"),
+            sheet: !!document.querySelector(".sheet"),
+          }
+        })()`,
+      )
+      if (ready.queue && (!needsSheet || ready.sheet)) return
+    } catch {
+      // The page may still be navigating.
+    }
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for .queue (and fonts) for ${url}`)
+    }
+    await sleep(250)
+  }
+}
+
+async function captureOne(capture) {
+  const win = new BrowserWindow({
+    width: capture.width,
+    height: capture.height,
+    useContentSize: true,
+    frame: false,
+    show: false,
+    backgroundColor: "#eefcfb",
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+    },
+  })
+  try {
+    const loadPromise = new Promise((resolvePromise, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error(`Timed out loading ${capture.url}`)),
+        30_000,
+      )
+      win.webContents.once("did-finish-load", () => {
+        clearTimeout(timer)
+        resolvePromise()
+      })
+      win.webContents.once("did-fail-load", (_event, code, description) => {
+        clearTimeout(timer)
+        reject(new Error(`Failed to load ${capture.url}: ${code} ${description}`))
+      })
+    })
+    void win.loadURL(capture.url).catch(() => undefined)
+    await loadPromise
+    await waitForReady(win, capture.url)
+    await sleep(800)
+    const metrics = await win.webContents.executeJavaScript(
+      `(${collectMetrics.toString()})()`,
+    )
+    const image = await win.webContents.capturePage()
+    if (image.isEmpty()) throw new Error(`capturePage returned an empty image for ${capture.name}`)
+    fs.mkdirSync(path.dirname(capture.png), { recursive: true })
+    fs.mkdirSync(path.dirname(capture.metrics), { recursive: true })
+    fs.writeFileSync(capture.png, image.toPNG())
+    const out = {
+      name: capture.name,
+      url: capture.url,
+      requestedWidth: capture.width,
+      requestedHeight: capture.height,
+      capturedAt: new Date().toISOString(),
+      ...metrics,
+    }
+    fs.writeFileSync(capture.metrics, `${JSON.stringify(out, null, 2)}\n`)
+    console.log(
+      `[visual-capture] ${capture.name}: ${metrics.viewport.innerWidth}x${metrics.viewport.innerHeight} ` +
+        `scrollWidth=${metrics.viewport.scrollWidth} clientWidth=${metrics.viewport.clientWidth} ` +
+        `overflow=${metrics.overflowElementCount} unfiltered=${metrics.unfilteredOverflowCount} -> ${capture.png}`,
+    )
+  } finally {
+    if (!win.isDestroyed()) win.close()
+  }
+}
+
+async function main() {
+  const captures = parseConfig()
+  let failures = 0
+  for (const capture of captures) {
+    try {
+      await captureOne(capture)
+    } catch (error) {
+      failures += 1
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(`[visual-capture] ${capture.name} failed: ${message}`)
+    }
+  }
+  return failures > 0 ? 1 : 0
+}
+
+app.whenReady().then(async () => {
+  let code = 1
+  try {
+    code = await main()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error(`[visual-capture] ${message}`)
+    code = 1
+  }
+  app.exit(code)
+})

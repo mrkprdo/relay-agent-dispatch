@@ -73,7 +73,8 @@ Depth comes from surface tone first. Shadows are reserved for the FAB, modal she
 - Queue: title, run/pause, segmented Active/History, job cards, footer status. A 56 px extended FAB sits bottom-right when the workspace is not empty.
 - Workspace: job header with a 36 px title and status/meta chips, a full-width pipeline card, then a 1.55 / 0.85 grid of brief + plan + verification and outcome + event log.
 - Empty state: a two-column thesis with a geometric relay map (Inspect → Dispatch → Verify), recent projects, and direct actions.
-- Compact (≤860 px): the project chip moves to a second full-width row, the queue becomes a 56–62 vh panel, the workspace follows below; selecting a job scrolls to it and the back control returns to the queue; the FAB becomes a queue-header plus.
+- Compact (≤860 px): the project chip and git chip share a second row (project chip truncates), the queue becomes a 56–62 vh panel, the workspace follows below; selecting a job scrolls to it and the back control returns to the queue; the FAB becomes a queue-header plus; the terminal dock bar stays pinned to the viewport bottom.
+- Window sizes: the desktop shell enforces a 920×620 minimum window, so the ≤860 px layouts apply in a browser window (supported down to 390 px wide there); the shell itself never goes below 920 px. At maximized widths the topbar and panes stretch full-width while detail content is capped at 1440 px and centered.
 
 ## Components
 
@@ -94,7 +95,7 @@ Depth comes from surface tone first. Shadows are reserved for the FAB, modal she
 
 - Material role pairs carry the contrast; body text meets 4.5:1.
 - Status is always icon/text plus color.
-- Visible 3 px secondary focus ring, focus trapping in sheets, Escape to close, 44 px icon targets, reduced-motion support, and responsive behavior down to 390 px.
+- Visible 3 px secondary focus ring, focus trapping in sheets, Escape to close, 44 px icon targets, reduced-motion support, and responsive behavior down to 390 px in a browser window (the desktop shell minimum is 920×620).
 - Theme preference is local to the browser; it is not sent to the server.
 
 ## Files

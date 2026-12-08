@@ -1089,6 +1089,7 @@ button.runner__now:hover {
   line-height: 1.22;
   letter-spacing: -0.025em;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .job-header__chips {
@@ -1212,6 +1213,7 @@ button.runner__now:hover {
 .card {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   padding: 24px;
   border-radius: var(--md-sys-shape-corner-extra-large);
   background: var(--md-sys-color-surface-container-low);
@@ -1384,6 +1386,7 @@ button.runner__now:hover {
   grid-template-columns: minmax(0, 1.55fr) minmax(320px, 0.85fr);
   align-items: start;
   gap: 16px;
+  min-width: 0;
 }
 
 .job-grid__main,
@@ -1400,6 +1403,7 @@ button.runner__now:hover {
   font-size: 0.9375rem;
   line-height: 1.65;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .plan-context {
@@ -1415,6 +1419,7 @@ button.runner__now:hover {
 .plan-context__text {
   margin: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .plan-context__text.is-clamped {
@@ -1435,6 +1440,7 @@ button.runner__now:hover {
   color: var(--md-sys-color-on-surface);
   font-size: 0.9375rem;
   line-height: 1.65;
+  overflow-wrap: anywhere;
 }
 
 .skeleton {
@@ -1594,8 +1600,11 @@ button.runner__now:hover {
 }
 
 .file-chip {
+  max-width: 100%;
+  min-width: 0;
   font-family: var(--font-mono);
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .subtask__instructions {
@@ -1603,6 +1612,7 @@ button.runner__now:hover {
   font-size: 0.875rem;
   line-height: 1.55;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .subtask__acceptance {
@@ -1792,6 +1802,7 @@ button.runner__now:hover {
 .usage-list {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   margin-top: 6px;
 }
 
@@ -1800,6 +1811,7 @@ button.runner__now:hover {
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  min-width: 0;
   padding: 8px 0;
   border-top: 1px solid var(--md-sys-color-outline-variant);
 }
@@ -4359,13 +4371,6 @@ button.runner__now:hover {
   color: color-mix(in srgb, currentColor 52%, transparent);
 }
 
-@media (max-width: 560px) {
-  .terminal-head__statuslabel,
-  .terminal-head__cwd {
-    display: none;
-  }
-}
-
 /* ---------- Snackbars ---------- */
 
 .toasts {
@@ -4881,6 +4886,10 @@ button.runner__now:hover {
     max-width: 100%;
   }
 
+  .job-header__actions .icon-button {
+    margin-left: auto;
+  }
+
   .detail {
     min-width: 0;
   }
@@ -4901,47 +4910,9 @@ button.runner__now:hover {
 }
 
 @media (max-width: 1100px) {
-  .job-header {
-    flex-direction: column;
-    gap: 14px;
-  }
-
-  .job-header__main {
-    min-width: 0;
-    width: 100%;
-  }
-
   .job-header__title {
-    max-width: 100%;
     font-size: 1.7rem;
     line-height: 2.1rem;
-  }
-
-  .job-header__meta {
-    flex-wrap: wrap;
-  }
-
-  .job-header__chips {
-    flex-wrap: wrap;
-  }
-
-  .job-header__actions {
-    width: 100%;
-    flex-wrap: wrap;
-    padding-top: 0;
-  }
-
-  .job-header__actions .button {
-    min-width: 0;
-    max-width: 100%;
-  }
-
-  .detail {
-    min-width: 0;
-  }
-
-  .detail__scroll {
-    overflow-x: clip;
   }
 }
 
@@ -4960,6 +4931,10 @@ button.runner__now:hover {
 
   .project-chip {
     max-width: 38vw;
+  }
+
+  .git-chip {
+    max-width: 160px;
   }
 
   .track {
@@ -5017,9 +4992,16 @@ button.runner__now:hover {
 
   .project-chip {
     order: 3;
-    width: 100%;
+    flex: 1 1 auto;
+    width: auto;
+    min-width: 0;
     max-width: none;
-    flex-basis: 100%;
+  }
+
+  .git-chip {
+    order: 3;
+    flex: 0 1 auto;
+    min-width: 0;
   }
 
   .topbar__actions {
@@ -5088,7 +5070,8 @@ button.runner__now:hover {
   }
 
   .job-grid__side {
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .empty {
@@ -5138,9 +5121,10 @@ button.runner__now:hover {
     border-radius: 0;
   }
 
-  .fab {
-    right: 18px;
-    bottom: 18px;
+  .terminal-dock {
+    position: sticky;
+    bottom: 0;
+    z-index: 30;
   }
 }
 
@@ -5151,6 +5135,14 @@ button.runner__now:hover {
 
   .project-chip {
     height: 38px;
+  }
+
+  .git-chip {
+    max-width: 150px;
+  }
+
+  .git-chip__branch {
+    max-width: 64px;
   }
 
   .queue {
@@ -5224,6 +5216,7 @@ button.runner__now:hover {
 
   .job-header__actions .icon-button {
     justify-self: start;
+    margin-left: 0;
   }
 
   .context-strip {
@@ -5276,18 +5269,6 @@ button.runner__now:hover {
     margin-left: 24px;
   }
 
-  .fab {
-    width: 56px;
-    padding: 0;
-    justify-content: center;
-    right: 14px;
-    bottom: 14px;
-  }
-
-  .fab__label {
-    display: none;
-  }
-
   .toasts {
     bottom: 84px;
   }
@@ -5338,6 +5319,15 @@ button.runner__now:hover {
   .switch-row {
     align-items: flex-start;
   }
+
+  .git-facts {
+    grid-template-columns: 1fr;
+  }
+
+  .terminal-head__statuslabel,
+  .terminal-head__cwd {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -5348,31 +5338,5 @@ button.runner__now:hover {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
-  }
-}
-
-@media (max-width: 1080px) {
-  .git-chip {
-    max-width: 160px;
-  }
-}
-
-@media (max-width: 860px) {
-  .git-chip {
-    order: 2;
-  }
-}
-
-@media (max-width: 560px) {
-  .git-chip {
-    max-width: 150px;
-  }
-
-  .git-chip__branch {
-    max-width: 64px;
-  }
-
-  .git-facts {
-    grid-template-columns: 1fr;
   }
 }
