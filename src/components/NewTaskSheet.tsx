@@ -309,10 +309,6 @@ export function NewTaskSheet({
           />
           <span className="check-row__text">
             <span className="check-row__label">Quick shot</span>
-            <span className="check-row__desc">
-              Direct LLM query and response only — skips the project scan, plan, subtasks,
-              verification, and worktree merge.
-            </span>
           </span>
         </label>
         <div className="grid grid--2">

@@ -3300,6 +3300,10 @@ button.runner__now:hover {
   width: 100%;
 }
 
+.sheet__foot > .sheet__actions:only-child {
+  margin-left: auto;
+}
+
 .sheet__hint {
   display: inline-flex;
   align-items: center;
