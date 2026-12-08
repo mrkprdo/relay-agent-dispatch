@@ -114,6 +114,7 @@ function collectMetrics() {
       ".job-header__meta",
       ".job-header__chips",
       ".job-header__actions",
+      ".job-actions",
       ".context-strip",
       ".track-card",
       ".fab",
@@ -153,6 +154,24 @@ function parseConfig() {
     ) {
       throw new Error(`Invalid capture entry: ${JSON.stringify(capture)}`)
     }
+    if (capture.scroll !== undefined) {
+      const scroll = capture.scroll
+      const validScroll =
+        scroll === true ||
+        scroll === "max" ||
+        Number.isFinite(scroll) ||
+        (scroll !== null &&
+          typeof scroll === "object" &&
+          (Number.isFinite(scroll.offset) ||
+            Number.isFinite(scroll.scrollTop) ||
+            Number.isFinite(scroll.top) ||
+            scroll.offset === "max" ||
+            scroll.scrollTop === "max" ||
+            scroll.top === "max"))
+      if (!validScroll) {
+        throw new Error(`Invalid scroll value in capture entry: ${JSON.stringify(capture)}`)
+      }
+    }
   }
   return captures
 }
@@ -187,6 +206,49 @@ async function waitForReady(win, url) {
   }
 }
 
+async function applyScroll(win, scrollSpec) {
+  let target = 900
+  if (typeof scrollSpec === "number" && Number.isFinite(scrollSpec)) {
+    target = scrollSpec
+  } else if (scrollSpec === "max") {
+    target = "max"
+  } else if (scrollSpec !== null && typeof scrollSpec === "object") {
+    const rawTarget = scrollSpec.offset ?? scrollSpec.scrollTop ?? scrollSpec.top ?? 900
+    target = rawTarget === "max" ? "max" : Number(rawTarget)
+  }
+  const targetLiteral = target === "max" ? '"max"' : String(target)
+  return win.webContents.executeJavaScript(
+    `(() => {
+      const target = ${targetLiteral}
+      const resolveTarget = (scrollHeight, clientHeight) => {
+        const max = Math.max(0, scrollHeight - clientHeight)
+        return target === "max" ? max : Math.min(target, max > 0 ? max : target)
+      }
+      const detail = document.querySelector(".detail")
+      if (detail && detail.scrollHeight > detail.clientHeight + 1) {
+        detail.style.scrollBehavior = "auto"
+        detail.scrollTop = resolveTarget(detail.scrollHeight, detail.clientHeight)
+        return {
+          scroller: "detail",
+          scrollTop: detail.scrollTop,
+          scrollHeight: detail.scrollHeight,
+          clientHeight: detail.clientHeight,
+        }
+      }
+      const root = document.documentElement
+      root.style.scrollBehavior = "auto"
+      if (document.body) document.body.style.scrollBehavior = "auto"
+      window.scrollTo(0, resolveTarget(root.scrollHeight, root.clientHeight))
+      return {
+        scroller: "window",
+        scrollTop: window.scrollY,
+        scrollHeight: root.scrollHeight,
+        clientHeight: root.clientHeight,
+      }
+    })()`,
+  )
+}
+
 async function captureOne(capture) {
   const win = new BrowserWindow({
     width: capture.width,
@@ -198,6 +260,7 @@ async function captureOne(capture) {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      backgroundThrottling: false,
     },
   })
   try {
@@ -219,9 +282,31 @@ async function captureOne(capture) {
     await loadPromise
     await waitForReady(win, capture.url)
     await sleep(800)
+    let appliedScroll = null
+    const hasScroll = capture.scroll !== undefined && capture.scroll !== false
+    if (hasScroll) {
+      appliedScroll = await applyScroll(win, capture.scroll)
+      await sleep(300)
+    }
     const metrics = await win.webContents.executeJavaScript(
       `(${collectMetrics.toString()})()`,
     )
+    if (hasScroll) {
+      win.showInactive()
+      appliedScroll = await applyScroll(win, capture.scroll)
+      await sleep(300)
+      await win.webContents.executeJavaScript(
+        `(async () => {
+          await Promise.race([
+            new Promise((resolvePromise) =>
+              requestAnimationFrame(() => requestAnimationFrame(resolvePromise)),
+            ),
+            new Promise((resolvePromise) => setTimeout(resolvePromise, 1000)),
+          ])
+          return true
+        })()`,
+      )
+    }
     const image = await win.webContents.capturePage()
     if (image.isEmpty()) throw new Error(`capturePage returned an empty image for ${capture.name}`)
     fs.mkdirSync(path.dirname(capture.png), { recursive: true })
@@ -234,6 +319,8 @@ async function captureOne(capture) {
       requestedHeight: capture.height,
       capturedAt: new Date().toISOString(),
       ...metrics,
+      scroll: capture.scroll ?? null,
+      appliedScroll,
     }
     fs.writeFileSync(capture.metrics, `${JSON.stringify(out, null, 2)}\n`)
     console.log(

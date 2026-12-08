@@ -179,6 +179,7 @@ export function TaskDetail({
   const contextLong = planContext.length > 280
   const effortOverride = effortOverrideLabel(task)
   const hasTranscriptSessions = collectTaskSessions(task).length > 0
+  const showJobActions = hasTranscriptSessions || queued || active || finished || !active
 
   async function downloadTaskTranscript() {
     if (transcriptBusy) return
@@ -308,8 +309,10 @@ export function TaskDetail({
               ) : null}
             </div>
           </div>
+        </header>
 
-          <div className="job-header__actions">
+        {showJobActions ? (
+          <div className="job-header__actions job-actions">
             {hasTranscriptSessions ? (
               <button
                 className="button button--outlined"
@@ -415,7 +418,7 @@ export function TaskDetail({
               </button>
             ) : null}
           </div>
-        </header>
+        ) : null}
 
         {transcriptError ? (
           <div className="inline-error" role="alert">

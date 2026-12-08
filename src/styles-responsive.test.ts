@@ -440,6 +440,128 @@ test("D8: maximized detail content is capped and centered and the empty state st
   )
 })
 
+test("sticky job actions bar sticks to the top of the detail scroller", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const actions = ruleBodies([base], ".job-actions")
+  assert.ok(
+    actions.some((body) => hasDecl(body, "position", "sticky")),
+    "job actions must stick while the session is scrolled",
+  )
+  assert.ok(
+    actions.some((body) => hasDecl(body, "top", "12px")),
+    "job actions must stick below the top of the detail scroller",
+  )
+  assert.ok(
+    actions.some((body) => hasDecl(body, "z-index", "30")),
+    "job actions must layer above scrolled content and below sheets",
+  )
+  assert.ok(
+    actions.some((body) =>
+      hasDecl(
+        body,
+        "background",
+        "color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 94%, transparent)",
+      ),
+    ),
+    "job actions must keep an opaque bar background while stuck",
+  )
+  assert.ok(
+    actions.some((body) => hasDecl(body, "padding", "8px 10px")),
+    "job actions must keep bar padding while stuck",
+  )
+})
+
+test("860px and 560px rules keep the sticky job actions to a single swipeable row", () => {
+  const mobile = mediaBlocks(860)
+  const actions = ruleBodies(mobile, ".job-header__actions")
+  assert.ok(
+    actions.some((body) => hasDecl(body, "flex-wrap", "nowrap")),
+    "job actions must stay on one row at 860px",
+  )
+  assert.ok(
+    actions.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "job actions must swipe horizontally at 860px",
+  )
+  const buttons = ruleBodies(mobile, ".job-header__actions .button")
+  assert.ok(
+    buttons.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "job action buttons must keep their natural width at 860px",
+  )
+  const iconButtons = ruleBodies(mobile, ".job-header__actions .icon-button")
+  assert.ok(
+    iconButtons.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "delete icon-button must keep its natural width in the swipeable row at 860px",
+  )
+  const stuck = ruleBodies(mobile, ".job-actions")
+  assert.ok(
+    stuck.some((body) => hasDecl(body, "top", "8px")),
+    "job actions must stick closer to the top at 860px",
+  )
+
+  const small = mediaBlocks(560)
+  const smallActions = ruleBodies(small, ".job-header__actions")
+  assert.ok(
+    smallActions.some((body) => hasDecl(body, "display", "flex")),
+    "job actions must stay a flex row at 560px instead of a stacked grid",
+  )
+  assert.ok(
+    smallActions.some((body) => hasDecl(body, "flex-wrap", "nowrap")),
+    "job actions must stay on one row at 560px",
+  )
+  assert.ok(
+    smallActions.every((body) => !body.includes("grid-template-columns")),
+    "job actions must not stack into a single-column grid at 560px",
+  )
+})
+
+test("TaskDetail renders exactly one job actions bar after the job header", () => {
+  const source = readFileSync(new URL("./components/TaskDetail.tsx", import.meta.url), "utf8")
+  assert.equal(
+    (source.match(/job-header__actions/g) ?? []).length,
+    1,
+    "exactly one job actions bar must exist for the visual harness",
+  )
+  const headerOpen = source.indexOf('<header className="job-header">')
+  const headerClose = source.indexOf("</header>", headerOpen)
+  const actionsIndex = source.indexOf("job-header__actions job-actions")
+  assert.ok(headerOpen !== -1 && headerClose !== -1, "job header must exist")
+  assert.ok(actionsIndex !== -1, "job actions must carry both classes")
+  assert.ok(
+    actionsIndex > headerClose,
+    "job actions must be a direct child of the detail scroller after the header",
+  )
+  assert.ok(
+    !source.slice(headerOpen, headerClose).includes("job-header__actions"),
+    "job actions must not stay inside the job header",
+  )
+  assert.ok(source.includes("showJobActions"), "job actions must keep the empty-bar guard")
+
+  const actionsEnd = source.indexOf("{transcriptError ?", actionsIndex)
+  assert.ok(actionsEnd !== -1, "job actions must end before the transcript error")
+  const actionsBlock = source.slice(actionsIndex, actionsEnd)
+  const actionLines = actionsBlock.split("\n").map((line) => line.trim())
+  for (const label of [
+    "Download transcript",
+    "Run now",
+    "Cancel job",
+    "Follow up",
+    "Fork job",
+    "Retry in queue",
+    "Retry now",
+  ]) {
+    assert.equal(
+      actionLines.filter((line) => line === label || line.includes(`"${label}"`)).length,
+      1,
+      `${label} must appear exactly once in the job actions`,
+    )
+  }
+  assert.ok(
+    actionsBlock.includes('aria-label="Delete job"'),
+    "delete action must stay in the job actions",
+  )
+})
+
 test("D9: delete icon-button aligns right when header actions wrap at 1680px and resets at 560px", () => {
   const narrow = mediaBlocks(1680)
   const narrowButton = ruleBodies(narrow, ".job-header__actions .icon-button")
@@ -451,7 +573,7 @@ test("D9: delete icon-button aligns right when header actions wrap at 1680px and
   const smallButton = ruleBodies(small, ".job-header__actions .icon-button")
   assert.ok(
     smallButton.some((body) => hasDecl(body, "margin-left", "0")),
-    "delete button must reset in the single-column 560px grid",
+    "delete button must reset in the nowrap 560px row",
   )
   assert.ok(
     smallButton.some((body) => hasDecl(body, "justify-self", "start")),

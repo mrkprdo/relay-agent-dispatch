@@ -1183,6 +1183,18 @@ button.runner__now:hover {
   padding-top: 4px;
 }
 
+.job-actions {
+  position: sticky;
+  top: 12px;
+  z-index: 30;
+  background: color-mix(in srgb, var(--md-sys-color-surface-container-lowest) 94%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large-increased);
+  box-shadow: var(--md-sys-elevation-level1);
+  padding: 8px 10px;
+}
+
 .context-strip {
   display: flex;
   align-items: center;
@@ -4949,7 +4961,6 @@ button.runner__now:hover {
     min-width: 0;
     justify-content: flex-start;
     flex-wrap: wrap;
-    padding-top: 0;
   }
 
   .job-header__actions .button {
@@ -5133,11 +5144,20 @@ button.runner__now:hover {
 
   .job-header__actions {
     width: 100%;
-    padding-top: 0;
+    flex-wrap: nowrap;
+    overflow-x: auto;
   }
 
   .job-header__actions .button {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
+  }
+
+  .job-header__actions .icon-button {
+    flex: 0 0 auto;
+  }
+
+  .job-actions {
+    top: 8px;
   }
 
   .job-grid__side {
@@ -5281,8 +5301,8 @@ button.runner__now:hover {
   }
 
   .job-header__actions {
-    display: grid;
-    grid-template-columns: 1fr;
+    display: flex;
+    flex-wrap: nowrap;
   }
 
   .job-header__actions .icon-button {
