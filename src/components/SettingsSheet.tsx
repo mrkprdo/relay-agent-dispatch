@@ -486,7 +486,10 @@ export function SettingsSheet({
             </header>
             <p className="section-note">
               Relay talks to the local OpenCode V2 HTTP API. Leave the URL empty to discover the
-              running service automatically.
+              running service automatically. This is the OpenCode service URL, not an LLM
+              endpoint: LM Studio, Ollama, and other OpenAI-compatible servers belong in
+              OpenCode&apos;s own provider config (`opencode.json`), after which their models
+              appear in the model pickers below.
             </p>
             <div className="grid grid--2">
               <label className="field">

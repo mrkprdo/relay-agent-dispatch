@@ -55,6 +55,20 @@ function basicAuth(password: string): string {
   return `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
 }
 
+function notOpenCodeServerError(url: string, detail?: string): string {
+  return (
+    `The server at ${url} did not respond like an OpenCode service` +
+    (detail ? `: ${detail}` : "") +
+    ". Relay's Server URL must be the OpenCode service (leave it empty to auto-discover), " +
+    "not an LLM endpoint. To use LM Studio or another OpenAI-compatible server, add it as a " +
+    "provider in OpenCode's opencode.json instead."
+  )
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null
+}
+
 export interface ResolvedConnection {
   url: string
   headers: Record<string, string>
@@ -169,9 +183,13 @@ function sameUsage(a: SessionUsage, b: SessionUsage): boolean {
   )
 }
 
+function contentParts(message: SessionMessageAssistant): SessionMessageAssistant["content"] {
+  return Array.isArray(message.content) ? message.content : []
+}
+
 function assistantText(message: SessionMessageAssistant): string {
-  return message.content
-    .filter((part) => part.type === "text")
+  return contentParts(message)
+    .filter((part) => part?.type === "text")
     .map((part) => (part.type === "text" ? part.text : ""))
     .filter(Boolean)
     .join("\n")
@@ -182,25 +200,26 @@ function toTranscriptMessage(message: SessionMessageInfo): TranscriptMessage | n
     return {
       id: message.id,
       role: "user",
-      at: message.time.created,
+      at: message.time?.created ?? 0,
       text: message.text,
       reasoning: "",
       tools: [],
     }
   }
   if (message.type === "assistant") {
-    const text = message.content
-      .filter((part) => part.type === "text")
+    const parts = contentParts(message)
+    const text = parts
+      .filter((part) => part?.type === "text")
       .map((part) => (part.type === "text" ? part.text : ""))
       .filter(Boolean)
       .join("\n")
-    const reasoning = message.content
-      .filter((part) => part.type === "reasoning")
+    const reasoning = parts
+      .filter((part) => part?.type === "reasoning")
       .map((part) => (part.type === "reasoning" ? part.text : ""))
       .filter(Boolean)
       .join("\n")
-    const tools = message.content
-      .filter((part) => part.type === "tool")
+    const tools = parts
+      .filter((part) => part?.type === "tool")
       .map((part) => {
         const tool = part.type === "tool" ? part : null
         if (!tool) return null
@@ -224,7 +243,7 @@ function toTranscriptMessage(message: SessionMessageInfo): TranscriptMessage | n
     return {
       id: message.id,
       role: "assistant",
-      at: message.time.created,
+      at: message.time?.created ?? 0,
       text,
       reasoning,
       tools,
@@ -234,7 +253,7 @@ function toTranscriptMessage(message: SessionMessageInfo): TranscriptMessage | n
     return {
       id: message.id,
       role: "system",
-      at: message.time.created,
+      at: message.time?.created ?? 0,
       text: "text" in message ? String(message.text) : "System message",
       reasoning: "",
       tools: [],
@@ -319,11 +338,27 @@ export class Runtime {
     try {
       const resolved = await this.resolve(true)
       const client = await this.client()
-      const info = await client.server.info()
+      const info: unknown = await client.server.info()
+      const record = recordOf(info)
+      const version =
+        record && typeof record.version === "string" && record.version ? record.version : null
+      if (!version) {
+        const detail =
+          record && typeof record.error === "string" && record.error
+            ? record.error
+            : "no version info"
+        return {
+          ok: false,
+          url: resolved.url,
+          version: null,
+          source: resolved.source,
+          error: notOpenCodeServerError(resolved.url, detail),
+        }
+      }
       return {
         ok: true,
         url: resolved.url,
-        version: info.version,
+        version,
         source: resolved.source,
         error: null,
       }
@@ -347,12 +382,24 @@ export class Runtime {
       client.model.list({ location: { directory } }),
       client.provider.list({ location: { directory } }).catch(() => null),
     ])
+    if (!Array.isArray(models.data)) {
+      throw new Error(
+        notOpenCodeServerError(this.clientCache?.resolved.url ?? "the configured server"),
+      )
+    }
     const providerNames = new Map<string, string>()
-    for (const provider of providers?.data ?? []) {
-      providerNames.set(provider.id, provider.name)
+    for (const provider of Array.isArray(providers?.data) ? providers.data : []) {
+      if (typeof provider?.id === "string") {
+        providerNames.set(provider.id, provider.name)
+      }
     }
     return models.data
-      .filter((model) => model.enabled !== false && (model.type ?? "chat") === "chat")
+      .filter(
+        (model) =>
+          typeof model?.id === "string" &&
+          model.enabled !== false &&
+          (model.type ?? "chat") === "chat",
+      )
       .map((model) => {
         const cost = model.cost?.[0]
         const input = cost?.input ?? 0
@@ -362,14 +409,18 @@ export class Runtime {
           name: model.name,
           providerID: model.providerID,
           providerName: providerNames.get(model.providerID) ?? model.providerID,
-          context: model.limit.context,
-          output: model.limit.output,
+          context: model.limit?.context ?? 0,
+          output: model.limit?.output ?? 0,
           costInput: input,
           costOutput: output,
           free: input === 0 && output === 0,
           status: model.status,
           variants: [
-            ...new Set((model.variants ?? []).map((variant) => variant.id)),
+            ...new Set(
+              (Array.isArray(model.variants) ? model.variants : [])
+                .map((variant) => variant?.id)
+                .filter((id): id is string => typeof id === "string"),
+            ),
           ],
         }
       })
@@ -384,8 +435,13 @@ export class Runtime {
     const agents: AgentListOutput = await client.agent.list({
       location: { directory },
     })
+    if (!Array.isArray(agents.data)) {
+      throw new Error(
+        notOpenCodeServerError(this.clientCache?.resolved.url ?? "the configured server"),
+      )
+    }
     return agents.data
-      .filter((agent) => !agent.hidden)
+      .filter((agent) => typeof agent?.id === "string" && !agent.hidden)
       .map((agent) => ({
         id: agent.id,
         name: agent.name,
@@ -423,19 +479,32 @@ export class Runtime {
       permissions,
     }
     const agent = options.agent.trim()
+    let created: SessionInfo | undefined
     if (agent) {
       try {
-        return await client.session.create({ ...base, agent })
+        created = await client.session.create({ ...base, agent })
       } catch (error) {
         const message = formatError(error).toLowerCase()
         if (!message.includes("agent")) throw error
       }
     }
-    return client.session.create(base)
+    if (!created) {
+      created = await client.session.create(base)
+    }
+    if (!created || typeof created.id !== "string" || !created.id) {
+      throw new Error(
+        notOpenCodeServerError(
+          this.clientCache?.resolved.url ?? "the configured server",
+          "session creation returned no session id",
+        ),
+      )
+    }
+    return created
   }
 
   private async latestIdleID(client: OpenCodeClient, sessionID: string): Promise<string | null> {
     const messages = await client.message.list({ sessionID, order: "desc", limit: 40 })
+    if (!Array.isArray(messages.data)) return null
     return messages.data.find((message) => message.type === "idle")?.id ?? null
   }
 
@@ -511,6 +580,14 @@ export class Runtime {
           order: "desc",
           limit: 80,
         })
+        if (!Array.isArray(messages.data)) {
+          throw new Error(
+            notOpenCodeServerError(
+              this.clientCache?.resolved.url ?? "the configured server",
+              "message list returned no data",
+            ),
+          )
+        }
         consecutiveErrors = 0
         const idle = messages.data.find(
           (message) => message.type === "idle" && message.id !== beforeIdle,
@@ -537,7 +614,13 @@ export class Runtime {
             tokens: usage.tokens,
           }
         }
-      } catch {
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          error.message.startsWith("The server at ")
+        ) {
+          throw error
+        }
         consecutiveErrors += 1
       }
 
@@ -587,10 +670,21 @@ export class Runtime {
             order: "asc",
             limit: MAX_TRANSCRIPT_MESSAGES,
           })
+      if (!Array.isArray(response.data)) {
+        throw new Error(
+          notOpenCodeServerError(
+            this.clientCache?.resolved.url ?? "the configured server",
+            "message list returned no data",
+          ),
+        )
+      }
       let added = 0
       for (const message of response.data) {
-        if (seen.has(message.id) || raw.length >= MAX_FULL_TRANSCRIPT_MESSAGES) continue
-        seen.add(message.id)
+        const id = (message as { id?: unknown } | null)?.id
+        if (typeof id !== "string" || seen.has(id) || raw.length >= MAX_FULL_TRANSCRIPT_MESSAGES) {
+          continue
+        }
+        seen.add(id)
         raw.push(message)
         added += 1
       }
