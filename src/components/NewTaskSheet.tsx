@@ -262,7 +262,7 @@ export function NewTaskSheet({
           <span className="field__help">
             {quickShot
               ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."
-              : "Describe the outcome, constraints, and how to know it is done. The harness turns this into subtasks and attaches the repository brief. Paste a screenshot with Ctrl+V to attach it."}
+              : null}
             {estimate !== null ? (
               <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
             ) : null}
@@ -342,7 +342,7 @@ export function NewTaskSheet({
                     ? isVariant(harnessEffort)
                       ? "This model did not report effort levels. The saved value may fail."
                       : "This model does not expose effort levels."
-                    : "Overrides Settings for recon and planning in this job."}
+                    : null}
             </span>
           </label>
           <label className="field">
@@ -373,7 +373,7 @@ export function NewTaskSheet({
                     ? isVariant(subagentEffort)
                       ? "This model did not report effort levels. The saved value may fail."
                       : "This model does not expose effort levels."
-                    : "Overrides Settings for subtasks and the verifier in this job."}
+                    : null}
             </span>
           </label>
         </div>
