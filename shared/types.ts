@@ -516,6 +516,11 @@ export interface TerminalShellInfo {
   detail: string | null
 }
 
+export interface TerminalCompletionCandidate {
+  name: string
+  isDirectory: boolean
+}
+
 export type TerminalServerEvent =
   | {
       type: "replay"

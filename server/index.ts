@@ -19,7 +19,7 @@ import type {
 import { Engines, stableProjectPath } from "./engine"
 import { fetchProject, projectGitStatus, pushCurrentBranch } from "./git"
 import { formatError, Runtime } from "./opencode"
-import { listTerminalShells, TerminalSessions } from "./terminal"
+import { listTerminalCompletions, listTerminalShells, TerminalSessions } from "./terminal"
 import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
 import { TelegramBot } from "./telegram"
 import { isTelegramToken } from "../shared/telegram"
@@ -406,6 +406,19 @@ app.post("/api/terminal/input", (req, res) => {
   const session = terminals.sessionFor(terminalCwd())
   if (!session.write(data.data)) fail("The terminal shell is not running", 409)
   res.status(202).json({ ok: true })
+})
+
+app.post("/api/terminal/interrupt", (_req, res) => {
+  const session = terminals.peek(terminalCwd())
+  if (!session) fail("The terminal shell is not running", 409)
+  if (!session.interrupt()) fail("The terminal shell is not running", 409)
+  res.status(202).json({ ok: true })
+})
+
+app.get("/api/terminal/completions", async (req, res) => {
+  const dir = typeof req.query.dir === "string" ? req.query.dir : ""
+  const entries = await listTerminalCompletions(terminalCwd(), dir)
+  res.json({ entries })
 })
 
 app.post("/api/terminal/restart", (req, res) => {
