@@ -63,7 +63,7 @@ function hasDecl(body: string, prop: string, value: string): boolean {
 }
 
 test("narrow desktop breakpoint stacks the job header", () => {
-  const blocks = mediaBlocks(1100)
+  const blocks = mediaBlocks(1260)
   const header = ruleBodies(blocks, ".job-header")
   assert.ok(
     header.some((body) => hasDecl(body, "flex-direction", "column")),
@@ -92,65 +92,6 @@ test("narrow desktop breakpoint stacks the job header", () => {
 })
 
 test("narrow desktop breakpoint bounds the job title", () => {
-  const blocks = mediaBlocks(1100)
-  const titles = ruleBodies(blocks, ".job-header__title")
-  assert.ok(
-    titles.some(
-      (body) => hasDecl(body, "max-width", "100%") || hasDecl(body, "max-width", "none"),
-    ),
-    "title must not be capped at a narrow ch width",
-  )
-  const size = titles.map((body) => body.match(/font-size:\s*([\d.]+)rem/)).find(Boolean)
-  assert.ok(size, "title must have a bounded font-size")
-  assert.ok(Number(size[1]) <= 1.8, `title font-size ${size[1]}rem exceeds 1.8rem`)
-})
-
-test("narrow desktop breakpoint hardens against horizontal overflow", () => {
-  const blocks = mediaBlocks(1100)
-  const metas = ruleBodies(blocks, ".job-header__meta")
-  assert.ok(
-    metas.some((body) => hasDecl(body, "flex-wrap", "wrap")),
-    "header meta must wrap",
-  )
-  const scrolls = ruleBodies(blocks, ".detail__scroll")
-  assert.ok(
-    scrolls.some(
-      (body) => hasDecl(body, "overflow-x", "clip") || hasDecl(body, "overflow-x", "hidden"),
-    ),
-    "detail scroll must clip horizontal overflow",
-  )
-})
-
-test("intermediate breakpoint stacks the job header at 1260px", () => {
-  const blocks = mediaBlocks(1260)
-  const header = ruleBodies(blocks, ".job-header")
-  assert.ok(
-    header.some((body) => hasDecl(body, "flex-direction", "column")),
-    "header must stack vertically below 1260px",
-  )
-
-  const main = ruleBodies(blocks, ".job-header__main")
-  assert.ok(
-    main.some((body) => hasDecl(body, "width", "100%")),
-    "header main must take full width",
-  )
-  assert.ok(
-    main.some((body) => hasDecl(body, "min-width", "0")),
-    "header main must be allowed to shrink",
-  )
-
-  const actions = ruleBodies(blocks, ".job-header__actions")
-  assert.ok(
-    actions.some((body) => hasDecl(body, "width", "100%")),
-    "actions must take full width",
-  )
-  assert.ok(
-    actions.some((body) => hasDecl(body, "flex-wrap", "wrap")),
-    "actions must wrap instead of squeezing the title",
-  )
-})
-
-test("intermediate breakpoint keeps the job title fluid at 1260px", () => {
   const blocks = mediaBlocks(1260)
   const titles = ruleBodies(blocks, ".job-header__title")
   assert.ok(
@@ -172,7 +113,7 @@ test("intermediate breakpoint keeps the job title fluid at 1260px", () => {
   )
 })
 
-test("intermediate breakpoint hardens against horizontal overflow at 1260px", () => {
+test("narrow desktop breakpoint hardens against horizontal overflow", () => {
   const blocks = mediaBlocks(1260)
   const metas = ruleBodies(blocks, ".job-header__meta")
   assert.ok(
@@ -268,5 +209,205 @@ test("closed terminal still clears the terminal bar for fab and toasts", () => {
   assert.ok(
     mobileFab.some((body) => hasDecl(body, "display", "none")),
     "860px breakpoint must keep .fab hidden",
+  )
+})
+
+test("D1: job title and body copy wrap long no-space tokens instead of clipping", () => {
+  const selectors = [
+    ".job-header__title",
+    ".body-copy",
+    ".brief",
+    ".plan-context__text",
+    ".subtask__instructions",
+  ]
+  for (const selector of selectors) {
+    const bodies = ruleBodies([css], selector)
+    assert.ok(
+      bodies.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+      `${selector} must break long no-space tokens`,
+    )
+  }
+})
+
+test("D2: small-screen side cards shrink via minmax grid and min-width 0 chain at 860px", () => {
+  const mobile = mediaBlocks(860)
+  const side = ruleBodies(mobile, ".job-grid__side")
+  assert.ok(
+    side.some((body) => hasDecl(body, "display", "grid")),
+    "side cards must use a shrinkable grid at 860px",
+  )
+  assert.ok(
+    side.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
+    "side card column must allow shrink below min-content",
+  )
+  const chain = [".card", ".job-grid", ".job-grid__side", ".usage-list", ".usage-row"]
+  for (const selector of chain) {
+    const bodies = ruleBodies([css], selector)
+    assert.ok(
+      bodies.some((body) => hasDecl(body, "min-width", "0")),
+      `${selector} must be allowed to shrink below min-content`,
+    )
+  }
+})
+
+test("D3: file chips stay within their card at small widths", () => {
+  const bodies = ruleBodies([css], ".file-chip")
+  assert.ok(
+    bodies.some((body) => hasDecl(body, "max-width", "100%")),
+    "file chips must not exceed their container",
+  )
+  assert.ok(
+    bodies.some((body) => hasDecl(body, "min-width", "0")),
+    "file chips must be allowed to shrink",
+  )
+  assert.ok(
+    bodies.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
+    "file chips must break long path segments",
+  )
+})
+
+test("D4: project and git chips share the second topbar row at 860px", () => {
+  const mobile = mediaBlocks(860)
+  const topbar = ruleBodies(mobile, ".topbar")
+  assert.ok(
+    topbar.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "topbar must wrap at 860px",
+  )
+  const project = ruleBodies(mobile, ".project-chip")
+  assert.ok(
+    project.some((body) => hasDecl(body, "order", "3")),
+    "project chip must sit on the shared second row",
+  )
+  assert.ok(
+    project.some((body) => hasDecl(body, "flex", "1 1 auto")),
+    "project chip must flex and truncate on the shared row",
+  )
+  assert.ok(
+    project.some((body) => hasDecl(body, "min-width", "0")),
+    "project chip must be allowed to shrink below its label",
+  )
+  const git = ruleBodies(mobile, ".git-chip")
+  assert.ok(
+    git.some((body) => hasDecl(body, "order", "3")),
+    "git chip must share the second row instead of owning it",
+  )
+  assert.ok(
+    git.some((body) => hasDecl(body, "min-width", "0")),
+    "git chip must be allowed to shrink on the shared row",
+  )
+})
+
+test("D5: terminal dock stays pinned to the viewport bottom at 860px and toasts clear it at 560px", () => {
+  const mobile = mediaBlocks(860)
+  const dock = ruleBodies(mobile, ".terminal-dock")
+  assert.ok(
+    dock.some((body) => hasDecl(body, "position", "sticky")),
+    "terminal dock must stay visible at the viewport bottom on small screens",
+  )
+  assert.ok(
+    dock.some((body) => hasDecl(body, "bottom", "0")),
+    "terminal dock must stick to the viewport bottom",
+  )
+  const small = mediaBlocks(560)
+  const toasts = ruleBodies(small, ".toasts")
+  assert.ok(
+    toasts.some((body) => hasDecl(body, "bottom", "84px")),
+    "toasts must clear the pinned terminal bar at 560px",
+  )
+})
+
+test("D6: 1100px block only refines the title and dead fab rules are removed", () => {
+  const blocks1100 = mediaBlocks(1100)
+  const titles = ruleBodies(blocks1100, ".job-header__title")
+  assert.ok(
+    titles.some((body) => hasDecl(body, "font-size", "1.7rem")),
+    "1100px block must keep the flat title size refinement",
+  )
+  for (const selector of [
+    ".job-header__actions",
+    ".job-header__main",
+    ".job-header__meta",
+    ".job-header__chips",
+    ".detail__scroll",
+  ]) {
+    assert.ok(
+      blocks1100.every((block) => !block.includes(selector)),
+      `1100px block must not duplicate the 1260px ${selector} rules`,
+    )
+  }
+  const mobile = mediaBlocks(860)
+  const fab = ruleBodies(mobile, ".fab")
+  assert.ok(
+    fab.some((body) => hasDecl(body, "display", "none")),
+    "860px breakpoint must keep .fab hidden",
+  )
+  assert.ok(
+    fab.every((body) => !body.includes("18px")),
+    "dead 860px fab offset rules must stay removed",
+  )
+  assert.equal(mediaBlocks(1080).length, 1, "1080px rules must live in one consolidated block")
+  assert.equal(mediaBlocks(860).length, 1, "860px rules must live in one consolidated block")
+  assert.equal(mediaBlocks(560).length, 1, "560px rules must live in one consolidated block")
+  const small = mediaBlocks(560)
+  assert.ok(
+    small.every((block) => !block.includes(".fab")),
+    "560px block must not resurrect dead fab sizing",
+  )
+  assert.ok(
+    small.some((block) => block.includes(".git-chip")),
+    "560px git chip rules must live in the main 560px block",
+  )
+  assert.ok(
+    small.some((block) => block.includes(".terminal-head__statuslabel")),
+    "560px terminal head rules must live in the main 560px block",
+  )
+})
+
+test("D7: desktop shell keeps its 920px minimum so small layouts are browser-only", () => {
+  const main = readFileSync(new URL("../electron/main.ts", import.meta.url), "utf8")
+  assert.ok(main.includes("minWidth: 920"), "desktop shell minimum width must stay 920px")
+  assert.ok(main.includes("minHeight: 620"), "desktop shell minimum height must stay 620px")
+})
+
+test("D8: maximized detail content is capped and centered and the empty state stays capped", () => {
+  assert.ok(css.includes("--content-max: 1440px"), "content cap token must stay 1440px")
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const scrolls = ruleBodies([base], ".detail__scroll")
+  assert.ok(
+    scrolls.some((body) => hasDecl(body, "max-width", "var(--content-max)")),
+    "detail content must stay capped at maximized widths",
+  )
+  assert.ok(
+    scrolls.some((body) => hasDecl(body, "margin", "0 auto")),
+    "detail content must stay centered under the cap",
+  )
+  const empty = ruleBodies([base], ".empty")
+  assert.ok(
+    empty.some((body) => hasDecl(body, "max-width", "1240px")),
+    "empty state must stay capped at maximized widths",
+  )
+  assert.ok(
+    empty.some((body) => hasDecl(body, "margin", "0 auto")),
+    "empty state must stay centered under its cap",
+  )
+})
+
+test("D9: delete icon-button aligns right when header actions wrap at 1260px and resets at 560px", () => {
+  const narrow = mediaBlocks(1260)
+  const narrowButton = ruleBodies(narrow, ".job-header__actions .icon-button")
+  assert.ok(
+    narrowButton.some((body) => hasDecl(body, "margin-left", "auto")),
+    "wrapped delete button must align to the right edge",
+  )
+  const small = mediaBlocks(560)
+  const smallButton = ruleBodies(small, ".job-header__actions .icon-button")
+  assert.ok(
+    smallButton.some((body) => hasDecl(body, "margin-left", "0")),
+    "delete button must reset in the single-column 560px grid",
+  )
+  assert.ok(
+    smallButton.some((body) => hasDecl(body, "justify-self", "start")),
+    "delete button must keep start alignment at 560px",
   )
 })

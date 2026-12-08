@@ -128,7 +128,10 @@ Telegram access is saved in `state.json` alongside all other settings — keys `
 npm run typecheck   # TypeScript
 npm test            # parser, engine, store, and UI logic tests
 npm run build       # typecheck + client build + Electron bundles
+npm run visual:check # build, then screenshot Relay at 390/920/1240/1920 widths and fail on horizontal overflow
 ```
+
+`npm run visual:check` runs a full build first, serves the built app against a fresh temporary data directory (never your real `data/`), captures offscreen screenshots plus per-capture metrics JSON under the gitignored `test-results/visual/`, and exits non-zero if any capture shows unfiltered horizontal overflow. Screenshots are never committed; see `docs/visual-layout-audit.md` for the audit and the responsive contract tests in `src/styles-responsive.test.ts`.
 
 Layout: `shared/types.ts` (state and API types), `server/` (store, OpenCode client, prompts, engine runners, git worktrees, Telegram, terminal, HTTP/SSE API), `src/` (React UI), `electron/main.ts` (desktop shell). The engine is per-project: recon → plan → dispatch → verify → commit/merge handoff. Session completion is polled (~1.5s), and the browser receives full state snapshots over server-sent events.
 
