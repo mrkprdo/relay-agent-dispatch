@@ -73,7 +73,7 @@ State lives in `./data` by default; set `RELAY_DATA_DIR` to place it elsewhere, 
 Official releases and nightly builds are published by `.github/workflows/release.yml` ("Release (nightly + tagged)") on `windows-latest` with `npm ci` followed by the `npm run package` steps.
 
 - **Official release** — push a `vX.Y.Z` tag (for example `v1.2.3`). The workflow packages the app and publishes the installer to a Release named after the tag with generated notes.
-- **Nightly** — runs daily at `02:00 UTC` (`0 2 * * *`) and publishes to the `nightly` prerelease tag, overwriting the same tag and assets on each run. The notes list commits since the last version tag.
+- **Nightly** — runs daily at `03:17 UTC` (`17 3 * * *`) and publishes to the `nightly` prerelease tag, overwriting the same tag and assets on each run. The notes list commits since the last version tag.
 - **Get the installer** — find the unsigned NSIS `.exe` (plus `latest.yml`, `.blockmap`, and `build-hash.json`) under the `nightly` prerelease or the version Release on the GitHub Releases page. Each run also keeps a `relay-windows-installer` artifact on its Actions run.
 - **Manual run** — trigger it from **Actions → Release (nightly + tagged) → Run workflow** (defaults to the `nightly` channel).
 - The workflow runs `electron-builder` with `--publish never` and never rewrites `electron-builder.yml`: the local generic-provider updater config stays untouched, and nothing is pushed back to the repo — publishing to Releases is done explicitly by the release step.
