@@ -59,6 +59,7 @@ import {
   commitWorktree,
   createWorktree,
   deleteWorktree,
+  ensureRepo,
   ensureWorktree,
   inspectRepo,
   isMerged,
@@ -142,6 +143,7 @@ export class Engine {
   private permissionTasks = new Map<string, string>()
   private inquiryTasks = new Map<string, string>()
   private repo: RepoInfo | null | undefined
+  private pendingRepoInitPath: string | null = null
 
   constructor(
     private readonly store: Store,
@@ -202,6 +204,26 @@ export class Engine {
 
   invalidateRepo(): void {
     this.repo = undefined
+    this.pendingRepoInitPath = null
+  }
+
+  private async requireRepo(): Promise<RepoInfo> {
+    if (this.repo) return this.repo
+    const ensured = await ensureRepo(this.record.path)
+    this.repo = ensured.repo
+    if (ensured.initialized) this.pendingRepoInitPath = ensured.repo.root
+    return ensured.repo
+  }
+
+  private consumeRepoInitLog(task: Task): void {
+    if (!this.pendingRepoInitPath) return
+    const path = this.pendingRepoInitPath
+    this.pendingRepoInitPath = null
+    addLog(
+      task,
+      "info",
+      `Initialized a git repository in ${path} with an initial commit`,
+    )
   }
 
   private async requireFolder(): Promise<string> {
@@ -219,12 +241,7 @@ export class Engine {
     return Math.max(1, this.store.settings.maxConcurrentJobs)
   }
 
-  private assertCanStart(repo: RepoInfo | null, needsRepo = true): void {
-    if (needsRepo && !repo) {
-      throw new Error(
-        "Relay requires a git repository so every job can run in its own worktree",
-      )
-    }
+  private assertCapacity(): void {
     if (this.runs.size >= this.capacity()) {
       throw new Error("All job slots are busy. Wait for a run to finish.")
     }
@@ -319,8 +336,8 @@ export class Engine {
     if (!task) throw new Error("Job not found")
     if (this.runs.has(task.id)) throw new Error("This job is already running")
     await this.requireFolder()
-    const repo = await this.detectRepo()
-    this.assertCanStart(repo, task.quickShot !== true)
+    this.assertCapacity()
+    if (task.quickShot !== true) await this.requireRepo()
     if (this.runs.has(task.id) || task.status !== "queued") {
       throw new Error("This job is no longer queued")
     }
@@ -336,8 +353,8 @@ export class Engine {
     attachments: PreparedAttachment[] = [],
   ): Promise<Task> {
     await this.requireFolder()
-    const repo = await this.detectRepo()
-    this.assertCanStart(repo, quickShot !== true)
+    this.assertCapacity()
+    if (!quickShot) await this.requireRepo()
     const task = await this.addTask(
       title,
       brief,
@@ -361,8 +378,8 @@ export class Engine {
     if (!task) throw new Error("Job not found")
     if (startNow) {
       await this.requireFolder()
-      const repo = await this.detectRepo()
-      this.assertCanStart(repo, task.quickShot !== true)
+      this.assertCapacity()
+      if (task.quickShot !== true) await this.requireRepo()
       this.resetTask(task, worktreeMode, continueSessions)
       this.startTaskRun(task)
       return
@@ -401,14 +418,10 @@ export class Engine {
         throw new Error("This job has no worktree")
       }
       await this.requireFolder()
-      const repo = await this.detectRepo()
-      if (!repo) {
-        throw new Error(
-          "Relay requires a git repository so every job can run in its own worktree",
-        )
-      }
+      const repo = await this.requireRepo()
       const worktree = await createWorktree(repo, task.id, "continue")
       task.worktree = worktree
+      this.consumeRepoInitLog(task)
       addLog(
         task,
         "info",
@@ -515,8 +528,8 @@ export class Engine {
     }
     if (options.startNow) {
       await this.requireFolder()
-      const repo = await this.detectRepo()
-      this.assertCanStart(repo)
+      this.assertCapacity()
+      await this.requireRepo()
     }
 
     const draft = buildForkDraft(source, options.instruction ?? "")
@@ -1018,7 +1031,7 @@ export class Engine {
     const path = this.record.path
     if (!path) throw new Error("Set a project directory first")
     const full = await assertDirectory(path)
-    this.repo = undefined
+    this.invalidateRepo()
     void this.scanProject(full, true).catch((error) => {
       this.store.update(() => {
         if (this.record.project) {
@@ -1232,12 +1245,8 @@ export class Engine {
     )
     this.touch()
 
-    const repo = await this.detectRepo()
-    if (!repo) {
-      throw new Error(
-        "Relay requires a git repository so every job can run in its own worktree",
-      )
-    }
+    const repo = await this.requireRepo()
+    this.consumeRepoInitLog(task)
     const worktree = await createWorktree(repo, task.id, worktreeMode)
     task.worktree = worktree
     const workspacePath = worktree.workspace

@@ -48,12 +48,12 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "App",
     file: "src/App.tsx",
     paragraphs: [
-      "Start OpenCode so its local service is running, then launch Relay in a browser or as the desktop app. Source runs need Node 22 or newer, OpenCode V2 installed and running, Git on your PATH, and a project folder that is a git repository, because every job runs in its own worktree and merges back into the checked-out branch.",
+      "Start OpenCode so its local service is running, then launch Relay in a browser or as the desktop app. Source runs need Node 22 or newer, OpenCode V2 installed and running, and Git on your PATH. The project folder does not need to be a git repository ahead of time: when a normal job starts, Relay checks for Git and, if the folder is not already inside a repository, runs git init there and makes an initial commit of the existing non-ignored files (or an empty commit when there is nothing to add), because every job runs in its own worktree and merges back into the checked-out branch. Quick shots are exempt and never initialize a repository.",
       "Choose a project with the project chip in the top bar, check Settings if you want anything other than the defaults, then add a job. The first job scans the repository, and later jobs reuse the cached brief, so use Rescan after large changes.",
     ],
     bullets: [
       "Step 1: Start the local OpenCode service, then launch Relay.",
-      "Step 2: Choose a git project folder in the top bar.",
+      "Step 2: Choose a project folder in the top bar; Relay initializes it as a git repository when the first normal job starts, if needed.",
       "Step 3: Review Settings, especially models, effort, and permissions.",
       "Step 4: Add a job with New job, then watch it run in the workspace.",
       "Step 5: Collect the result from your working tree, or review the kept branch if the job did not merge.",
@@ -66,7 +66,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/components/ProjectSwitcher.tsx",
     paragraphs: [
       "Relay keeps a separate queue, history, and cached repo brief per project, and restores the last active project on startup. Switching projects only changes the view, and running jobs keep going in the background.",
-      "Each project must be a git repository. Every job runs in its own worktree and merges back into the branch that was checked out when the job started.",
+      "A project folder does not need to be a git repository ahead of time. When a normal job starts, Relay checks for Git; if the folder is not already inside a repository, it runs git init in that folder (never in an ancestor folder, and never nested inside an existing repository) and makes one initial commit of the existing non-ignored files, or an empty commit when there is nothing to add. Existing repositories, including a project in a subdirectory of one, are used untouched. Every job runs in its own worktree and merges back into the branch that was checked out when the job started. A detached HEAD or a bare repository is reported as an error instead of being converted, and quick shots never initialize a repository.",
       "Removing a project deletes its Relay history but leaves the folder and OpenCode sessions untouched.",
     ],
   },
@@ -252,7 +252,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       "My checkout is unchanged after a job finished: the branch was not merged, because verification failed, you switched branches, or the merge conflicted. The job log says why and the relay/<task id> branch is kept for review. If restoring your uncommitted edits conflicted after a merge, resolve the markers and drop the relay-autostash stash when satisfied.",
       "The remote is behind after a merge: Relay never pushes. Use the git chip Push, which sends committed history only, so commit remaining working-tree changes first.",
       "Push fails with a SHA-256 and SHA-1 mismatch: the local repository uses the SHA-256 object format but the remote only supports SHA-1. Relay shows a non-blocking notice and still attempts Fetch and Push. Confirm with git rev-parse --show-object-format, unset a sha256 global init.defaultObjectFormat so future repositories are SHA-1, or convert an existing checkout manually outside Relay before pushing yourself.",
-      "Not a git repository: Relay requires git so each job can run in its own worktree. Pick a repository or initialize one first.",
+      "A normal job in a plain folder: Relay no longer fails these. When a normal (non-quick-shot) job starts, Relay checks for Git and, if the project folder is not already inside a git repository, runs git init there and makes one initial commit of the existing non-ignored files (or an empty commit when there is nothing to add), logging Initialized a git repository in <path> with an initial commit. Existing repositories, including a project folder inside a subdirectory of one, are used untouched. A detached HEAD or a bare repository is still an error and is never converted. Quick shots never check for or create a repository.",
+      "Git is not installed or not on PATH: Relay cannot find the git executable, so it cannot check, initialize, or use a repository. Install Git or put it on PATH, then retry. This is distinct from Not a git repository, which the git status chip shows for a folder that simply is not inside a repository.",
       "Telegram bot is silent: check the token in Settings, confirm your chat ID is allowed, and that the machine can reach api.telegram.org. Test bot shows the exact API error.",
       "Limitations: single-user and local-only, with no cloud sync, multi-user auth, or remote deployment.",
       "Jobs are isolated per job, not per subtask, so subtasks of one job share its worktree and the planner is told to avoid same-file parallelism. Concurrent jobs branch from the same HEAD, so overlapping changes can conflict at merge time and the later branch is left for review.",
