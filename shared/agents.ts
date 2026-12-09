@@ -210,6 +210,15 @@ export function resolveSubagentAgent(
   }
 }
 
+export function resolvePreverifyAgent(
+  settings: Settings,
+  agentId?: string | null,
+  taskEffort?: TaskEffort | null,
+): ResolvedAgentProfile {
+  const profile = resolveSubagentAgent(settings, agentId, taskEffort)
+  return profile.readOnly ? defaultSubagentProfile(settings, taskEffort) : profile
+}
+
 export function resolveVerifierAgent(
   settings: Settings,
   taskEffort?: TaskEffort | null,
