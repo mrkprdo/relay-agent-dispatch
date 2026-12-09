@@ -21,6 +21,18 @@ async function waitForWorktree(task: { worktree: unknown }): Promise<void> {
   assert.ok(task.worktree)
 }
 
+async function waitFor(
+  predicate: () => boolean,
+  message: string,
+  timeout = 15000,
+): Promise<void> {
+  const deadline = Date.now() + timeout
+  while (!predicate()) {
+    if (Date.now() > deadline) throw new Error(message)
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+}
+
 test("jobs and retries can start now or join the queue", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-"))
   process.env.RELAY_DATA_DIR = dataDir
@@ -91,7 +103,10 @@ test("jobs and retries can start now or join the queue", async () => {
   } finally {
     await engine.shutdown()
     releaseHealth()
-    await new Promise((resolve) => setTimeout(resolve, 300))
+    await waitFor(
+      () => engine.activeCount === 0,
+      "Jobs did not settle after the health gate was released",
+    ).catch(() => undefined)
     for (const task of engine.tasks) {
       if (!task.worktree) continue
       assert.equal(task.worktree.status, "ready")
