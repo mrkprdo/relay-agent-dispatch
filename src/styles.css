@@ -289,8 +289,11 @@ body:has(.topbar.is-electron) {
 }
 
 .window-control--close:hover {
-  background: #e81123;
   color: #ffffff;
+}
+
+.topbar .icon-button.window-control--close:hover::before {
+  background: #e81123;
 }
 
 .topbar__brand {
@@ -491,29 +494,49 @@ body:has(.topbar.is-electron) {
 }
 
 .icon-button {
+  position: relative;
+  z-index: 0;
   display: grid;
   place-items: center;
   width: 44px;
   height: 44px;
-  border-radius: var(--md-sys-shape-corner-full);
   color: var(--md-sys-color-on-surface-variant);
+  transition: color var(--md-sys-motion-duration-short) linear;
+}
+
+.icon-button::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--md-sys-shape-corner-full);
   transition: background-color var(--md-sys-motion-duration-short) linear,
-    color var(--md-sys-motion-duration-short) linear,
-    transform var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-spring);
+    transform var(--md-sys-motion-duration-short) var(--md-sys-motion-easing-spring),
+    box-shadow var(--md-sys-motion-duration-short) linear;
 }
 
 .icon-button:hover {
-  background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 8%, transparent);
   color: var(--md-sys-color-on-surface);
 }
 
-.icon-button:active {
+.icon-button:hover:not(:disabled)::before {
+  background: color-mix(in srgb, var(--md-sys-color-on-surface-variant) 8%, transparent);
+}
+
+.icon-button:active::before {
   transform: scale(0.94);
 }
 
 .icon-button:disabled {
   color: color-mix(in srgb, var(--md-sys-color-on-surface) 38%, transparent);
-  background: transparent;
+}
+
+.icon-button:focus-visible {
+  outline: none;
+}
+
+.icon-button:focus-visible::before {
+  box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
 }
 
 /* ---------- Layout ---------- */
@@ -569,8 +592,11 @@ body:has(.topbar.is-electron) {
 
 .queue__new {
   display: none;
-  background: var(--md-sys-color-primary-container);
   color: var(--md-sys-color-on-primary-container);
+}
+
+.queue__new::before {
+  background: var(--md-sys-color-primary-container);
 }
 
 .signal-chip {
@@ -1007,12 +1033,11 @@ button.runner__now:hover {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: var(--md-sys-shape-corner-full);
   color: var(--md-sys-color-on-surface-variant);
   transition: background-color var(--md-sys-motion-duration-short) linear;
 }
 
-.mini-button:hover {
+.icon-button.mini-button:hover::before {
   background: color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent);
 }
 
@@ -3965,9 +3990,12 @@ button.runner__now:hover {
 }
 
 .project-row__remove:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--md-sys-color-error) 12%, transparent);
   color: var(--md-sys-color-error);
   opacity: 1;
+}
+
+.icon-button.project-row__remove:hover:not(:disabled)::before {
+  background: color-mix(in srgb, var(--md-sys-color-error) 12%, transparent);
 }
 
 .project-row--browse {
@@ -4623,12 +4651,11 @@ button.runner__now:hover {
   width: 30px;
   height: 30px;
   flex: 0 0 auto;
-  border-radius: var(--md-sys-shape-corner-full);
   color: inherit;
   transition: background-color var(--md-sys-motion-duration-short) linear;
 }
 
-.terminal-head__button:hover {
+.icon-button.terminal-head__button:hover::before {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
@@ -4707,7 +4734,7 @@ button.runner__now:hover {
   cursor: default;
 }
 
-.terminal-head__button:disabled:hover {
+.terminal-head__button:disabled:hover::before {
   background: transparent;
 }
 
@@ -4823,20 +4850,41 @@ button.runner__now:hover {
 }
 
 .toast__close {
+  position: relative;
+  z-index: 0;
   display: grid;
   place-items: center;
   width: 32px;
   height: 32px;
   flex: 0 0 auto;
-  border-radius: var(--md-sys-shape-corner-full);
   color: inherit;
   opacity: 0.7;
 }
 
+.toast__close::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: var(--md-sys-shape-corner-full);
+}
+
 .toast__close:hover,
 .toast__close:focus-visible {
-  background: color-mix(in srgb, currentColor 10%, transparent);
   opacity: 1;
+}
+
+.toast__close:hover::before,
+.toast__close:focus-visible::before {
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+
+.toast__close:focus-visible {
+  outline: none;
+}
+
+.toast__close:focus-visible::before {
+  box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
 }
 
 /* ---------- Empty state ---------- */

@@ -834,3 +834,55 @@ test("manual dialog is 60vw wide on desktop, floored at 640px, and full-width at
   const manual = readFileSync(new URL("./components/ManualSheet.tsx", import.meta.url), "utf8")
   assert.ok(manual.includes('size="xl"'), "manual must use the xl sheet size")
 })
+
+test("circular icon buttons keep a square hit area with the circle on a pseudo-element", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const iconButton = ruleBodies([base], ".icon-button")
+  assert.ok(
+    iconButton.some(
+      (body) => hasDecl(body, "width", "44px") && !body.includes("border-radius"),
+    ),
+    "icon-button itself must carry no border-radius so the full 44px box stays clickable",
+  )
+  const circle = ruleBodies([base], ".icon-button::before")
+  assert.ok(
+    circle.some((body) => hasDecl(body, "border-radius", "var(--md-sys-shape-corner-full)")),
+    "icon-button circle must be drawn on ::before",
+  )
+  assert.ok(
+    circle.some((body) => hasDecl(body, "position", "absolute")),
+    "icon-button circle must be positioned on ::before",
+  )
+  const activeCircle = ruleBodies([base], ".icon-button:active::before")
+  assert.ok(
+    activeCircle.some((body) => hasDecl(body, "transform", "scale(0.94)")),
+    "press shrink must apply to ::before so it cannot move the hit area off the cursor",
+  )
+  assert.ok(
+    !base.includes(".icon-button:active {"),
+    "icon-button itself must not scale on :active",
+  )
+  const focusCircle = ruleBodies([base], ".icon-button:focus-visible::before")
+  assert.ok(
+    focusCircle.some((body) => body.includes("box-shadow: inset 0 0 0 3px")),
+    "icon-button focus ring must be drawn on ::before",
+  )
+  const windowClose = ruleBodies([base], ".topbar .icon-button.window-control--close:hover::before")
+  assert.ok(
+    windowClose.some((body) => hasDecl(body, "background", "#e81123")),
+    "window close hover red must be drawn on ::before",
+  )
+  const toastClose = ruleBodies([base], ".toast__close")
+  assert.ok(
+    toastClose.some(
+      (body) => hasDecl(body, "width", "32px") && !body.includes("border-radius"),
+    ),
+    "toast close must carry no border-radius so its full box stays clickable",
+  )
+  const toastCircle = ruleBodies([base], ".toast__close::before")
+  assert.ok(
+    toastCircle.some((body) => hasDecl(body, "border-radius", "var(--md-sys-shape-corner-full)")),
+    "toast close circle must be drawn on ::before",
+  )
+})
