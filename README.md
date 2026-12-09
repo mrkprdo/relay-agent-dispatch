@@ -52,7 +52,7 @@ npm run package   # build, then create the installer in release/
 npm run install   # silently install the newest installer from release/
 ```
 
-Or run without installing: `npm run electron`. For desktop development with hot reload, run `npm run dev` in one terminal and `npm run electron:dev` in another. The top-level `Makefile` (`make build`, `make package`, `make install`) runs the same first three steps.
+Or run without installing: `npm run electron`. For desktop development with hot reload, run `npm run dev` in one terminal and `npm run electron:dev` in another. The top-level `Makefile` provides `make test`, `make build`, and `make package`; `make build` and `make package` run `npm test` before `npm run build`/`npm run package`.
 
 The packaged app keeps its state in `%APPDATA%\Relay\data`; dev runs use `./data`. It checks for updates on startup and every six hours and prompts before downloading. Point **Settings → App updates** at a local folder or a URL serving `latest.yml`, the installer, and its `.blockmap` to publish updates: bump `version` in `package.json`, run `make package`, copy those files plus `build-hash.json` from `release/` into the feed, and running apps will offer the update. **Settings → App updates → Check now** checks immediately.
 
@@ -127,10 +127,15 @@ Telegram access is saved in `state.json` alongside all other settings — keys `
 
 ```sh
 npm run typecheck   # TypeScript
-npm test            # parser, engine, store, and UI logic tests
-npm run build       # typecheck + client build + Electron bundles
+npm test            # full test suite (server, shared, src, electron, scripts)
+npm run build       # typecheck + client build + Electron bundles (compile only)
 npm run visual:check # build, then screenshot Relay at 390/920/1240/1920 widths and fail on horizontal overflow
+make test           # same test suite via the Makefile
+make build          # npm test, then npm run build
+make package        # npm test, then npm run package
 ```
+
+`make build` and `make package` run `npm test` before compiling/packaging, so the tests gate the Makefile build; `npm run build` itself stays compile-only. See `docs/test-coverage.md` for the coverage definition and inventory.
 
 `npm run visual:check` runs a full build first, serves the built app against a fresh temporary data directory (never your real `data/`), captures offscreen screenshots plus per-capture metrics JSON under the gitignored `test-results/visual/`, and exits non-zero if any capture shows unfiltered horizontal overflow. Screenshots are never committed; see `docs/visual-layout-audit.md` for the audit and the responsive contract tests in `src/styles-responsive.test.ts`.
 
