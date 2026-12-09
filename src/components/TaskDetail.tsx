@@ -628,7 +628,7 @@ export function TaskDetail({
 
             <section className="card">
               <header className="card__head">
-                <h2 className="card__title">{task.quickShot ? "Response" : "Plan"}</h2>
+                <h2 className="card__title">{task.quickShot && !task.plan ? "Response" : "Plan"}</h2>
                 <span className="card__meta">
                   {task.plan
                     ? `${plural(task.subtasks.length, "subtask")}${failedSubtasks ? ` · ${failedSubtasks} failed` : ""}`
@@ -1244,7 +1244,7 @@ function Track({
           index="3"
           label="Verify"
           detail={
-            task.quickShot
+            task.quickShot && !task.plan
               ? "Skipped"
               : task.verification.status === "skipped"
                 ? task.status === "failed" || task.status === "cancelled"

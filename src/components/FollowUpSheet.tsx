@@ -24,7 +24,7 @@ interface FollowUpSheetProps {
 
 export function followUpNeedsWorktree(task: Task | null, quickShot: boolean): boolean {
   if (!task) return false
-  return !quickShot && !task.worktree && task.quickShot !== true
+  return !quickShot && !task.worktree
 }
 
 export function FollowUpSheet({
@@ -83,10 +83,6 @@ export function FollowUpSheet({
   async function submit(createWorktree = false, event?: FormEvent) {
     event?.preventDefault()
     if (submitting) return
-    if (task?.quickShot === true && !quickShot) {
-      setError("Quick-shot jobs can only send quick-shot follow-ups. Check Quick shot.")
-      return
-    }
     if (!sessionID) {
       setError("Choose a subagent session to continue.")
       return
@@ -122,7 +118,7 @@ export function FollowUpSheet({
 
   const selected = targets.find((subtask) => subtask.sessionID === sessionID)
   const needsWorktree = followUpNeedsWorktree(task, quickShot)
-  const quickShotConflict = task?.quickShot === true && !quickShot
+  const promotesQuickShot = task?.quickShot === true && !quickShot
 
   return (
     <Sheet
@@ -151,7 +147,7 @@ export function FollowUpSheet({
             <button
               className="button button--primary"
               onClick={() => void submit()}
-              disabled={submitting || targets.length === 0 || quickShotConflict}
+              disabled={submitting || targets.length === 0}
             >
               <Icon
                 name={submitting ? "loader" : "message"}
@@ -175,8 +171,9 @@ export function FollowUpSheet({
             ) : null}
           </span>
           <span className="field__help">
-            Relay reopens this subagent&rsquo;s existing OpenCode session. Its transcript,
-            tool history, and edits stay in context.
+            {promotesQuickShot
+              ? "Relay starts a new edit-capable session in the worktree and carries this session's quick-shot Q&A into its context. The original read-only session is not reused."
+              : "Relay reopens this subagent's existing OpenCode session. Its transcript, tool history, and edits stay in context."}
           </span>
           <select
             className="select"
@@ -197,7 +194,9 @@ export function FollowUpSheet({
           <span className="field__help">
             {quickShot
               ? "Sent directly to the selected session for a direct answer. No verifier, commit, or merge runs."
-              : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
+              : promotesQuickShot
+                ? "This is sent to a new edit-capable agent session in the worktree, not to the harness. The quick-shot Q&A is carried into its context."
+                : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
             {estimate !== null ? (
               <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
             ) : null}
@@ -251,12 +250,13 @@ export function FollowUpSheet({
           </span>
         </label>
 
-        {quickShotConflict ? (
-          <div className="inline-warn">
-            <Icon name="alert" size={16} />
+        {promotesQuickShot ? (
+          <div className="inline-ok">
+            <Icon name="check-circle" size={16} />
             <span>
-              Quick-shot jobs run in the project folder and have no worktree. Check Quick
-              shot to send a read-only follow-up.
+              {task.worktree
+                ? "This follow-up runs in the job's worktree. Relay will continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."
+                : "This quick-shot job runs in the project folder and has no worktree yet. On confirmation, Relay will create a worktree from the current HEAD and continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."}
             </span>
           </div>
         ) : null}
@@ -291,8 +291,9 @@ export function FollowUpSheet({
               <span>
                 <strong>This job has no worktree</strong>
                 <br />
-                Relay will create a temporary git worktree from the current HEAD, then
-                run this follow-up in the selected session.
+                {promotesQuickShot
+                  ? "Relay will create a worktree from the current HEAD and continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up."
+                  : "Relay will create a temporary git worktree from the current HEAD, then run this follow-up in the selected session."}
               </span>
             </div>
             <div className="sheet__actions">

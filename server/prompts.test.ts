@@ -8,6 +8,7 @@ import {
   parseReconBrief,
   parseVerification,
   planPrompt,
+  promotedFollowUpPrompt,
   quickFollowUpPrompt,
   quickShotPrompt,
   questionRule,
@@ -262,4 +263,34 @@ test("job prompts state that Relay merges verified work into the base branch", (
     assert.match(prompt, /merges the branch into the/)
     assert.doesNotMatch(prompt, /never merges into the selected checkout/)
   }
+})
+
+test("promoted follow-up prompt carries the quick-shot Q&A and prior follow-ups", () => {
+  const prompt = promotedFollowUpPrompt(
+    { seq: 5, title: "Explain the loop", brief: "Why does login bounce?" },
+    { id: "q1", title: "Quick shot", result: "The loop is in auth.ts." },
+    "Now add a regression test for the redirect.",
+    false,
+    undefined,
+    [
+      {
+        text: "And why does the cookie expire?",
+        result: "Because the cookie is not set on the redirect.",
+      },
+    ],
+  )
+  assert.match(prompt, /JOB #5/)
+  assert.match(prompt, /Why does login bounce\?/)
+  assert.match(prompt, /The loop is in auth\.ts\./)
+  assert.match(prompt, /And why does the cookie expire\?/)
+  assert.match(prompt, /Because the cookie is not set on the redirect\./)
+  assert.match(prompt, /Now add a regression test for the redirect\./)
+  assert.match(prompt, /fresh session continuing a read-only quick-shot/)
+  assert.match(prompt, /original session cannot edit/)
+  assert.match(prompt, /work in this worktree/i)
+  assert.match(prompt, /Do not create worktrees, switch branches, rewrite git history, or push/)
+  assert.match(prompt, /SUMMARY: what you changed/)
+  assert.match(prompt, /CHANGED: comma-separated paths/)
+  assert.match(prompt, /VERIFY: commands or checks run and their result/)
+  assert.match(prompt, /OPEN: anything unfinished or risky/)
 })
