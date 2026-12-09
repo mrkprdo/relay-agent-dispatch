@@ -15,6 +15,18 @@ test("normalizes task effort overrides", () => {
   assert.deepEqual(normalizeEffort({ harness: "   " }), { harness: null })
 })
 
+test("normalizes verifier task effort overrides", () => {
+  assert.deepEqual(normalizeEffort({ verifier: " high " }), { verifier: "high" })
+  assert.deepEqual(normalizeEffort({ verifier: null }), { verifier: null })
+  assert.deepEqual(normalizeEffort({ verifier: "   " }), { verifier: null })
+  assert.deepEqual(normalizeEffort({ verifier: 3 }), {})
+  assert.deepEqual(normalizeEffort({ harness: "high", subagent: "low", verifier: "medium" }), {
+    harness: "high",
+    subagent: "low",
+    verifier: "medium",
+  })
+})
+
 test("task effort inherits the configured effort until overridden", () => {
   assert.equal(effectiveEffort(undefined, "high"), "high")
   assert.equal(effectiveEffort(undefined, null), null)

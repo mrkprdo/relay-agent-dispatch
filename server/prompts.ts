@@ -1,13 +1,46 @@
 import type {
+  AgentCatalogEntry,
   FollowUp,
   PlanSubtask,
   ProjectContext,
+  ResolvedAgentProfile,
   Subtask,
   Task,
   TaskAttachment,
   TaskPlan,
 } from "../shared/types"
+import { normalizeAgentID } from "../shared/agents"
 import { formatBytes } from "./attachments"
+
+export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
+
+function agentPromptLines(agent: SubtaskAgentInfo | undefined): string[] {
+  if (!agent) return []
+  return [
+    `Agent: ${agent.label} (${agent.id}) — ${agent.role}`,
+    agent.readOnly
+      ? "Read-only: report findings only; do not edit files or run mutating commands."
+      : "You may edit files and run commands for this subtask.",
+  ]
+}
+
+function availableSubagentsLines(catalog: AgentCatalogEntry[]): string[] {
+  return [
+    "",
+    "Available subagents:",
+    ...catalog.map(
+      (entry) =>
+        `- ${entry.id}: ${entry.name} — ${entry.role} (${entry.readOnly ? "read-only, cannot edit files" : "can edit files"})`,
+    ),
+    "- Set each subtask's agent to exactly one listed id.",
+    "- Use 'subagent' when unsure or when the catalog has only the default.",
+    "- Assign investigator for read-only fact-finding: before a dependent coder subtask when it needs the findings, otherwise in parallel.",
+    "- Assign coder for implementation.",
+    "- Assign qa for test-only work.",
+    "- Assign custom profiles strictly by their role text.",
+    "- Only leave subtasks independent (no dependsOn) when their owned files are disjoint; otherwise add a dependency.",
+  ]
+}
 
 const PLAN_START = "<<<PLAN_JSON>>>"
 const PLAN_END = "<<<END_PLAN_JSON>>>"
@@ -69,6 +102,7 @@ export function planPrompt(
   project: ProjectContext,
   maxSubtasks: number,
   workspacePath = project.path,
+  catalog?: AgentCatalogEntry[],
 ): string {
   return [
     HARNESS_SYSTEM_NOTE,
@@ -97,6 +131,7 @@ export function planPrompt(
     "- A final verification step is run separately; do not add a pure review subtask unless it changes files.",
     "- Use ids s1, s2, ... and reference them in dependsOn.",
     "- Do not ask questions. Plan from the brief and make assumptions explicit.",
+    ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     PLAN_START,
@@ -112,6 +147,7 @@ export function planPrompt(
             files: ["relative/path"],
             acceptance: "how to prove this is done",
             dependsOn: [],
+            ...(catalog ? { agent: "subagent" } : {}),
           },
         ],
         verify: "what the verifier should check, or null",
@@ -131,6 +167,7 @@ export function subtaskPrompt(
   upstream: Subtask[],
   allowQuestions = false,
   workspacePath = project.path,
+  agent?: SubtaskAgentInfo,
 ): string {
   const planLines = plan.subtasks.map((item) => {
     const state =
@@ -139,7 +176,12 @@ export function subtaskPrompt(
         : upstream.some((done) => done.id === item.id)
           ? "upstream result attached"
           : "not your responsibility"
-    return `- ${item.id}: ${item.title} (${state})`
+    const agentText = item.agentId
+      ? agent && agent.id === item.agentId
+        ? ` [agent: ${agent.label} (${item.agentId})]`
+        : ` [agent: ${item.agentId}]`
+      : ""
+    return `- ${item.id}: ${item.title} (${state})${agentText}`
   })
 
   const upstreamText =
@@ -173,6 +215,7 @@ export function subtaskPrompt(
     "Your subtask:",
     subtask.title,
     subtask.instructions,
+    ...agentPromptLines(agent),
     "",
     `Files you own: ${subtask.files.length ? subtask.files.join(", ") : "choose the smallest set needed"}`,
     `Acceptance: ${subtask.acceptance || "The subtask is complete and the repository is consistent."}`,
@@ -199,6 +242,7 @@ export function retrySubtaskPrompt(
   task: Pick<Task, "seq" | "title" | "brief">,
   subtask: Subtask,
   allowQuestions = false,
+  agent?: SubtaskAgentInfo,
 ): string {
   return [
     `This is a retry of subtask ${subtask.id} — ${subtask.title} for JOB #${task.seq}: ${task.title}.`,
@@ -213,6 +257,7 @@ export function retrySubtaskPrompt(
     "Your subtask:",
     subtask.title,
     subtask.instructions,
+    ...agentPromptLines(agent),
     "",
     `Files you own: ${subtask.files.length ? subtask.files.join(", ") : "choose the smallest set needed"}`,
     `Acceptance: ${subtask.acceptance || "The subtask is complete and the repository is consistent."}`,
@@ -451,6 +496,7 @@ interface PlanLimits {
   maxSubtasks: number
   title: string
   brief: string
+  allowedAgents?: readonly string[]
 }
 
 function fallbackSubtask(planId: string, title: string, brief: string): PlanSubtask {
@@ -461,6 +507,7 @@ function fallbackSubtask(planId: string, title: string, brief: string): PlanSubt
     acceptance: "The job brief is satisfied and the project's checks pass.",
     files: [],
     dependsOn: [],
+    agentId: null,
   }
 }
 
@@ -508,6 +555,13 @@ export function parsePlan(raw: string, limits: PlanLimits): TaskPlan {
       : []
   if (rawSubtasks.length === 0) return fallbackPlan(limits)
 
+  const allowedAgents = limits.allowedAgents
+    ? new Set(
+        limits.allowedAgents
+          .map((entry) => normalizeAgentID(entry))
+          .filter((entry): entry is string => entry !== null),
+      )
+    : null
   const seen = new Set<string>()
   const subtasks: PlanSubtask[] = []
   for (const [index, entry] of rawSubtasks.slice(0, limits.maxSubtasks).entries()) {
@@ -517,6 +571,11 @@ export function parsePlan(raw: string, limits: PlanLimits): TaskPlan {
     let id = rawId || `s${index + 1}`
     while (seen.has(id)) id = `${id}_`
     seen.add(id)
+    const normalizedAgent = normalizeAgentID(item.agent ?? item.agentId)
+    const agentId =
+      normalizedAgent && (!allowedAgents || allowedAgents.has(normalizedAgent))
+        ? normalizedAgent
+        : null
     subtasks.push({
       id,
       title: stringValue(item.title, `Step ${index + 1}`),
@@ -526,6 +585,7 @@ export function parsePlan(raw: string, limits: PlanLimits): TaskPlan {
       acceptance: stringValue(item.acceptance ?? item.done ?? item.criteria),
       files: stringList(item.files ?? item.paths),
       dependsOn: stringList(item.dependsOn ?? item.depends ?? item.after),
+      agentId,
     })
   }
   if (subtasks.length === 0) return fallbackPlan(limits)

@@ -66,6 +66,7 @@ export function NewTaskSheet({
   const [brief, setBrief] = useState("")
   const [harnessEffort, setHarnessEffort] = useState(INHERIT)
   const [subagentEffort, setSubagentEffort] = useState(INHERIT)
+  const [verifierEffort, setVerifierEffort] = useState(INHERIT)
   const [quickShot, setQuickShot] = useState(false)
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [removedAttachmentIDs, setRemovedAttachmentIDs] = useState<string[]>([])
@@ -82,6 +83,7 @@ export function NewTaskSheet({
     setBrief(task?.brief ?? "")
     setHarnessEffort(effortValue(task?.effort?.harness))
     setSubagentEffort(effortValue(task?.effort?.subagent))
+    setVerifierEffort(effortValue(task?.effort?.verifier))
     setQuickShot(task ? task.quickShot === true : quickShotPreset === true)
     setStagedAttachments([])
     setRemovedAttachmentIDs([])
@@ -152,8 +154,10 @@ export function NewTaskSheet({
     const effort: TaskEffort = {}
     const harness = effortOverride(harnessEffort)
     const subagent = effortOverride(subagentEffort)
+    const verifier = effortOverride(verifierEffort)
     if (harness !== undefined) effort.harness = harness
     if (subagent !== undefined) effort.subagent = subagent
+    if (verifier !== undefined) effort.verifier = verifier
     try {
       await onSubmit(
         title.trim(),
@@ -174,12 +178,22 @@ export function NewTaskSheet({
 
   const harnessVariants = variantsFor(models, settings?.harnessModel ?? null)
   const subagentVariants = variantsFor(models, settings?.subagentModel ?? null)
+  const verifierVariants = variantsFor(
+    models,
+    settings?.verifierModel ?? settings?.subagentModel ?? null,
+  )
   const harnessOptions = isVariant(harnessEffort)
     ? effortOptions(harnessVariants, harnessEffort)
     : harnessVariants
   const subagentOptions = isVariant(subagentEffort)
     ? effortOptions(subagentVariants, subagentEffort)
     : subagentVariants
+  const verifierOptions = isVariant(verifierEffort)
+    ? effortOptions(verifierVariants, verifierEffort)
+    : verifierVariants
+  const verifierInheritEffort = settings?.verifierModel
+    ? settings?.verifierEffort
+    : settings?.subagentEffort
 
   return (
     <Sheet
@@ -375,6 +389,39 @@ export function NewTaskSheet({
                   ? "Loading effort levels…"
                   : subagentVariants.length === 0
                     ? isVariant(subagentEffort)
+                      ? "This model did not report effort levels. The saved value may fail."
+                      : "This model does not expose effort levels."
+                    : null}
+            </span>
+          </label>
+          <label className="field">
+            <span className="field__label">Verifier effort</span>
+            <select
+              className="select"
+              value={verifierEffort}
+              onChange={(event) => setVerifierEffort(event.target.value)}
+              disabled={quickShot || (!settings?.verifierModel && !settings?.subagentModel)}
+            >
+              <option value={INHERIT}>
+                Use settings{verifierInheritEffort ? ` (${verifierInheritEffort})` : ""}
+              </option>
+              <option value={MODEL_DEFAULT}>Model default</option>
+              {verifierOptions.map((variant) => (
+                <option key={variant} value={variant}>
+                  {variant}
+                  {!verifierVariants.includes(variant) ? " (saved)" : ""}
+                </option>
+              ))}
+            </select>
+            <span className="field__hint">
+              {quickShot
+                ? "Not used for quick shots — there is no verifier step."
+                : !settings?.verifierModel && !settings?.subagentModel
+                ? "Choose a verifier or subagent model in Settings to override effort."
+                : catalogLoading
+                  ? "Loading effort levels…"
+                  : verifierVariants.length === 0
+                    ? isVariant(verifierEffort)
                       ? "This model did not report effort levels. The saved value may fail."
                       : "This model does not expose effort levels."
                     : null}

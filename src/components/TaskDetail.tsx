@@ -3,6 +3,7 @@ import type {
   AppState,
   ForkTaskInput,
   InquiryAnswer,
+  Settings,
   SubtaskStatus,
   Task,
   TaskStatus,
@@ -11,6 +12,7 @@ import type {
 } from "../../shared/types"
 import { isPreviewableImage } from "../../shared/types"
 import { canForkTask } from "../../shared/fork"
+import { specialtyAgentLabel } from "../../shared/agents"
 import {
   formatBytes,
   formatClock,
@@ -62,6 +64,9 @@ function effortOverrideLabel(task: Task): string | null {
   }
   if (task.effort?.subagent !== undefined) {
     parts.push(`Subagent ${task.effort.subagent ?? "model default"}`)
+  }
+  if (task.effort?.verifier !== undefined) {
+    parts.push(`Verifier ${task.effort.verifier ?? "model default"}`)
   }
   return parts.length ? parts.join(" · ") : null
 }
@@ -691,6 +696,7 @@ export function TaskDetail({
                       now={now}
                       onTranscript={onTranscript}
                       defaultReportOpen={task.quickShot}
+                      agentLabel={specialtyAgentLabel(state.settings as unknown as Settings, subtask.agentId)}
                       onFollowUp={finished ? onFollowUpOpen : undefined}
                       followUpDisabled={followUpDisabled}
                       followUpTitle={

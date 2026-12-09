@@ -29,6 +29,33 @@ export interface ModelChoice {
   label?: string
 }
 
+export interface SpecialtyAgentProfile {
+  id: string
+  name: string
+  role: string
+  model: ModelChoice | null
+  effort: string | null
+  agent: string
+  readOnly: boolean
+}
+
+export interface AgentCatalogEntry {
+  id: string
+  name: string
+  role: string
+  readOnly: boolean
+}
+
+export interface ResolvedAgentProfile {
+  id: string
+  label: string
+  role: string
+  model: ModelChoice | null
+  effort: string | null
+  agent: string
+  readOnly: boolean
+}
+
 export type UpdateFeedType = "local" | "remote"
 
 export interface Settings {
@@ -47,6 +74,11 @@ export interface Settings {
   subagentEffort: string | null
   harnessAgent: string
   subagentAgent: string
+  verifierModel?: ModelChoice | null
+  verifierEffort?: string | null
+  verifierAgent?: string
+  useSpecialtySubagents?: boolean
+  specialtyAgents?: SpecialtyAgentProfile[]
   autoApprove: boolean
   autoRun: boolean
   allowQuestions: boolean
@@ -99,6 +131,7 @@ export interface PlanSubtask {
   acceptance: string
   files: string[]
   dependsOn: string[]
+  agentId?: string | null
 }
 
 export interface TaskPlan {
@@ -111,6 +144,7 @@ export interface TaskPlan {
 export interface TaskEffort {
   harness?: string | null
   subagent?: string | null
+  verifier?: string | null
 }
 
 export interface TokenUsage {
@@ -550,6 +584,11 @@ export interface UpdateSettingsInput {
   subagentEffort?: string | null
   harnessAgent?: string
   subagentAgent?: string
+  verifierModel?: ModelChoice | null
+  verifierEffort?: string | null
+  verifierAgent?: string
+  useSpecialtySubagents?: boolean
+  specialtyAgents?: SpecialtyAgentProfile[]
   autoApprove?: boolean
   autoRun?: boolean
   allowQuestions?: boolean

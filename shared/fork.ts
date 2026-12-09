@@ -122,6 +122,8 @@ function planSection(task: Task): Section | null {
     const lines = [
       `### ${id}${title ? ` · ${title}` : ""}${status ? ` (${status})` : ""}`,
     ]
+    const agentId = text(subtask.agentId)
+    if (agentId) lines.push(`Agent: ${agentId}`)
     const files = Array.isArray(subtask.files) ? subtask.files.map(text).filter(Boolean) : []
     if (files.length > 0) lines.push(`Files: ${files.join(", ")}`)
     const result = labeled("Result", subtask.result)

@@ -215,6 +215,21 @@ test("buildForkDraft omits empty sections and falls back to the default instruct
   assert.ok(draft.brief.endsWith(FORK_DEFAULT_INSTRUCTION))
 })
 
+test("buildForkDraft lists the assigned agent under each subtask heading", () => {
+  const source = task({
+    subtasks: [
+      subtask({ id: "s1", title: "Investigate", agentId: "investigator" }),
+      subtask({ id: "s2", title: "Implement", agentId: "coder" }),
+      subtask({ id: "s3", title: "Plain subtask" }),
+    ],
+  })
+
+  const draft = buildForkDraft(source)
+  assert.ok(draft.brief.includes("### s1 · Investigate (done)\nAgent: investigator"))
+  assert.ok(draft.brief.includes("### s2 · Implement (done)\nAgent: coder"))
+  assert.equal(draft.brief.includes("### s3 · Plain subtask (done)\nAgent:"), false)
+})
+
 test("buildForkDraft is deterministic", () => {
   const source = task({
     summary: "summary",

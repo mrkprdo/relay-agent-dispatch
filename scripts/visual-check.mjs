@@ -207,13 +207,14 @@ function seedStateFile(dataDir) {
   const longUrl =
     "https://example.com/very/long/path/to/a/visual/layout/audit/report?breadcrumb=small-medium-maximized&token=0123456789abcdefghijklmnopqrstuvwxyz"
 
-  const planSubtask = (id, title, instructions, acceptance, files, dependsOn) => ({
+  const planSubtask = (id, title, instructions, acceptance, files, dependsOn, agentId) => ({
     id,
     title,
     instructions,
     acceptance,
     files,
     dependsOn,
+    ...(agentId ? { agentId } : {}),
   })
   const subtask = (plan, status, extra = {}) => ({
     ...plan,
@@ -234,6 +235,7 @@ function seedStateFile(dataDir) {
     "Every size is captured, measured and reviewed against the viewport with no clipped commands.",
     [longPath, "src/components/QueuePanel.tsx", "src/components/TaskDetail.tsx"],
     [],
+    "investigator",
   )
   const s2 = planSubtask(
     "sub_visual_2",
@@ -392,6 +394,39 @@ function seedStateFile(dataDir) {
     subagentEffort: null,
     harnessAgent: "plan",
     subagentAgent: "build",
+    verifierModel: null,
+    verifierEffort: null,
+    verifierAgent: "",
+    useSpecialtySubagents: true,
+    specialtyAgents: [
+      {
+        id: "investigator",
+        name: "Investigator",
+        role: "Read-only investigator: search and read code, trace behaviour, and report concrete findings with file paths; never edits files or runs mutating commands. Use before coding when facts are missing, or in parallel to gather context.",
+        model: null,
+        effort: null,
+        agent: "",
+        readOnly: true,
+      },
+      {
+        id: "coder",
+        name: "Coder",
+        role: "Coder: implements the subtask in the worktree touching only its owned files and runs the relevant checks. Use for code changes once the facts are known.",
+        model: null,
+        effort: null,
+        agent: "",
+        readOnly: false,
+      },
+      {
+        id: "qa",
+        name: "QA/tester",
+        role: "QA/tester: writes or runs tests, reproduces failures, and reports exact failing cases; edits only test files unless the subtask says otherwise.",
+        model: null,
+        effort: null,
+        agent: "",
+        readOnly: false,
+      },
+    ],
     autoApprove: true,
     autoRun: false,
     allowQuestions: false,

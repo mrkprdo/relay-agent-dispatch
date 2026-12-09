@@ -15,6 +15,7 @@ interface SubtaskCardProps {
   now: number
   onTranscript: (sessionID: string, title: string) => void
   defaultReportOpen?: boolean
+  agentLabel?: string | null
   onFollowUp?: (sessionID: string) => void
   followUpDisabled?: boolean
   followUpTitle?: string
@@ -33,6 +34,7 @@ export function SubtaskCard({
   now,
   onTranscript,
   defaultReportOpen,
+  agentLabel,
   onFollowUp,
   followUpDisabled,
   followUpTitle,
@@ -67,6 +69,7 @@ export function SubtaskCard({
       </div>
 
       <div className="subtask__meta">
+        {agentLabel ? <span className="dep-chip">Agent · {agentLabel}</span> : null}
         {subtask.dependsOn.length > 0 ? (
           <span className="subtask__deps">
             after

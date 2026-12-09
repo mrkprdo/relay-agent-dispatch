@@ -136,11 +136,16 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "SettingsSheet",
     file: "src/components/SettingsSheet.tsx",
     paragraphs: [
-      "Everything in the Settings sheet applies immediately and is saved in data/state.json. Leave the harness and subagent models on Server default to skip choosing them.",
-      "The harness plans the job with the plan agent by default, read-only, and subagents and the verifier run with the build agent by default. Effort is the model reasoning variant, and a job can override it.",
+      "Everything in the Settings sheet applies immediately and is saved in data/state.json. Leave the planner, subagent, and verifier models on Server default to skip choosing them. Each of the basic three roles has its own model, effort, and OpenCode agent, and a job can override the effort for that job alone.",
+      "The planner plans the job read-only with the plan agent by default (the harness model and agent in settings). The default subagent is 3-in-1 — it codes, investigates, and tests, and it also handles quick shots — and subagents and the verifier run with the build agent by default. The verifier checks the completed work in a fresh session and, when left on 'Same as subagent', inherits the subagent model, agent, and effort. Effort is the model reasoning variant.",
       "Defaults are up to 3 parallel subagents per job, 3 concurrent jobs per project, and 6 subtasks per job, with auto-run, auto-approve, and verification on.",
     ],
     bullets: [
+      "Basic three roles: Planner (read-only), Subagent (the default subagent, 3-in-1 for coding, investigating, and testing, including quick shots), and Verifier (inherits the subagent model, agent, and effort when left on 'Same as subagent').",
+      "Specialty subagents: turn on the specialty toggle under Subagent to let the planner assign the built-in investigator (read-only), coder, and QA/tester profiles per subtask instead of only the default subagent.",
+      "Custom specialty agents: use Add to create a profile with a name and verbose role text for the planner to read, optionally its own model, effort, and OpenCode agent, and a read-only mark when it must not edit files. Remove profiles you no longer need.",
+      "Planner assignment and fallback: the planner assigns an agent to each subtask from the catalog, and a missing, unknown, or disabled assignment falls back to the default subagent.",
+      "Parallel safety: writers on overlapping files serialize and run one at a time instead of colliding, while read-only agents may run in parallel with other agents.",
       "Server URL and password: explicit OpenCode service, where an empty URL means auto-discovery.",
       "Max parallel subagents: 1 to 8, default 3, concurrent sessions inside one job.",
       "Max concurrent jobs: 1 to 8, default 3, jobs from one project running at once via Start now or Run now. Queued jobs still start one at a time, only when nothing is running.",

@@ -3248,6 +3248,70 @@ button.runner__now:hover {
   background: currentColor;
 }
 
+.agent-profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.agent-profile {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.agent-profile__head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.agent-profile__name {
+  flex: 1;
+}
+
+.agent-profile__remove {
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-top: 22px;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--md-sys-shape-corner-small);
+  background: transparent;
+  color: var(--md-sys-color-on-surface-variant);
+  cursor: pointer;
+}
+
+.agent-profile__remove:hover {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.agent-profile__id {
+  overflow-wrap: anywhere;
+}
+
+.agent-profile__role {
+  min-height: 96px;
+}
+
+.agent-profile__grid {
+  align-items: start;
+}
+
+.agent-profile .switch-row {
+  padding: 10px 12px;
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.agent-profile__add {
+  display: flex;
+}
+
 /* ---------- Sheets and dialogs ---------- */
 
 .sheet-backdrop {
