@@ -118,10 +118,17 @@ export interface TelegramResumeAction {
   taskID?: string | null
 }
 
+export interface TelegramChatSession {
+  chatID: string
+  sessionID: string
+  projectPath: string
+}
+
 export interface TelegramResumeState {
   offset: number
   actionCounter: number
   actions: TelegramResumeAction[]
+  chats?: TelegramChatSession[]
 }
 
 export interface PlanSubtask {

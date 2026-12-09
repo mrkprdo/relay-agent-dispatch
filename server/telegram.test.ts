@@ -1,11 +1,15 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import type { InquiryField, PendingInquiry, Task } from "../shared/types"
+import type { AppState, InquiryField, PendingInquiry, Task, TaskStatus } from "../shared/types"
 import {
+  CHAT_ACTION_END,
+  CHAT_ACTION_START,
   escapeHtml,
+  formatChatSnapshot,
   formatHelp,
   formatInquiry,
   formatJob,
+  parseChatAction,
   parseCommand,
   parseInquiryAnswer,
   parseNewJobArgs,
@@ -47,6 +51,105 @@ function inquiry(fields: InquiryField[]): PendingInquiry {
     fields,
     at: 1,
   }
+}
+
+function chatTask(seq: number, title: string, status: TaskStatus): Task {
+  return {
+    id: `tsk_${seq}`,
+    seq,
+    title,
+    brief: "brief",
+    attachments: [],
+    effort: {},
+    status,
+    createdAt: seq,
+    startedAt: null,
+    finishedAt: null,
+    harnessSessionID: null,
+    worktree: null,
+    plan: null,
+    subtasks: [],
+    followUps: [],
+    verification: {
+      status: "skipped",
+      sessionID: null,
+      summary: null,
+      error: null,
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+      startedAt: null,
+      finishedAt: null,
+    },
+    summary: null,
+    error: null,
+    logs: [],
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+  }
+}
+
+function chatState(tasks: Task[]): AppState {
+  return {
+    settings: {
+      updateFeedType: "local",
+      updateFeedDir: "",
+      updateFeedUrl: "",
+      serverUrl: null,
+      projectPath: "D:\\work\\demo",
+      maxParallel: 1,
+      maxConcurrentJobs: 1,
+      maxSubtasks: 1,
+      harnessModel: null,
+      subagentModel: null,
+      harnessEffort: null,
+      subagentEffort: null,
+      harnessAgent: "",
+      subagentAgent: "",
+      verifierModel: null,
+      verifierEffort: null,
+      verifierAgent: "",
+      autoApprove: false,
+      autoRun: false,
+      allowQuestions: false,
+      verify: false,
+      stopOnFailure: false,
+      telegramChatIDs: [],
+      telegramNotify: true,
+      hasPassword: false,
+      hasTelegramToken: true,
+    },
+    tasks,
+    project: null,
+    projects: [
+      {
+        path: "D:\\work\\demo",
+        taskCount: tasks.length,
+        queued: 1,
+        active: 2,
+        done: 3,
+        failed: 4,
+        pendingPermissions: 1,
+        pendingInquiries: 1,
+        paused: false,
+        scannedAt: null,
+        lastActiveAt: 1,
+        isActive: true,
+        exists: true,
+      },
+    ],
+    runner: { running: true, currentTaskID: null, paused: false },
+    pendingPermissions: [
+      { id: "prm_1", sessionID: "ses_1", taskID: "tsk_1", action: "edit", resources: [], message: null, at: 1 },
+    ],
+    pendingInquiries: [inquiry([field({ key: "answer", title: "Answer", type: "string" })])],
+    connection: { ok: true, url: null, version: "1.0.0", source: "auto", error: null, checkedAt: null },
+    telegram: { enabled: true, running: true, botUsername: "RelayBot", lastError: null, updatedAt: null },
+    revision: 1,
+  }
+}
+
+function chatBlock(body: string): string {
+  return `${CHAT_ACTION_START}\n${body}\n${CHAT_ACTION_END}`
 }
 
 test("parses commands, bot suffixes, and multiline arguments", () => {
@@ -250,4 +353,124 @@ test("escapes job details and shows answer instructions", () => {
   const text = formatInquiry(pending, task, "q1", "D:\\work\\demo")
   assert.match(text, /\/answer q1/)
   assert.match(text, /demo/)
+})
+
+test("parses a valid job chat action and strips the block from the reply", () => {
+  assert.equal(CHAT_ACTION_START, "<<<RELAY_ACTION_JSON>>>")
+  assert.equal(CHAT_ACTION_END, "<<<END_RELAY_ACTION_JSON>>>")
+  const raw = `On it — starting that now.\n${chatBlock(
+    JSON.stringify({ type: "job", title: "Fix login", brief: "Fix the login redirect", startNow: true }),
+  )}`
+  assert.deepEqual(parseChatAction(raw), {
+    action: { type: "job", title: "Fix login", brief: "Fix the login redirect", startNow: true },
+    reply: "On it — starting that now.",
+  })
+  const queued = parseChatAction(
+    chatBlock(JSON.stringify({ type: "job", title: "Fix login", brief: "Fix it" })),
+  )
+  assert.deepEqual(queued.action, {
+    type: "job",
+    title: "Fix login",
+    brief: "Fix it",
+    startNow: false,
+  })
+  const stringFlag = parseChatAction(
+    chatBlock(
+      JSON.stringify({ type: "job", title: "Fix login", brief: "Fix it", startNow: "true" }),
+    ),
+  )
+  assert.deepEqual(stringFlag.action, {
+    type: "job",
+    title: "Fix login",
+    brief: "Fix it",
+    startNow: false,
+  })
+})
+
+test("parses cancel, retry, delete, and followup chat actions", () => {
+  for (const type of ["cancel", "retry", "delete"] as const) {
+    const parsed = parseChatAction(
+      `Working on it.\n${chatBlock(JSON.stringify({ type, seq: 7 }))}`,
+    )
+    assert.deepEqual(parsed.action, { type, seq: 7 })
+    assert.equal(parsed.reply, "Working on it.")
+  }
+  const followup = parseChatAction(
+    chatBlock(JSON.stringify({ type: "followup", seq: 3, text: "Also update the tests" })),
+  )
+  assert.deepEqual(followup.action, { type: "followup", seq: 3, text: "Also update the tests" })
+  const aliased = parseChatAction(chatBlock(JSON.stringify({ action: "cancel", seq: 2 })))
+  assert.deepEqual(aliased.action, { type: "cancel", seq: 2 })
+})
+
+test("rejects malformed, unknown, and oversize chat actions but still strips blocks", () => {
+  const cases = [
+    `Done.\n${chatBlock("{not json")}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "explode", seq: 1 }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "job", title: "x".repeat(121), brief: "brief" }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "job", title: " ", brief: "brief" }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "job", title: "Title", brief: "x".repeat(4001) }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "job", title: "Title", brief: "" }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "cancel", seq: 0 }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "cancel", seq: -2 }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "cancel", seq: 1.5 }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "cancel", seq: "3" }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "followup", seq: 1, text: "x".repeat(4001) }))}`,
+    `Done.\n${chatBlock(JSON.stringify({ type: "followup", seq: 1, text: "  " }))}`,
+    `Done.\n${chatBlock(JSON.stringify(["cancel"]))}`,
+  ]
+  for (const raw of cases) {
+    const parsed = parseChatAction(raw)
+    assert.equal(parsed.action, null)
+    assert.equal(parsed.reply, "Done.")
+  }
+  const missingEnd = parseChatAction(`Sure thing\n${CHAT_ACTION_START}\n{"type":"cancel","seq":1}`)
+  assert.deepEqual(missingEnd, { action: null, reply: "Sure thing" })
+})
+
+test("leaves plain chat replies untouched and parses only the first action block", () => {
+  assert.deepEqual(parseChatAction("Just chatting, no action needed."), {
+    action: null,
+    reply: "Just chatting, no action needed.",
+  })
+  const raw = [
+    "First block wins.",
+    chatBlock(JSON.stringify({ type: "cancel", seq: 2 })),
+    chatBlock(JSON.stringify({ type: "delete", seq: 3 })),
+  ].join("\n")
+  const parsed = parseChatAction(raw)
+  assert.deepEqual(parsed.action, { type: "cancel", seq: 2 })
+  assert.equal(parsed.reply, "First block wins.")
+})
+
+test("formats a plain-text chat snapshot with the 10 newest jobs and no HTML", () => {
+  const tasks = Array.from({ length: 12 }, (_, index) =>
+    chatTask(index + 1, `Job number ${index + 1}`, index + 1 === 12 ? "running" : "done"),
+  )
+  const snapshot = formatChatSnapshot(chatState(tasks))
+  assert.match(snapshot, /Project: demo \(D:\\work\\demo\)/)
+  assert.match(snapshot, /Runner: running/)
+  assert.match(snapshot, /Pending: 1 approval\(s\) · 1 question\(s\)/)
+  const lines = snapshot.split("\n")
+  assert.ok(lines.some((line) => line.startsWith("#12 running Job number 12")))
+  assert.ok(lines.some((line) => line.startsWith("#3 done Job number 3")))
+  assert.ok(!lines.some((line) => line.startsWith("#2 ")))
+  assert.ok(!lines.some((line) => line.startsWith("#1 ")))
+  assert.ok(
+    lines.findIndex((line) => line.startsWith("#12")) < lines.findIndex((line) => line.startsWith("#3")),
+  )
+  assert.doesNotMatch(snapshot, /<\/?[a-z][^>]*>/i)
+  assert.doesNotMatch(snapshot, /&lt;|&gt;|&amp;/)
+  assert.ok(snapshot.length <= 3000)
+
+  const idle = chatState([])
+  idle.runner.running = false
+  const empty = formatChatSnapshot(idle)
+  assert.match(empty, /Runner: idle/)
+  assert.match(empty, /Recent jobs:\n\(none\)/)
+})
+
+test("help mentions plain-text chat and /chat reset", () => {
+  assert.match(formatHelp(), /Plain text — chat/)
+  assert.match(formatHelp(), /\/chat reset — start a fresh chat/)
 })

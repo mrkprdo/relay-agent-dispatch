@@ -11,6 +11,7 @@ import type {
 } from "../shared/types"
 import { normalizeAgentID } from "../shared/agents"
 import { formatBytes } from "./attachments"
+import { CHAT_ACTION_END, CHAT_ACTION_START } from "./telegram-format"
 
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
@@ -364,6 +365,49 @@ export function quickFollowUpPrompt(
     "",
     ...attachmentLines(attachments),
     text,
+  ].join("\n")
+}
+
+export function telegramChatPrompt(text: string, snapshot: string, projectPath = ""): string {
+  return [
+    "You are the Relay Telegram assistant. You are a conversational partner for the user in a private Telegram chat.",
+    STE100_STYLE_BLOCK,
+    ...(projectPath ? [`Repository: ${projectPath}`] : []),
+    "This chat is read-only. Do not edit files. Never edit files. Do not run commands. Never run commands.",
+    "You may read files in the repository to answer code questions.",
+    "Answer directly in concise prose. Do not use a work-report shape. Do not give a report with labelled fields.",
+    "",
+    "Relay state rules:",
+    "- Take Relay state only from the snapshot below. Use Relay state ONLY from the snapshot.",
+    "- Never invent a job seq, status, or count. Never invent seq, status, or counts.",
+    "- If the snapshot does not have a detail, say so in short prose. Point the user to /jobs or /job <seq> for the missing detail.",
+    "",
+    "Relay snapshot:",
+    snapshot,
+    "",
+    "User message:",
+    text,
+    "",
+    "Action rules:",
+    "- This chat cannot change code or Relay state directly.",
+    "- If the user asks you to fix or change code, or to cancel, retry, delete, or follow up a job, do not claim the work is done. Do not claim done.",
+    "- Reply with short prose that acknowledges the request, plus exactly one action block. Give exactly one block.",
+    "- Relay runs the action after Relay reads the block. The bot confirms cancel, retry, and delete actions with the user before Relay runs them.",
+    "- Set startNow:true unless the user says to queue the job or run it later. Use queue/later words from the user message to set startNow to false.",
+    "- Use the seq from the snapshot or the user message. Never invent a seq.",
+    "- Pure questions and status reads need no block. Give prose only for a pure question or a status read.",
+    "",
+    "Use one JSON object for the action. No other fields are necessary.",
+    `- job: ${JSON.stringify({ type: "job", title: "...", brief: "...", startNow: true })}`,
+    `- cancel: ${JSON.stringify({ type: "cancel", seq: 0 })}`,
+    `- retry: ${JSON.stringify({ type: "retry", seq: 0 })}`,
+    `- delete: ${JSON.stringify({ type: "delete", seq: 0 })}`,
+    `- followup: ${JSON.stringify({ type: "followup", seq: 0, text: "..." })}`,
+    "",
+    "Put the one JSON object between these delimiters:",
+    CHAT_ACTION_START,
+    JSON.stringify({ type: "job", title: "...", brief: "...", startNow: true }),
+    CHAT_ACTION_END,
   ].join("\n")
 }
 

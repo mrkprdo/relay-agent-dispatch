@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { once } from "node:events"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -23,6 +23,10 @@ after(() => {
 
 function resetState(): void {
   rmSync(statePath, { force: true })
+}
+
+function writeState(value: unknown): void {
+  writeFileSync(statePath, JSON.stringify(value), "utf8")
 }
 
 function ok(response: import("node:http").ServerResponse, value: unknown): void {
@@ -339,4 +343,103 @@ test("redelivered stale updates are skipped without duplicate replies", async ()
     server.closeAllConnections()
     server.close()
   }
+})
+
+test("telegram chat sessions survive a Store flush/load round-trip", async () => {
+  resetState()
+  const { Store } = await import("./store")
+  const chats = [
+    { chatID: "999", sessionID: "ses_abc", projectPath: "C:\\project" },
+    { chatID: "1000", sessionID: "ses_def", projectPath: "C:\\other" },
+  ]
+  const store = await Store.load()
+  assert.deepEqual(store.state.telegramResume.chats, [])
+  store.update((state) => {
+    state.telegramResume.chats = chats
+  })
+  await store.flush()
+
+  const reloaded = await Store.load()
+  assert.deepEqual(reloaded.state.telegramResume.chats, chats)
+})
+
+test("legacy telegram resume state without chats loads empty chats", async () => {
+  resetState()
+  writeState({
+    telegramResume: { offset: 7, actionCounter: 2, actions: [] },
+  })
+  const { Store } = await import("./store")
+  const store = await Store.load()
+  assert.deepEqual(store.state.telegramResume.chats, [])
+  assert.equal(store.state.telegramResume.offset, 7)
+  assert.equal(store.state.telegramResume.actionCounter, 2)
+
+  writeState({
+    telegramResume: { offset: 0, actionCounter: 0, actions: [], chats: "nope" },
+  })
+  const reloaded = await Store.load()
+  assert.deepEqual(reloaded.state.telegramResume.chats, [])
+})
+
+test("malformed telegram chat session entries are dropped on load", async () => {
+  resetState()
+  writeState({
+    telegramResume: {
+      offset: 0,
+      actionCounter: 0,
+      actions: [],
+      chats: [
+        null,
+        "nope",
+        42,
+        [],
+        {},
+        { chatID: "", sessionID: "ses_a", projectPath: "C:\\a" },
+        { chatID: "1", sessionID: "", projectPath: "C:\\a" },
+        { chatID: "1", sessionID: "ses_a", projectPath: "" },
+        { chatID: "1", sessionID: "ses_a" },
+        { chatID: 123, sessionID: "ses_a", projectPath: "C:\\a" },
+        { chatID: "   ", sessionID: "ses_ws", projectPath: "C:\\ws" },
+        { chatID: "1", sessionID: "ses_old", projectPath: "C:\\old" },
+        { chatID: "2", sessionID: "ses_two", projectPath: "C:\\two" },
+        { chatID: "1", sessionID: "ses_new", projectPath: "C:\\new" },
+      ],
+    },
+  })
+  const { Store } = await import("./store")
+  const store = await Store.load()
+  assert.deepEqual(store.state.telegramResume.chats, [
+    { chatID: "1", sessionID: "ses_new", projectPath: "C:\\new" },
+    { chatID: "2", sessionID: "ses_two", projectPath: "C:\\two" },
+  ])
+})
+
+test("telegram chat sessions are truncated and capped on load", async () => {
+  resetState()
+  writeState({
+    telegramResume: {
+      offset: 0,
+      actionCounter: 0,
+      actions: [],
+      chats: [
+        {
+          chatID: "c".repeat(100),
+          sessionID: "s".repeat(200),
+          projectPath: "p".repeat(1100),
+        },
+        ...Array.from({ length: 25 }, (_, index) => ({
+          chatID: `chat-${index}`,
+          sessionID: `ses_${index}`,
+          projectPath: `C:\\p${index}`,
+        })),
+      ],
+    },
+  })
+  const { Store } = await import("./store")
+  const store = await Store.load()
+  const chats = store.state.telegramResume.chats ?? []
+  assert.equal(chats.length, 20)
+  assert.equal(chats[0]?.chatID, "c".repeat(64))
+  assert.equal(chats[0]?.sessionID, "s".repeat(160))
+  assert.equal(chats[0]?.projectPath, "p".repeat(1000))
 })
