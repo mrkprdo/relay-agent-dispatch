@@ -86,6 +86,8 @@ import {
   parseVerification,
   planPrompt,
   PREVERIFY_SUBTASK_ID,
+  PROJECT_BRIEF_MAX_CHARS,
+  RESULT_MAX_CHARS,
   preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
@@ -657,7 +659,7 @@ export class Engine {
       followUp.status = "done"
       followUp.result = summarize(
         run.lastText || run.text || "No response was produced.",
-        20000,
+        RESULT_MAX_CHARS,
       )
       restore()
       addLog(
@@ -789,16 +791,17 @@ export class Engine {
       followUp.status = "done"
       followUp.result = summarize(
         run.lastText || run.text || "No report was produced.",
-        20000,
+        RESULT_MAX_CHARS,
       )
       subtask.status = "done"
       subtask.error = null
-      subtask.result = summarize(
-        [subtask.result?.trim(), `Follow-up: ${followUp.result}`]
-          .filter(Boolean)
-          .join("\n\n"),
-        20000,
-      )
+      const followUpLine = `Follow-up: ${summarize(followUp.result ?? "", RESULT_MAX_CHARS - "Follow-up: ".length)}`
+      const priorBudget = RESULT_MAX_CHARS - followUpLine.length - 2
+      const priorResult =
+        subtask.result?.trim() && priorBudget > 0
+          ? summarize(subtask.result, priorBudget)
+          : ""
+      subtask.result = [priorResult, followUpLine].filter(Boolean).join("\n\n")
       addLog(
         task,
         "success",
@@ -1170,7 +1173,7 @@ export class Engine {
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onUsage: usage.onUsage,
       })
-      subtask.result = summarize(run.lastText || run.text || "No response was produced.", 20000)
+      subtask.result = summarize(run.lastText || run.text || "No response was produced.", RESULT_MAX_CHARS)
       usage.finish(run)
       subtask.finishedAt = Date.now()
       if (run.outcome !== "succeeded") {
@@ -1590,7 +1593,7 @@ export class Engine {
       const brief =
         parsed ??
         (run.text.trim()
-          ? `Automatic parse failed. Raw recon notes:\n${summarize(run.text, 1800)}`
+          ? `Parse failed. Raw notes:\n${summarize(run.text, PROJECT_BRIEF_MAX_CHARS)}`
           : "No project brief was produced.")
       const project: ProjectContext = {
         path: projectPath,
@@ -1726,7 +1729,7 @@ export class Engine {
         onUsage: usage.onUsage,
       })
       usage.finish(run)
-      preverify.result = summarize(run.lastText || run.text || "No report was produced.", 20000)
+      preverify.result = summarize(run.lastText || run.text || "No report was produced.", RESULT_MAX_CHARS)
       if (run.outcome !== "succeeded") {
         preverify.status = "failed"
         preverify.error = run.error ?? `Session outcome: ${run.outcome}`
@@ -2024,7 +2027,7 @@ export class Engine {
         onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
         onUsage: usage.onUsage,
       })
-      subtask.result = summarize(run.lastText || run.text || "No report was produced.", 20000)
+      subtask.result = summarize(run.lastText || run.text || "No report was produced.", RESULT_MAX_CHARS)
       usage.finish(run)
 
       if (run.outcome === "succeeded" && isPreverify) {

@@ -5,19 +5,30 @@ import {
   fallbackPlan,
   followUpPrompt,
   handoffRule,
+  ISSUE_MAX_CHARS,
   parsePlan,
   parsePreverify,
   parseReconBrief,
   parseVerification,
   planPrompt,
+  PLAN_CONTEXT_MAX_CHARS,
+  PLAN_VERIFY_MAX_CHARS,
   PREVERIFY_SUBTASK_ID,
+  PROJECT_BRIEF_MAX_CHARS,
   preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
   quickShotPrompt,
   questionRule,
+  reconPrompt,
   retrySubtaskPrompt,
+  STE100_STYLE_BLOCK,
+  SUBTASK_ACCEPTANCE_MAX_CHARS,
+  SUBTASK_INSTRUCTIONS_MAX_CHARS,
+  SUBTASK_TITLE_MAX_CHARS,
   subtaskPrompt,
+  UPSTREAM_RESULT_MAX_CHARS,
+  VERIFY_SUMMARY_MAX_CHARS,
   verifyPrompt,
   withPreverifySubtask,
   type VerificationResult,
@@ -93,6 +104,67 @@ test("parses the project brief delimiters", () => {
   const raw =
     '<<<PROJECT_JSON>>>{"brief":"Next.js app with a Vitest suite."}<<<END_PROJECT_JSON>>>'
   assert.equal(parseReconBrief(raw), "Next.js app with a Vitest suite.")
+})
+
+test("project brief cap is 1200 chars and parseReconBrief enforces it", () => {
+  assert.equal(PROJECT_BRIEF_MAX_CHARS, 1200)
+  const raw = `<<<PROJECT_JSON>>>${JSON.stringify({ brief: "x".repeat(5000) })}<<<END_PROJECT_JSON>>>`
+  const brief = parseReconBrief(raw)
+  assert.ok(brief)
+  assert.ok(brief.length <= PROJECT_BRIEF_MAX_CHARS)
+  assert.ok(brief.length <= 1200)
+})
+
+test("parsePlan caps context, subtask fields, and verify to their constants", () => {
+  const raw = `<<<PLAN_JSON>>>${JSON.stringify({
+    task: "Example job",
+    context: "c".repeat(5000),
+    subtasks: [
+      {
+        id: "s1",
+        title: "t".repeat(500),
+        instructions: "i".repeat(5000),
+        acceptance: "a".repeat(1000),
+        dependsOn: [],
+      },
+    ],
+    verify: "v".repeat(1000),
+  })}<<<END_PLAN_JSON>>>`
+  const plan = parsePlan(raw, limits)
+  assert.ok(plan.context.length <= PLAN_CONTEXT_MAX_CHARS)
+  const subtask = plan.subtasks[0]
+  assert.ok(subtask)
+  assert.ok(subtask.title.length <= SUBTASK_TITLE_MAX_CHARS)
+  assert.ok(subtask.instructions.length <= SUBTASK_INSTRUCTIONS_MAX_CHARS)
+  assert.ok(subtask.acceptance.length <= SUBTASK_ACCEPTANCE_MAX_CHARS)
+  assert.ok(plan.verify)
+  assert.ok(plan.verify.length <= PLAN_VERIFY_MAX_CHARS)
+})
+
+test("recon and plan prompts contain the STE100 block and numeric limits", () => {
+  assert.ok(STE100_STYLE_BLOCK.length < 450)
+  assert.match(STE100_STYLE_BLOCK, /ASD-STE100/)
+  const recon = reconPrompt("C:/repo")
+  assert.ok(recon.includes(STE100_STYLE_BLOCK))
+  assert.match(recon, /1200 characters or less/)
+  assert.match(recon, /<<<PROJECT_JSON>>>/)
+  assert.match(recon, /Do not ask questions/)
+  assert.match(recon, /Do not modify files/)
+
+  const { project, task } = jobFixtures()
+  const plan = planPrompt(task, project, 3, "C:/tmp/relay/tsk_31")
+  assert.ok(plan.includes(STE100_STYLE_BLOCK))
+  assert.match(plan, /1200 chars max/)
+  assert.ok(plan.includes(`${PROJECT_BRIEF_MAX_CHARS} chars max`))
+  assert.ok(plan.includes(`${PLAN_CONTEXT_MAX_CHARS} chars max`))
+  assert.ok(plan.includes(`${SUBTASK_TITLE_MAX_CHARS} chars max`))
+  assert.ok(plan.includes(`${SUBTASK_INSTRUCTIONS_MAX_CHARS} chars max`))
+  assert.ok(plan.includes(`${SUBTASK_ACCEPTANCE_MAX_CHARS} chars max`))
+  assert.ok(plan.includes(`${PLAN_VERIFY_MAX_CHARS} chars max`))
+  assert.match(plan, /<<<PLAN_JSON>>>/)
+  assert.match(plan, /merges the branch into the base branch on success/)
+  assert.match(plan, /Relay does not push/)
+  assert.match(plan, /OPEN blocker/)
 })
 
 test("treats an unstructured verifier reply as a failure", () => {
@@ -328,24 +400,21 @@ test("plan prompt lists the available subagents catalog when provided", () => {
   assert.match(prompt, /Available subagents:/)
   assert.match(
     prompt,
-    /- investigator: Investigator — Read-only investigator: search and read code\. \(read-only, cannot edit files\)/,
+    /- investigator: Investigator — Read-only investigator: search and read code\. \(read-only\)/,
   )
   assert.match(
     prompt,
-    /- subagent: Subagent \(default\) — General-purpose coding subagent\. \(can edit files\)/,
+    /- subagent: Subagent \(default\) — General-purpose coding subagent\. \(can edit\)/,
   )
-  assert.match(prompt, /exactly one listed id/)
-  assert.match(prompt, /Use 'subagent' when unsure or when the catalog has only the default/)
-  assert.match(prompt, /Assign investigator for read-only fact-finding/)
-  assert.match(prompt, /dependent coder subtask when it needs the findings, otherwise in parallel/)
-  assert.match(prompt, /Assign coder for implementation/)
-  assert.match(prompt, /Assign qa only for standalone test work/)
-  assert.match(prompt, /custom profiles strictly by their role text/)
-  assert.match(
-    prompt,
-    /Only leave subtasks independent \(no dependsOn\) when their owned files are disjoint/,
-  )
-  assert.match(prompt, /"agent": "subagent"/)
+  assert.match(prompt, /Set agent to one listed id/)
+  assert.match(prompt, /Use subagent if unsure/)
+  assert.match(prompt, /Use investigator for read-only checks/)
+  assert.match(prompt, /Use coder to implement/)
+  assert.match(prompt, /Use qa only for test work in this plan/)
+  assert.match(prompt, /Use custom profiles by role text only/)
+  assert.match(prompt, /Keep parallel subtasks on disjoint files/)
+  assert.match(prompt, /"agent":"subagent"/)
+  assert.doesNotMatch(prompt, /"agent": "subagent"/)
 })
 
 test("plan prompt keeps the old text when no catalog is provided", () => {
@@ -360,7 +429,7 @@ test("plan prompt keeps the old text when no catalog is provided", () => {
   const task = { seq: 12, title: "Plain plan", brief: "Do it." } as Task
   const prompt = planPrompt(task, project, 3, "C:/tmp/relay/tsk_12")
   assert.doesNotMatch(prompt, /Available subagents:/)
-  assert.doesNotMatch(prompt, /"agent": "subagent"/)
+  assert.doesNotMatch(prompt, /"agent":"subagent"/)
 })
 
 test("parsePlan keeps allowed agents and maps unknown or missing agents to null", () => {
@@ -559,13 +628,11 @@ function jobFixtures() {
 test("plan prompt tells the planner Relay appends the pre-verification subtask", () => {
   const { project, task } = jobFixtures()
   const prompt = planPrompt(task, project, 3, "C:/tmp/relay/tsk_31")
-  assert.match(prompt, /Relay appends a pre-verification subtask \(id preverify, qa agent\)/)
-  assert.match(prompt, /after your subtasks, depending on all of them/)
-  assert.match(prompt, /Do not plan a final QA, review, or pre-verification subtask/)
-  assert.match(prompt, /must return a structured pass before the final verifier runs/)
+  assert.match(prompt, /Relay adds preverify after your subtasks/)
+  assert.match(prompt, /do not plan a QA or review subtask/)
   assert.match(
     prompt,
-    /Implementation subtasks must add or update tests for the behavior they change/,
+    /Implementation subtasks must add or update tests for changed behavior/,
   )
 })
 
@@ -645,7 +712,7 @@ test("preverify prompt demands real checks, applicable tests, and a structured r
   assert.match(prompt, /state exactly why in the tests field/)
   assert.match(prompt, /Never weaken, skip, delete, or loosen an existing test/)
   assert.match(prompt, /<<<PREVERIFY_JSON>>>/)
-  assert.match(prompt, /"tests": "tests added or updated/)
+  assert.match(prompt, /"tests":"tests added or updated/)
   assert.doesNotMatch(prompt, /<<<VERIFY_JSON>>>/)
   assert.match(prompt, /Relay never pushes/)
 
@@ -716,4 +783,164 @@ test("fallback plan uses the title when the brief is empty", () => {
   assert.equal(fallback.subtasks[0]?.instructions, "Prompt only zebra instruction")
   const withBrief = fallbackPlan({ maxSubtasks: 3, title: "Some title", brief: "Do the thing." })
   assert.equal(withBrief.subtasks[0]?.instructions, "Do the thing.")
+})
+
+test("subtask prompt caps a long upstream result, legacy brief, and plan context", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const longProject = { ...project, brief: "B".repeat(1800) }
+  const longPlan = {
+    ...plan,
+    context: "C".repeat(5000),
+    subtasks: [
+      ...plan.subtasks,
+      {
+        id: "s2",
+        title: "Second",
+        instructions: "Do second.",
+        acceptance: "Second works.",
+        files: [],
+        dependsOn: ["s1"],
+        agentId: null,
+      },
+    ],
+  } satisfies TaskPlan
+  const current = {
+    ...subtask,
+    id: "s2",
+    title: "Second",
+    instructions: "Do second.",
+    acceptance: "Second works.",
+    files: [],
+    status: "running",
+    result: null,
+  } as Subtask
+  const upstream = {
+    ...subtask,
+    id: "s1",
+    result: "U".repeat(20000),
+    error: null,
+    status: "done",
+  } as Subtask
+  const prompt = subtaskPrompt(task, longProject, longPlan, current, [upstream], false, "C:/tmp/relay/tsk_41")
+  assert.ok(!prompt.includes("U".repeat(2000)))
+  assert.ok(!prompt.includes("B".repeat(1300)))
+  assert.ok(!prompt.includes("C".repeat(700)))
+  assert.ok(prompt.length < 7000, `prompt length ${prompt.length}`)
+  assert.ok(prompt.includes(STE100_STYLE_BLOCK))
+  assert.match(prompt, /500 characters or less/)
+  assert.match(prompt, /one short sentence for each line/)
+  assert.match(prompt, /SUMMARY: what you changed/)
+  assert.ok(
+    prompt.includes(
+      `### s1 — Implement\nStatus: done\n${"U".repeat(UPSTREAM_RESULT_MAX_CHARS - 1)}…`,
+    ),
+  )
+})
+
+test("preverify and verify prompts cap each long subagent result and the legacy brief", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const longProject = { ...project, brief: "B".repeat(1800) }
+  const items = ["s1", "s2", "s3"].map(
+    (id) =>
+      ({
+        ...subtask,
+        id,
+        title: `Step ${id}`,
+        result: "V".repeat(10000),
+        error: null,
+        status: "done",
+      }) as Subtask,
+  )
+  const longPlan = { ...plan, context: "C".repeat(5000), verify: "W".repeat(5000) }
+  const preverify = preverifyPrompt(task, longProject, longPlan, items, false, "C:/tmp/relay/tsk_42")
+  assert.ok(!preverify.includes("V".repeat(2000)))
+  assert.ok(!preverify.includes("B".repeat(1300)))
+  assert.ok(!preverify.includes("C".repeat(700)))
+  assert.ok(!preverify.includes("W".repeat(300)))
+  assert.ok(preverify.includes(STE100_STYLE_BLOCK))
+  assert.ok(preverify.includes(`${VERIFY_SUMMARY_MAX_CHARS} chars max`))
+  assert.ok(preverify.includes(`${ISSUE_MAX_CHARS} chars max`))
+
+  const verify = verifyPrompt(task, longProject, longPlan, items, false, "C:/tmp/relay/tsk_42")
+  assert.ok(!verify.includes("V".repeat(2000)))
+  assert.ok(!verify.includes("B".repeat(1300)))
+  assert.ok(!verify.includes("C".repeat(700)))
+  assert.ok(!verify.includes("W".repeat(300)))
+  assert.ok(verify.includes(STE100_STYLE_BLOCK))
+  assert.ok(verify.includes(`${VERIFY_SUMMARY_MAX_CHARS} chars max`))
+  assert.ok(verify.includes(`${ISSUE_MAX_CHARS} chars max`))
+  assert.match(verify, /<<<VERIFY_JSON>>>/)
+  assert.match(preverify, /<<<PREVERIFY_JSON>>>/)
+})
+
+test("parseVerification and parsePreverify cap summary and each issue", () => {
+  const verification = parseVerification(
+    `<<<VERIFY_JSON>>>${JSON.stringify({
+      status: "pass",
+      summary: "s".repeat(5000),
+      issues: ["i".repeat(1000), "short issue"],
+    })}<<<END_VERIFY_JSON>>>`,
+  )
+  assert.equal(verification.passed, true)
+  assert.ok(verification.summary.length <= VERIFY_SUMMARY_MAX_CHARS)
+  const firstIssue = verification.issues[0]
+  assert.ok(firstIssue)
+  assert.ok(firstIssue.length <= ISSUE_MAX_CHARS)
+  assert.equal(verification.issues[1], "short issue")
+
+  const preverify = parsePreverify(
+    `<<<PREVERIFY_JSON>>>${JSON.stringify({
+      status: "pass",
+      summary: "p".repeat(5000),
+      tests: "added src/thing.test.ts",
+      issues: ["j".repeat(1000)],
+    })}<<<END_PREVERIFY_JSON>>>`,
+  )
+  assert.equal(preverify.passed, true)
+  assert.equal(preverify.tests, "added src/thing.test.ts")
+  assert.ok(preverify.summary.length <= VERIFY_SUMMARY_MAX_CHARS)
+  const preverifyIssue = preverify.issues[0]
+  assert.ok(preverifyIssue)
+  assert.ok(preverifyIssue.length <= ISSUE_MAX_CHARS)
+
+  const unstructured = parseVerification("x".repeat(5000))
+  assert.equal(unstructured.passed, false)
+  assert.ok(unstructured.summary.length <= VERIFY_SUMMARY_MAX_CHARS)
+  const unstructuredPreverify = parsePreverify("y".repeat(5000))
+  assert.equal(unstructuredPreverify.passed, false)
+  assert.ok(unstructuredPreverify.summary.length <= VERIFY_SUMMARY_MAX_CHARS)
+})
+
+test("retry, follow-up, promoted, and quick prompts carry STE100 and caps", () => {
+  const { task, subtask } = jobFixtures()
+  const retry = retrySubtaskPrompt(task, { ...subtask, error: "E".repeat(20000) }, false)
+  assert.ok(retry.includes(STE100_STYLE_BLOCK))
+  assert.ok(!retry.includes("E".repeat(2000)))
+  assert.match(retry, /500 characters or less/)
+
+  const followUp = followUpPrompt(task, subtask, "Adjust the check.", false)
+  assert.ok(followUp.includes(STE100_STYLE_BLOCK))
+  assert.match(followUp, /500 characters or less/)
+  assert.match(followUp, /SUMMARY: what you changed/)
+
+  const promoted = promotedFollowUpPrompt(
+    task,
+    { id: "q1", title: "Quick shot", result: "Q".repeat(20000) },
+    "Now do it.",
+    false,
+    undefined,
+    [{ text: "T".repeat(20000), result: "R".repeat(20000) }],
+  )
+  assert.ok(promoted.includes(STE100_STYLE_BLOCK))
+  assert.ok(!promoted.includes("Q".repeat(2000)))
+  assert.ok(!promoted.includes("T".repeat(2000)))
+  assert.ok(!promoted.includes("R".repeat(2000)))
+  assert.match(promoted, /500 characters or less/)
+
+  const quickShot = quickShotPrompt(task, "C:/repo")
+  assert.ok(quickShot.includes(STE100_STYLE_BLOCK))
+  assert.doesNotMatch(quickShot, /SUMMARY:/)
+  const quickFollowUp = quickFollowUpPrompt("And why?")
+  assert.ok(quickFollowUp.includes(STE100_STYLE_BLOCK))
+  assert.doesNotMatch(quickFollowUp, /SUMMARY:/)
 })
