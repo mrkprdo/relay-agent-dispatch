@@ -66,7 +66,7 @@ test("ManualSheetBody checkbox reflects showOnStartup both ways", () => {
   assert.doesNotMatch(unchecked, /\bchecked(?:="")?(?=[\s/>])/, "unchecked prop must not render checked")
   const html = renderBody({ showOnStartup: true })
   assert.ok(html.includes("Show on startup"), "startup checkbox label must render")
-  assert.ok(html.includes("Book button"), "helper text must mention the Book button")
+  assert.doesNotMatch(html, /manual__startup-hint/, "startup helper hint must not render")
   assert.ok(html.includes("Close"), "close button must render")
 })
 
