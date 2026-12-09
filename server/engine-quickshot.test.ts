@@ -50,7 +50,7 @@ test("quick shots run a single direct prompt with no plan, verify, or worktree",
   const prompts: string[] = []
   let sessionCount = 0
   let quickRuns = 0
-  const answers = ["The loop is in auth.ts.", "Queued answer."]
+  const answers = ["The loop is in auth.ts.", "Queued answer.", "Unused failing answer.", "Prompt-only answer."]
   const runtime = {
     health: async () => ({
       ok: true,
@@ -116,6 +116,19 @@ test("quick shots run a single direct prompt with no plan, verify, or worktree",
     assert.match(failing.subtasks[0]?.error ?? "", /model exploded/)
     assert.match(failing.error ?? "", /model exploded/)
 
+    const promptOnly = await engine.createTaskNow(
+      "What does the zebra module compute?",
+      "",
+      {},
+      true,
+    )
+    await waitFor(() => promptOnly.status === "done", "Prompt-only quick shot did not finish")
+    assert.equal(promptOnly.quickShot, true)
+    assert.equal(promptOnly.brief, "")
+    assert.equal(promptOnly.subtasks[0]?.instructions, "What does the zebra module compute?")
+    assert.match(promptOnly.summary ?? "", /Prompt-only answer/)
+    assert.match(prompts[3] ?? "", /Question:\nWhat does the zebra module compute\?/)
+
     const originalResult = first.subtasks[0]?.result
     const sessionsBefore = sessions.length
     await engine.followUpTask(
@@ -138,8 +151,8 @@ test("quick shots run a single direct prompt with no plan, verify, or worktree",
     assert.equal(first.worktree, null)
     assert.equal(sessions.length, sessionsBefore)
 
-    assert.equal(quickRuns, 3)
-    assert.equal(prompts.length, 4)
+    assert.equal(quickRuns, 4)
+    assert.equal(prompts.length, 5)
     assert.match(prompts.at(-1) ?? "", /And why\?/)
     assert.match(prompts.at(-1) ?? "", /Do not edit files/)
     assert.doesNotMatch(prompts.at(-1) ?? "", /SUMMARY:/)

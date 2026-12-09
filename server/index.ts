@@ -641,8 +641,7 @@ app.post("/api/tasks", async (req, res) => {
   const body = req.body as CreateTaskInput
   const brief = text(body.brief, 20000)
   const title = text(body.title, 120) || brief.split(/\r?\n/)[0]?.slice(0, 120) || ""
-  if (!brief) fail("A job brief is required")
-  if (!title) fail("A job title is required")
+  if (!title) fail("A job prompt is required")
   const attachments = attachmentsInput(body.attachments)
   const engine = engines.requireActive()
   const effort = normalizeEffort(body.effort)
@@ -688,12 +687,11 @@ app.patch("/api/tasks/:taskID", async (req, res) => {
   let nextTitle: string | undefined
   if (body.title !== undefined) {
     nextTitle = text(body.title, 120)
-    if (!nextTitle) fail("A job title is required")
+    if (!nextTitle) fail("A job prompt is required")
   }
   let nextBrief: string | undefined
   if (body.brief !== undefined) {
     nextBrief = text(body.brief, 20000)
-    if (!nextBrief) fail("A job brief is required")
   }
   await saveAttachments(task.id, prepared)
   if (nextTitle !== undefined) task.title = nextTitle

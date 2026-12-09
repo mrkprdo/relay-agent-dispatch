@@ -504,7 +504,7 @@ export interface DirectoryListing {
 
 export interface CreateTaskInput {
   title: string
-  brief: string
+  brief?: string
   attachments?: AttachmentInput[]
   startNow?: boolean
   effort?: TaskEffort

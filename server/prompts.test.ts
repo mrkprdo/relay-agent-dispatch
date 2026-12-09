@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import type { ProjectContext, Subtask, Task, TaskPlan } from "../shared/types"
 import {
+  fallbackPlan,
   followUpPrompt,
   handoffRule,
   parsePlan,
@@ -447,4 +448,73 @@ test("subtask and retry prompts carry the resolved agent profile", () => {
   })
   assert.match(retry, /Agent: Coder \(coder\) — Coder: implements the subtask\./)
   assert.match(retry, /You may edit files and run commands for this subtask\./)
+})
+
+test("empty brief falls back to the title in every job prompt", () => {
+  const title = "Prompt only zebra instruction"
+  const project = {
+    path: "C:/repo",
+    brief: "A tiny repo.",
+    scannedAt: 1,
+    reconSessionID: null,
+    scanning: false,
+    error: null,
+  } satisfies ProjectContext
+  const task = { seq: 21, title, brief: "" } as Task
+  const plan = {
+    task: title,
+    context: "",
+    subtasks: [
+      {
+        id: "s1",
+        title: "Edit",
+        instructions: "Edit it.",
+        acceptance: "It works.",
+        files: [],
+        dependsOn: [],
+      },
+    ],
+    verify: null,
+  } satisfies TaskPlan
+  const subtask = {
+    ...plan.subtasks[0],
+    status: "running",
+    sessionID: null,
+    result: null,
+    error: null,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    startedAt: null,
+    finishedAt: null,
+  } as Subtask
+
+  assert.match(planPrompt(task, project, 3), /Brief:\nPrompt only zebra instruction/)
+  assert.match(
+    subtaskPrompt(task, project, plan, subtask, []),
+    /Overall job brief:\nPrompt only zebra instruction/,
+  )
+  assert.match(
+    retrySubtaskPrompt(task, subtask),
+    /Overall job brief:\nPrompt only zebra instruction/,
+  )
+  assert.match(
+    quickShotPrompt({ seq: 21, title, brief: "" }),
+    /Question:\nPrompt only zebra instruction/,
+  )
+  assert.match(
+    quickShotPrompt({ seq: 21, title, brief: "   " }),
+    /Question:\nPrompt only zebra instruction/,
+  )
+  assert.match(verifyPrompt(task, project, plan, [subtask]), /Brief:\nPrompt only zebra instruction/)
+  assert.match(
+    promotedFollowUpPrompt({ seq: 21, title, brief: "" }, { id: "q1", title: "Quick shot", result: "An answer." }, "Now do it."),
+    /Original quick-shot question:\nPrompt only zebra instruction/,
+  )
+})
+
+test("fallback plan uses the title when the brief is empty", () => {
+  const fallback = fallbackPlan({ maxSubtasks: 3, title: "Prompt only zebra instruction", brief: "" })
+  assert.equal(fallback.subtasks[0]?.instructions, "Prompt only zebra instruction")
+  const withBrief = fallbackPlan({ maxSubtasks: 3, title: "Some title", brief: "Do the thing." })
+  assert.equal(withBrief.subtasks[0]?.instructions, "Do the thing.")
 })

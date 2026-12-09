@@ -77,6 +77,7 @@ import {
 import {
   fallbackPlan,
   followUpPrompt,
+  jobText,
   parsePlan,
   parseReconBrief,
   parseVerification,
@@ -423,7 +424,7 @@ export class Engine {
         )
         const contextParts = [
           "Promoted from a quick shot to a full worktree follow-up.",
-          `Original quick-shot question: ${task.brief}`,
+          `Original quick-shot question: ${jobText(task)}`,
           subtask.result?.trim()
             ? `Quick-shot answer: ${summarize(subtask.result, 4000)}`
             : "Quick-shot answer: no answer recorded.",
@@ -439,7 +440,7 @@ export class Engine {
             {
               id: "q1",
               title: "Quick shot",
-              instructions: task.brief,
+              instructions: jobText(task),
               acceptance: text,
               files: [],
               dependsOn: [],
@@ -1082,7 +1083,7 @@ export class Engine {
     const subtask: Subtask = {
       id: "q1",
       title: "Quick shot",
-      instructions: task.brief,
+      instructions: jobText(task),
       acceptance: "",
       files: [],
       dependsOn: [],
