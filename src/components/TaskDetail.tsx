@@ -608,7 +608,9 @@ export function TaskDetail({
                 <h2 className="card__title">Brief</h2>
                 <span className="card__meta">{plural(task.brief.length, "character")}</span>
               </header>
-              <div className="brief">{task.brief}</div>
+              <div className="brief">
+                {task.brief.trim() ? task.brief : "No brief — this job runs on its prompt alone."}
+              </div>
               {task.attachments && task.attachments.length > 0 ? (
                 <ul className="attachment-list attachment-list--detail">
                   {task.attachments.map((attachment) => (

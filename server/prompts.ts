@@ -14,6 +14,10 @@ import { formatBytes } from "./attachments"
 
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
+export function jobText(task: Pick<Task, "title" | "brief">): string {
+  return task.brief.trim() ? task.brief : task.title
+}
+
 function agentPromptLines(agent: SubtaskAgentInfo | undefined): string[] {
   if (!agent) return []
   return [
@@ -115,7 +119,7 @@ export function planPrompt(
     "",
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
-    task.brief,
+    jobText(task),
     "",
     ...attachmentLines(task.attachments),
     "Turn this job into an executable plan for fresh coding subagents.",
@@ -200,7 +204,7 @@ export function subtaskPrompt(
     "This is the job's isolated git worktree. Relay commits it and, when the job succeeds, merges the branch into the base branch without pushing it.",
     "",
     "Overall job brief:",
-    task.brief,
+    jobText(task),
     "",
     ...attachmentLines(task.attachments),
     "Cached project brief:",
@@ -252,7 +256,7 @@ export function retrySubtaskPrompt(
     "You still have this session's full history. Pick up where you left off: fix whatever went wrong and finish the subtask. Do not redo work that is already complete and do not revert other agents' changes.",
     "",
     "Overall job brief:",
-    task.brief,
+    jobText(task),
     "",
     "Your subtask:",
     subtask.title,
@@ -286,7 +290,7 @@ export function quickShotPrompt(
     "",
     ...attachmentLines(task.attachments),
     "Question:",
-    task.brief,
+    jobText(task),
   ].join("\n")
 }
 
@@ -345,7 +349,7 @@ export function promotedFollowUpPrompt(
     "This is a fresh session continuing a read-only quick-shot conversation whose Q&A is included below because the original session cannot edit files.",
     "",
     "Original quick-shot question:",
-    task.brief,
+    jobText(task),
     "",
     "Quick-shot answer:",
     subtask.result?.trim() ? summarize(subtask.result, 4000) : "No answer was recorded.",
@@ -405,7 +409,7 @@ export function verifyPrompt(
     "",
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
-    task.brief,
+    jobText(task),
     "",
     ...attachmentLines(task.attachments),
     "Cached project brief:",
@@ -515,7 +519,7 @@ export function fallbackPlan(limits: PlanLimits): TaskPlan {
   return {
     task: limits.title,
     context: "",
-    subtasks: [fallbackSubtask("s1", limits.title, limits.brief)],
+    subtasks: [fallbackSubtask("s1", limits.title, jobText(limits))],
     verify: null,
   }
 }

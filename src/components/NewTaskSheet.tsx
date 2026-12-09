@@ -142,11 +142,7 @@ export function NewTaskSheet({
     event?.preventDefault()
     if (submitting) return
     if (!title.trim()) {
-      setError("Give the job a short title.")
-      return
-    }
-    if (!brief.trim()) {
-      setError("Describe what needs to change.")
+      setError("Give the job a prompt.")
       return
     }
     setSubmitting(true)
@@ -262,7 +258,7 @@ export function NewTaskSheet({
     >
       <form className="form" onSubmit={(event) => void submit(false, event)}>
         <label className="field">
-          <span className="field__label">Title</span>
+          <span className="field__label">Prompt</span>
           <input
             className="input"
             value={title}
@@ -274,13 +270,13 @@ export function NewTaskSheet({
         </label>
         <label className="field">
           <span className="field__label">
-            Brief
+            Brief (optional)
             <DocsButton docs="new-job" className="mini-button" />
           </span>
           <span className="field__help">
             {quickShot
-              ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."
-              : null}
+              ? "Sent directly as a single prompt — the prompt above, or this brief if you add one, is the question. Leave the brief empty to ask the prompt alone. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."
+              : "Optional — leave it empty to run the prompt alone."}
             {estimate !== null ? (
               <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
             ) : null}

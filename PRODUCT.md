@@ -16,7 +16,7 @@ Developers running OpenCode on a local repository. They have a backlog of issues
 
 ## Product Purpose
 
-Relay is a dispatch queue for OpenCode agents. A job is added with a title and a brief. A harness inspects the repository once, turns each job into a dependency-aware set of subtasks, runs those subtasks as parallel OpenCode sessions in an isolated git worktree, verifies the result, commits the worktree, merges successful work into the checked-out base branch while setting uncommitted edits aside and restoring them, and then picks up the next job. Pushing is never automatic; the project git chip shows branch, upstream, ahead/behind, and changed files, and can fetch or push the checked-out branch on demand. Failed, cancelled, unverified, or conflicting jobs keep their branch for review. Jobs and projects can run concurrently.
+Relay is a dispatch queue for OpenCode agents. A job is added with a prompt (required) and an optional brief; leaving the brief empty runs the prompt alone. A harness inspects the repository once, turns each job into a dependency-aware set of subtasks, runs those subtasks as parallel OpenCode sessions in an isolated git worktree, verifies the result, commits the worktree, merges successful work into the checked-out base branch while setting uncommitted edits aside and restoring them, and then picks up the next job. Pushing is never automatic; the project git chip shows branch, upstream, ahead/behind, and changed files, and can fetch or push the checked-out branch on demand. Failed, cancelled, unverified, or conflicting jobs keep their branch for review. Jobs and projects can run concurrently.
 
 ## Positioning
 
