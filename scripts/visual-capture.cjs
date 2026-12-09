@@ -156,6 +156,42 @@ function parseConfig() {
     ) {
       throw new Error(`Invalid capture entry: ${JSON.stringify(capture)}`)
     }
+    if (capture.localStorage !== undefined) {
+      const entries = capture.localStorage
+      const valid =
+        entries !== null &&
+        typeof entries === "object" &&
+        !Array.isArray(entries) &&
+        Object.values(entries).every((value) => typeof value === "string")
+      if (!valid) {
+        throw new Error(`Invalid localStorage seed in capture entry: ${JSON.stringify(capture)}`)
+      }
+    }
+    if (capture.actions !== undefined) {
+      const validTypes = new Set([
+        "click",
+        "fill",
+        "submitLine",
+        "wait",
+        "waitForSelector",
+        "waitForText",
+      ])
+      const validActions =
+        Array.isArray(capture.actions) &&
+        capture.actions.every((action) => {
+          if (!action || typeof action !== "object" || !validTypes.has(action.type)) return false
+          if (action.type === "wait") return action.ms === undefined || Number.isFinite(action.ms)
+          if (typeof action.selector !== "string" || !action.selector) return false
+          if (action.type === "fill" || action.type === "submitLine") {
+            return typeof action.value === "string"
+          }
+          if (action.type === "waitForText") return typeof action.text === "string"
+          return true
+        })
+      if (!validActions) {
+        throw new Error(`Invalid actions in capture entry: ${JSON.stringify(capture)}`)
+      }
+    }
     if (capture.scroll !== undefined) {
       const scroll = capture.scroll
       const validScroll =
@@ -251,6 +287,89 @@ async function applyScroll(win, scrollSpec) {
   )
 }
 
+async function runActions(win, actions) {
+  for (const action of actions) {
+    if (action.type === "wait") {
+      await sleep(action.ms ?? 500)
+      continue
+    }
+    if (action.type === "waitForSelector" || action.type === "waitForText") {
+      const deadline = Date.now() + 15_000
+      for (;;) {
+        const found = await win.webContents.executeJavaScript(
+          `(() => {
+            const el = document.querySelector(${JSON.stringify(action.selector)})
+            if (!el) return false
+            const rect = el.getBoundingClientRect()
+            if (rect.width <= 0 || rect.height <= 0) return false
+            ${
+              action.type === "waitForText"
+                ? `return (el.textContent ?? "").includes(${JSON.stringify(action.text)})`
+                : "return true"
+            }
+          })()`,
+        )
+        if (found) break
+        if (Date.now() > deadline) {
+          throw new Error(
+            `Timed out waiting for ${action.type === "waitForText" ? `text "${action.text}" in ` : ""}selector ${action.selector}`,
+          )
+        }
+        await sleep(250)
+      }
+      continue
+    }
+    const selectorLiteral = JSON.stringify(action.selector)
+    let done = false
+    if (action.type === "click") {
+      done = await win.webContents.executeJavaScript(
+        `(() => {
+          const el = document.querySelector(${selectorLiteral})
+          if (!el) return false
+          el.click()
+          return true
+        })()`,
+      )
+    } else if (action.type === "fill") {
+      done = await win.webContents.executeJavaScript(
+        `(() => {
+          const el = document.querySelector(${selectorLiteral})
+          if (!el) return false
+          const proto =
+            el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype
+          const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set
+          if (!setter) return false
+          setter.call(el, ${JSON.stringify(action.value)})
+          el.dispatchEvent(new Event("input", { bubbles: true }))
+          el.dispatchEvent(new Event("change", { bubbles: true }))
+          return true
+        })()`,
+      )
+    } else if (action.type === "submitLine") {
+      done = await win.webContents.executeJavaScript(
+        `(() => {
+          const el = document.querySelector(${selectorLiteral})
+          if (!el) return false
+          el.focus()
+          const inserted = document.execCommand("insertText", false, ${JSON.stringify(action.value)})
+          if (!inserted) {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set
+            if (setter) {
+              setter.call(el, ${JSON.stringify(action.value)})
+              el.dispatchEvent(new Event("input", { bubbles: true }))
+            }
+          }
+          el.form?.requestSubmit()
+          return true
+        })()`,
+      )
+    }
+    if (!done) {
+      throw new Error(`Action ${action.type} could not run for selector ${action.selector}`)
+    }
+  }
+}
+
 async function captureOne(capture) {
   const win = new BrowserWindow({
     width: capture.width,
@@ -282,14 +401,25 @@ async function captureOne(capture) {
     })
     void win.loadURL(capture.url).catch(() => undefined)
     await loadPromise
+    const seedEntries = {}
     if (!manualSeeded && !capture.url.includes("sheet=manual")) {
       // Seed seen=1 and reload so the first-launch auto-open cannot cover non-manual captures.
+      seedEntries["relay-manual-seen"] = "1"
+    }
+    if (capture.localStorage) Object.assign(seedEntries, capture.localStorage)
+    if (Object.keys(seedEntries).length > 0) {
+      if (seedEntries["relay-manual-seen"] !== undefined) manualSeeded = true
       try {
-        await win.webContents.executeJavaScript(`localStorage.setItem("relay-manual-seen", "1")`)
+        await win.webContents.executeJavaScript(
+          `(() => {
+            for (const [key, value] of Object.entries(${JSON.stringify(seedEntries)})) {
+              localStorage.setItem(key, value)
+            }
+          })()`,
+        )
       } catch {
         // Best-effort seed; the reload still gives the app a chance to read it.
       }
-      manualSeeded = true
       const reloadPromise = new Promise((resolvePromise, reject) => {
         const timer = setTimeout(
           () => reject(new Error(`Timed out reloading ${capture.url}`)),
@@ -305,6 +435,10 @@ async function captureOne(capture) {
     }
     await waitForReady(win, capture.url)
     await sleep(800)
+    if (Array.isArray(capture.actions) && capture.actions.length > 0) {
+      await runActions(win, capture.actions)
+      await sleep(300)
+    }
     let appliedScroll = null
     const hasScroll = capture.scroll !== undefined && capture.scroll !== false
     if (hasScroll) {
@@ -329,6 +463,10 @@ async function captureOne(capture) {
           return true
         })()`,
       )
+    }
+    if (Array.isArray(capture.actions) && capture.actions.length > 0) {
+      win.showInactive()
+      await sleep(400)
     }
     const image = await win.webContents.capturePage()
     if (image.isEmpty()) throw new Error(`capturePage returned an empty image for ${capture.name}`)

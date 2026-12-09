@@ -22,15 +22,37 @@ queued → planning → running → reviewing → done
 
 ## Screenshots
 
-_Screenshots use a demo project with sample history._
+_Screenshots use a demo project (`my-app`) with sample history. Regenerate them any time with `npm run screenshots` (after `npm run build`); see [Development](#development)._
 
-![Relay queue and job detail in light mode](docs/screenshots/queue-light.png)
+**Queue and job workspace** — jobs run `queued → planning → running → reviewing → done`; the workspace shows the Inspect → Dispatch → Verify pipeline, brief, outcome, plan, and event log, with cost and token use per job:
 
-![Relay queue and job detail in dark mode](docs/screenshots/queue-dark.png)
+![Relay queue and a finished job's workspace in light mode: pipeline, brief, outcome, plan, and event log](docs/screenshots/queue-light.png)
 
-![Relay git status sheet showing branch, upstream, position, remote, and working tree changes](docs/screenshots/git-status.png)
+![The same queue and job workspace in dark mode](docs/screenshots/queue-dark.png)
 
-<img src="docs/screenshots/mobile.png" alt="Relay queue and job detail on a narrow screen" width="390" />
+**New job** — a prompt plus an optional brief, with attachments (or a pasted screenshot), per-job effort overrides, and the read-only Quick shot mode. Dispatch immediately with **Start now** or **Add to queue**:
+
+![New job sheet with a filled-in prompt and brief, attachments drop zone, Quick shot checkbox, effort selectors, and Start now / Add to queue buttons](docs/screenshots/new-job.png)
+
+**Settings** — OpenCode connection, Telegram remote control, app updates, models and agents, limits, autonomy, and appearance. Everything applies immediately:
+
+![Settings sheet showing the OpenCode service connection and Telegram remote control sections](docs/screenshots/settings.png)
+
+**In-app manual** — the top-bar **Book** button opens a guide to every feature with the full keyboard shortcut tables:
+
+![Relay manual sheet with section navigation and the getting-started guide](docs/screenshots/manual.png)
+
+**Git status** — branch, upstream, ahead/behind, remote, and working-tree changes, with manual **Fetch** and **Push**. Relay never pushes on its own:
+
+![Git status sheet showing branch dev, no upstream, and a clean working tree](docs/screenshots/git-status.png)
+
+**Built-in terminal** — a resizable per-project shell docked at the bottom (`Ctrl+J`), with `Tab` completion for commands and paths:
+
+![Built-in terminal running git status --short --branch in the project folder](docs/screenshots/terminal.png)
+
+**Narrow screens** — the queue and job workspace stack on small windows:
+
+<img src="docs/screenshots/mobile.png" alt="Relay job workspace on a narrow screen showing the pipeline stages" width="390" />
 
 ## Requirements
 
@@ -130,6 +152,7 @@ npm run typecheck   # TypeScript
 npm test            # full test suite (server, shared, src, electron, scripts)
 npm run build       # typecheck + client build + Electron bundles (compile only)
 npm run visual:check # build, then screenshot Relay at 390/920/1240/1920 widths and fail on horizontal overflow
+npm run screenshots # regenerate the README screenshots in docs/screenshots/ (needs a prior build)
 make test           # same test suite via the Makefile
 make build          # npm test, then npm run build
 make package        # npm test, then npm run package
@@ -137,7 +160,7 @@ make package        # npm test, then npm run package
 
 `make build` and `make package` run `npm test` before compiling/packaging, so the tests gate the Makefile build; `npm run build` itself stays compile-only. See `docs/test-coverage.md` for the coverage definition and inventory.
 
-`npm run visual:check` runs a full build first, serves the built app against a fresh temporary data directory (never your real `data/`), captures offscreen screenshots plus per-capture metrics JSON under the gitignored `test-results/visual/`, and exits non-zero if any capture shows unfiltered horizontal overflow. Screenshots are never committed; see `docs/visual-layout-audit.md` for the audit and the responsive contract tests in `src/styles-responsive.test.ts`.
+`npm run visual:check` runs a full build first, serves the built app against a fresh temporary data directory (never your real `data/`), captures offscreen screenshots plus per-capture metrics JSON under the gitignored `test-results/visual/`, and exits non-zero if any capture shows unfiltered horizontal overflow. These audit screenshots are never committed; see `docs/visual-layout-audit.md` for the audit and the responsive contract tests in `src/styles-responsive.test.ts`. The README screenshots under `docs/screenshots/` are committed and are regenerated with `npm run screenshots`, which serves the built app against a disposable demo project and temporary data directory (never your real `data/`).
 
 Layout: `shared/types.ts` (state and API types), `server/` (store, OpenCode client, prompts, engine runners, git worktrees, Telegram, terminal, HTTP/SSE API), `src/` (React UI), `electron/main.ts` (desktop shell). The engine is per-project: recon → plan → dispatch → verify → commit/merge handoff. Session completion is polled (~1.5s), and the browser receives full state snapshots over server-sent events.
 
