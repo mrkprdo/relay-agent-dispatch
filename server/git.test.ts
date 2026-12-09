@@ -8,6 +8,7 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import {
   abortMerge,
+  cleanupMergedWorktree,
   commitWorktree,
   createWorktree,
   deleteWorktree,
@@ -121,6 +122,130 @@ test("merges a committed job branch into the checked-out base branch", async () 
     assert.equal(existsSync(worktree.path), false)
     assert.equal((await git(root, "show", "relay/tsk_merge:a.txt")).trim(), "task")
     await deleteWorktree(worktree)
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("cleanupMergedWorktree removes directory and branch after merge and is idempotent", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-cleanup-merged-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_cleanup_merged")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.equal(await isMerged(worktree), true)
+      const mergedHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+      await cleanupMergedWorktree(worktree)
+      assert.equal(existsSync(worktree.path), false)
+      await assert.rejects(
+        run("git", ["rev-parse", "--verify", "relay/tsk_cleanup_merged"], { cwd: root }),
+      )
+      assert.equal((await git(root, "rev-parse", "HEAD")).trim(), mergedHead)
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "task")
+
+      await cleanupMergedWorktree(worktree)
+      assert.equal(existsSync(worktree.path), false)
+      await assert.rejects(
+        run("git", ["rev-parse", "--verify", "relay/tsk_cleanup_merged"], { cwd: root }),
+      )
+      assert.equal((await git(root, "rev-parse", "HEAD")).trim(), mergedHead)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("cleanupMergedWorktree refuses an unmerged worktree and leaves it intact", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-cleanup-unmerged-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_cleanup_unmerged")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      assert.equal(await isMerged(worktree), false)
+
+      await assert.rejects(cleanupMergedWorktree(worktree), /not merged/)
+      assert.equal(existsSync(worktree.path), true)
+      assert.equal(
+        (await git(root, "show", "relay/tsk_cleanup_unmerged:a.txt")).trim(),
+        "task",
+      )
+      assert.equal(
+        (await git(worktree.workspace, "rev-parse", "--abbrev-ref", "HEAD")).trim(),
+        "relay/tsk_cleanup_unmerged",
+      )
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("continue after merge without cleanup starts fresh from base HEAD", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-continue-merged-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_continue_merged")
+    await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+    assert.equal(await commitWorktree(worktree, "task work"), true)
+    const branchTip = (await git(root, "rev-parse", "relay/tsk_continue_merged")).trim()
+
+    const result = await mergeWorktree(worktree, "merge task")
+    assert.equal(result.merged, true)
+    assert.equal(await isMerged(worktree), true)
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+    assert.notEqual(baseHead, branchTip)
+
+    await removeWorktree(worktree)
+    assert.equal(existsSync(worktree.path), false)
+    assert.equal((await git(root, "rev-parse", "relay/tsk_continue_merged")).trim(), branchTip)
+
+    const continued = await createWorktree(repo, "tsk_continue_merged", "continue")
+    try {
+      assert.equal(continued.branch, "relay/tsk_continue_merged")
+      assert.equal((await git(continued.workspace, "rev-parse", "HEAD")).trim(), baseHead)
+      assert.notEqual(
+        (await git(continued.workspace, "rev-parse", "HEAD")).trim(),
+        branchTip,
+      )
+      assert.equal((await git(continued.workspace, "show", "HEAD:a.txt")).trim(), "task")
+    } finally {
+      await deleteWorktree(continued)
+    }
   } finally {
     await rm(root, { recursive: true, force: true })
   }

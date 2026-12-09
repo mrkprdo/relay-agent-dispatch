@@ -426,6 +426,13 @@ async function continueWorktree(repo: RepoInfo, taskID: string): Promise<TaskWor
     `refs/heads/${branch}`,
   ])
   if (existingBranch) {
+    const merged = await tryGit(repo.root, [
+      "merge-base",
+      "--is-ancestor",
+      branch,
+      repo.branch,
+    ])
+    if (merged) return createWorktree(repo, taskID, "new")
     await removeRegisteredWorktree(repo.root, branch)
     await tryGit(repo.root, ["worktree", "prune"])
     const alternate = await alternateWorktree(repo.root, taskID, true)
@@ -920,6 +927,22 @@ export async function removeWorktree(worktree: TaskWorktree): Promise<void> {
 }
 
 export async function deleteWorktree(worktree: TaskWorktree): Promise<void> {
+  await removeWorktree(worktree)
+  await tryGit(worktree.repoRoot, ["branch", "-D", worktree.branch])
+}
+
+export async function cleanupMergedWorktree(worktree: TaskWorktree): Promise<void> {
+  if (!(await isMerged(worktree))) {
+    const branchRef = await tryGit(worktree.repoRoot, [
+      "rev-parse",
+      "--verify",
+      worktree.branch,
+    ])
+    if (!branchRef && !existsSync(worktree.path)) return
+    throw new Error(
+      `Refusing to clean up worktree that is not merged into ${worktree.baseBranch}: ${worktree.branch}`,
+    )
+  }
   await removeWorktree(worktree)
   await tryGit(worktree.repoRoot, ["branch", "-D", worktree.branch])
 }

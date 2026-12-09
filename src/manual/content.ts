@@ -164,7 +164,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "GitStatusButton",
     file: "src/components/GitStatus.tsx",
     paragraphs: [
-      "Every job gets a relay/<task id> branch and worktree. A verified job is committed and merged into the branch you had checked out when the job started, with your uncommitted edits set aside and restored around the merge. Everything else keeps its branch for review.",
+      "Every job gets a relay/<task id> branch and worktree. A verified job is committed and merged into the branch you had checked out when the job started, with your uncommitted edits set aside and restored around the merge. After a successful merge, Relay removes the temporary worktree and deletes the relay/<task id> branch. Failed, unverified, or conflicted jobs keep both their worktree and branch for review. A follow-up or retry after a merge starts in a new worktree created from the current HEAD.",
       "The top-bar git chip shows branch, ahead and behind counts, and changed files, and opens the full git status sheet with branch, upstream, position, remote, and working tree changes, plus Refresh, Fetch, and Push.",
       "Push is only enabled on a branch with an upstream that is ahead and not behind, and it sends committed history only. It stays available while jobs run because each job works in its own worktree, but the server refuses a push while a merge is actually in progress or the checkout has unresolved conflicts.",
       "Relay never pushes automatically, so publish with the chip Push button when the branch is ahead.",
