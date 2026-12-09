@@ -12,6 +12,8 @@ import {
   commitWorktree,
   createWorktree,
   deleteWorktree,
+  DiffFileNotFoundError,
+  DiffUnavailableError,
   ensureRepo,
   ensureWorktree,
   fetchProject,
@@ -23,6 +25,9 @@ import {
   pushCurrentBranch,
   removeWorktree,
   repoIdentity,
+  taskDiffSummary,
+  taskFileDiff,
+  worktreeHeadCommit,
 } from "./git"
 
 const run = promisify(execFile)
@@ -987,6 +992,380 @@ test("missing git is reported distinctly from not a repository", async () => {
   } finally {
     if (savedPath === undefined) delete process.env.PATH
     else process.env.PATH = savedPath
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("taskDiffSummary reports committed modify add delete rename and binary files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-diff-committed-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "modify.txt"), "one\ntwo\n", "utf8")
+    await writeFile(join(root, "delete.txt"), "delete me\n", "utf8")
+    await writeFile(join(root, "rename-old.txt"), "alpha\nbeta\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_diff_committed")
+    try {
+      assert.match(worktree.baseCommit ?? "", /^[0-9a-f]{40}$/)
+      assert.equal(worktree.baseCommit, baseHead)
+      await writeFile(
+        join(worktree.workspace, "modify.txt"),
+        "one\ntwo changed\nthree\n",
+        "utf8",
+      )
+      await writeFile(join(worktree.workspace, "added.txt"), "new\nline\n", "utf8")
+      await rm(join(worktree.workspace, "delete.txt"))
+      await git(worktree.workspace, "mv", "rename-old.txt", "renamed file.txt")
+      await writeFile(
+        join(worktree.workspace, "renamed file.txt"),
+        "alpha\nbeta\ngamma\n",
+        "utf8",
+      )
+      await writeFile(
+        join(worktree.workspace, "bin.dat"),
+        Buffer.from([0, 1, 2, 255, 0, 9]),
+      )
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      worktree.headCommit = await worktreeHeadCommit(worktree)
+
+      const summary = await taskDiffSummary(worktree, "tsk_diff_committed")
+      assert.equal(summary.taskID, "tsk_diff_committed")
+      assert.equal(summary.branch, "relay/tsk_diff_committed")
+      assert.equal(summary.baseBranch, "main")
+      assert.equal(summary.mode, "worktree")
+      assert.equal(summary.baseCommit, baseHead)
+      assert.equal(summary.headCommit, worktree.headCommit)
+      assert.equal(summary.fileCount, 5)
+      assert.equal(summary.files.length, 5)
+      assert.equal(summary.additions, 5)
+      assert.equal(summary.deletions, 2)
+      assert.equal(summary.truncated, false)
+      const byPath = (path: string) =>
+        summary.files.find((file) => file.path === path)
+      assert.deepEqual(byPath("modify.txt"), {
+        path: "modify.txt",
+        oldPath: null,
+        status: "modified",
+        additions: 2,
+        deletions: 1,
+        binary: false,
+      })
+      assert.deepEqual(byPath("added.txt"), {
+        path: "added.txt",
+        oldPath: null,
+        status: "added",
+        additions: 2,
+        deletions: 0,
+        binary: false,
+      })
+      const deleted = byPath("delete.txt")
+      assert.equal(deleted?.status, "deleted")
+      assert.equal(deleted?.deletions, 1)
+      const renamed = byPath("renamed file.txt")
+      assert.equal(renamed?.status, "renamed")
+      assert.equal(renamed?.oldPath, "rename-old.txt")
+      assert.equal(renamed?.additions, 1)
+      assert.equal(renamed?.deletions, 0)
+      assert.equal(renamed?.binary, false)
+      const binary = byPath("bin.dat")
+      assert.equal(binary?.status, "added")
+      assert.equal(binary?.binary, true)
+      assert.equal(binary?.additions, null)
+      assert.equal(binary?.deletions, null)
+
+      const modifyDiff = await taskFileDiff(worktree, "modify.txt")
+      assert.equal(modifyDiff.binary, false)
+      assert.equal(modifyDiff.truncated, false)
+      assert.match(modifyDiff.patch ?? "", /@@/)
+      assert.match(modifyDiff.patch ?? "", /\+two changed/)
+      assert.match(modifyDiff.patch ?? "", /^-two$/m)
+
+      const binaryDiff = await taskFileDiff(worktree, "bin.dat")
+      assert.equal(binaryDiff.binary, true)
+      assert.equal(binaryDiff.patch, null)
+
+      const renameDiff = await taskFileDiff(worktree, "renamed file.txt")
+      assert.equal(renameDiff.status, "renamed")
+      assert.equal(renameDiff.oldPath, "rename-old.txt")
+      assert.match(renameDiff.patch ?? "", /@@/)
+      assert.match(renameDiff.patch ?? "", /\+gamma/)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("taskDiffSummary includes uncommitted edits and untracked files with spaces", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-diff-uncommitted-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_diff_uncommitted")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "base\nchanged\n", "utf8")
+      await writeFile(
+        join(worktree.workspace, "new file with spaces.txt"),
+        "one\ntwo\nthree\n",
+        "utf8",
+      )
+
+      const summary = await taskDiffSummary(worktree, "tsk_diff_uncommitted")
+      assert.equal(summary.mode, "worktree")
+      assert.equal(summary.fileCount, 2)
+      assert.equal(summary.additions, 4)
+      assert.equal(summary.deletions, 0)
+      const tracked = summary.files.find((file) => file.path === "a.txt")
+      assert.equal(tracked?.status, "modified")
+      assert.equal(tracked?.additions, 1)
+      assert.equal(tracked?.deletions, 0)
+      const untracked = summary.files.find(
+        (file) => file.path === "new file with spaces.txt",
+      )
+      assert.equal(untracked?.status, "untracked")
+      assert.equal(untracked?.oldPath, null)
+      assert.equal(untracked?.additions, 3)
+      assert.equal(untracked?.deletions, 0)
+      assert.equal(untracked?.binary, false)
+
+      const untrackedDiff = await taskFileDiff(
+        worktree,
+        "new file with spaces.txt",
+      )
+      assert.equal(untrackedDiff.status, "untracked")
+      assert.match(untrackedDiff.patch ?? "", /@@/)
+      assert.match(untrackedDiff.patch ?? "", /^\+one$/m)
+
+      const trackedDiff = await taskFileDiff(worktree, "a.txt")
+      assert.match(trackedDiff.patch ?? "", /@@/)
+      assert.match(trackedDiff.patch ?? "", /^\+changed$/m)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("taskDiffSummary still works in commit mode after merge cleanup deletes the branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-diff-post-merge-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_diff_post_merge")
+    try {
+      assert.equal(worktree.baseCommit, baseHead)
+      await writeFile(join(worktree.workspace, "a.txt"), "base\ntask\n", "utf8")
+      await writeFile(join(worktree.workspace, "b.txt"), "hello\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      worktree.headCommit = await worktreeHeadCommit(worktree)
+      assert.match(worktree.headCommit ?? "", /^[0-9a-f]{40}$/)
+      assert.equal(
+        worktree.headCommit,
+        (await git(root, "rev-parse", "relay/tsk_diff_post_merge")).trim(),
+      )
+
+      const before = await taskDiffSummary(worktree, "tsk_diff_post_merge")
+      assert.equal(before.fileCount, 2)
+      assert.equal(before.additions, 2)
+      assert.equal(before.deletions, 0)
+
+      const merged = await mergeWorktree(worktree, "merge task")
+      assert.equal(merged.merged, true)
+      await cleanupMergedWorktree(worktree)
+      assert.equal(existsSync(worktree.path), false)
+      await assert.rejects(
+        run("git", ["rev-parse", "--verify", "relay/tsk_diff_post_merge"], {
+          cwd: root,
+        }),
+      )
+
+      const after = await taskDiffSummary(worktree, "tsk_diff_post_merge")
+      assert.equal(after.mode, "commit")
+      assert.equal(after.baseCommit, baseHead)
+      assert.equal(after.headCommit, worktree.headCommit)
+      assert.equal(after.fileCount, before.fileCount)
+      assert.equal(after.additions, before.additions)
+      assert.equal(after.deletions, before.deletions)
+      assert.deepEqual(
+        after.files.map((file) => file.path).sort(),
+        ["a.txt", "b.txt"],
+      )
+
+      const fileDiff = await taskFileDiff(worktree, "b.txt")
+      assert.match(fileDiff.patch ?? "", /@@/)
+      assert.match(fileDiff.patch ?? "", /^\+hello$/m)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("taskDiffSummary falls back to merge-base for legacy records and throws when the branch is gone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-diff-legacy-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_diff_legacy")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "base\ntask\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      const legacy = {
+        ...worktree,
+        baseCommit: null,
+        headCommit: null,
+        diffFiles: null,
+        diffAdditions: null,
+        diffDeletions: null,
+      }
+
+      const summary = await taskDiffSummary(legacy, "tsk_diff_legacy")
+      assert.equal(summary.baseCommit, baseHead)
+      assert.equal(summary.fileCount, 1)
+      assert.equal(summary.additions, 1)
+      assert.equal(summary.files[0]?.path, "a.txt")
+
+      await removeWorktree(worktree)
+      assert.equal(existsSync(worktree.path), false)
+      const gone = await taskDiffSummary(legacy, "tsk_diff_legacy")
+      assert.equal(gone.mode, "commit")
+      assert.equal(gone.fileCount, 1)
+
+      await git(root, "branch", "-D", worktree.branch)
+      await assert.rejects(
+        taskDiffSummary(legacy, "tsk_diff_legacy"),
+        DiffUnavailableError,
+      )
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("taskFileDiff rejects files outside the diff and unsafe paths but fetches renames by new path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-diff-file-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "old name.txt"), "alpha\nbeta\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_diff_file")
+    try {
+      await git(worktree.workspace, "mv", "old name.txt", "new name.txt")
+      await writeFile(
+        join(worktree.workspace, "new name.txt"),
+        "alpha\nbeta\ngamma\n",
+        "utf8",
+      )
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      const byNewPath = await taskFileDiff(worktree, "new name.txt")
+      assert.equal(byNewPath.status, "renamed")
+      assert.equal(byNewPath.oldPath, "old name.txt")
+      assert.match(byNewPath.patch ?? "", /@@/)
+      assert.match(byNewPath.patch ?? "", /\+gamma/)
+
+      const withOldPath = await taskFileDiff(
+        worktree,
+        "new name.txt",
+        "old name.txt",
+      )
+      assert.equal(withOldPath.path, "new name.txt")
+      assert.match(withOldPath.patch ?? "", /\+gamma/)
+
+      await assert.rejects(
+        taskFileDiff(worktree, "missing.txt"),
+        DiffFileNotFoundError,
+      )
+      await assert.rejects(
+        taskFileDiff(worktree, "../secret.txt"),
+        DiffFileNotFoundError,
+      )
+      await assert.rejects(
+        taskFileDiff(worktree, "-leading-dash.txt"),
+        DiffFileNotFoundError,
+      )
+      await assert.rejects(
+        taskFileDiff(worktree, "/etc/passwd"),
+        DiffFileNotFoundError,
+      )
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("taskDiffSummary is empty for a fresh clean worktree", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-diff-clean-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_diff_clean")
+    try {
+      const summary = await taskDiffSummary(worktree, "tsk_diff_clean")
+      assert.equal(summary.mode, "worktree")
+      assert.deepEqual(summary.files, [])
+      assert.equal(summary.fileCount, 0)
+      assert.equal(summary.additions, 0)
+      assert.equal(summary.deletions, 0)
+      assert.equal(summary.truncated, false)
+      await assert.rejects(
+        taskFileDiff(worktree, "a.txt"),
+        DiffFileNotFoundError,
+      )
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
     await rm(root, { recursive: true, force: true })
   }
 })

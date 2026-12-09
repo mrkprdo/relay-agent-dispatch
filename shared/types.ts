@@ -258,6 +258,53 @@ export interface TaskWorktree {
   status: WorktreeStatus
   error: string | null
   warning: string | null
+  baseCommit?: string | null
+  headCommit?: string | null
+  diffFiles?: number | null
+  diffAdditions?: number | null
+  diffDeletions?: number | null
+}
+
+export type TaskDiffFileStatus =
+  | "added"
+  | "modified"
+  | "deleted"
+  | "renamed"
+  | "copied"
+  | "typechange"
+  | "untracked"
+
+export interface TaskDiffFile {
+  path: string
+  oldPath: string | null
+  status: TaskDiffFileStatus
+  additions: number | null
+  deletions: number | null
+  binary: boolean
+}
+
+export interface TaskDiff {
+  taskID: string
+  branch: string
+  baseBranch: string
+  mode: "worktree" | "commit"
+  baseCommit: string | null
+  headCommit: string | null
+  files: TaskDiffFile[]
+  fileCount: number
+  additions: number
+  deletions: number
+  truncated: boolean
+  checkedAt: number
+}
+
+export interface TaskFileDiff {
+  path: string
+  oldPath: string | null
+  status: TaskDiffFileStatus
+  binary: boolean
+  truncated: boolean
+  patch: string | null
 }
 
 export interface GitChange {

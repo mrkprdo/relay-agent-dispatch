@@ -886,3 +886,87 @@ test("circular icon buttons keep a square hit area with the circle on a pseudo-e
     "toast close circle must be drawn on ::before",
   )
 })
+
+test("job diff popup lays out the file list beside a scrolling pane", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const layout = ruleBodies([base], ".job-diff-layout")
+  assert.ok(
+    layout.some((body) => hasDecl(body, "display", "grid")),
+    "job diff layout must be a grid",
+  )
+  assert.ok(
+    layout.some((body) => hasDecl(body, "grid-template-columns", "280px minmax(0, 1fr)")),
+    "job diff layout must keep a 280px file list beside a shrinkable pane",
+  )
+  assert.ok(
+    layout.some((body) => hasDecl(body, "min-height", "0")),
+    "job diff layout must be allowed to shrink",
+  )
+  const list = ruleBodies([base], ".job-diff-file-list")
+  assert.ok(
+    list.some((body) => hasDecl(body, "overflow-y", "auto")),
+    "job diff file list must scroll internally",
+  )
+  const pane = ruleBodies([base], ".job-diff-pane")
+  assert.ok(
+    pane.some((body) => hasDecl(body, "min-width", "0")),
+    "job diff pane must be allowed to shrink",
+  )
+  assert.ok(
+    pane.some((body) => hasDecl(body, "overflow", "hidden")),
+    "job diff pane must clip to its scrolling split and unified views",
+  )
+  const split = ruleBodies([base], ".job-diff-split")
+  assert.ok(
+    split.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "job diff split view must scroll horizontally for long lines",
+  )
+  assert.ok(
+    split.some((body) => hasDecl(body, "overflow-y", "auto")),
+    "job diff split view must scroll vertically",
+  )
+  const add = ruleBodies([base], ".job-diff-line-add")
+  assert.ok(
+    add.some((body) => body.includes("var(--md-sys-color-success-container)")),
+    "added diff lines must use the success container tint",
+  )
+  const del = ruleBodies([base], ".job-diff-line-del")
+  assert.ok(
+    del.some((body) => body.includes("var(--md-sys-color-error-container)")),
+    "deleted diff lines must use the error container tint",
+  )
+})
+
+test("860px breakpoint stacks the job diff popup", () => {
+  const mobile = mediaBlocks(860)
+  assert.equal(mobile.length, 1, "860px rules must live in one consolidated block")
+  const layout = ruleBodies(mobile, ".job-diff-layout")
+  assert.ok(
+    layout.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
+    "job diff layout must stack to one column at 860px",
+  )
+  const list = ruleBodies(mobile, ".job-diff-file-list")
+  assert.ok(
+    list.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "stacked job diff file list must scroll horizontally",
+  )
+  assert.ok(
+    list.some((body) => hasDecl(body, "max-height", "48px")),
+    "stacked job diff file list must be height-capped above the pane",
+  )
+  const pane = ruleBodies(mobile, ".job-diff-pane")
+  assert.ok(
+    pane.some((body) => hasDecl(body, "min-width", "0")),
+    "stacked job diff pane must be allowed to shrink",
+  )
+  assert.ok(
+    pane.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "stacked job diff pane must scroll horizontally",
+  )
+  const split = ruleBodies(mobile, ".job-diff-split")
+  assert.ok(
+    split.some((body) => hasDecl(body, "min-width", "0")),
+    "split view must stay shrinkable inside the stacked pane",
+  )
+})

@@ -66,6 +66,8 @@ import {
   inspectRepo,
   isMerged,
   mergeWorktree,
+  taskDiffSummary,
+  worktreeHeadCommit,
   type RepoInfo,
 } from "./git"
 import {
@@ -2135,6 +2137,22 @@ export class Engine {
         worktree,
         `Relay #${task.seq}: ${task.title}`.slice(0, 120),
       )
+      try {
+        worktree.headCommit = await worktreeHeadCommit(worktree)
+        const summary = await taskDiffSummary(worktree, task.id)
+        if (!worktree.headCommit && summary.headCommit) {
+          worktree.headCommit = summary.headCommit
+        }
+        worktree.diffFiles = summary.fileCount
+        worktree.diffAdditions = summary.additions
+        worktree.diffDeletions = summary.deletions
+      } catch (error) {
+        addLog(
+          task,
+          "warn",
+          `Could not capture diff info for ${worktree.branch}: ${formatError(error)}`,
+        )
+      }
       worktree.status = "ready"
       worktree.error = null
       addLog(
@@ -2246,6 +2264,24 @@ export class Engine {
         task,
         "info",
         `${worktree.baseBranch} is ${gap.ahead} commit(s) ahead of ${gap.upstream}; Relay does not push automatically.`,
+      )
+    }
+    try {
+      const headCommit = await worktreeHeadCommit(worktree)
+      if (headCommit) {
+        worktree.headCommit = headCommit
+      } else {
+        addLog(
+          task,
+          "warn",
+          `Could not refresh head commit for ${worktree.branch} before cleanup`,
+        )
+      }
+    } catch (error) {
+      addLog(
+        task,
+        "warn",
+        `Could not refresh head commit for ${worktree.branch}: ${formatError(error)}`,
       )
     }
     try {
