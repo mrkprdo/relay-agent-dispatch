@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
+import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -371,6 +372,196 @@ test("a follow-up can create the missing worktree when the user accepts", async 
       if (task.worktree) await deleteWorktree(task.worktree)
     }
     await engine.shutdown()
+    await store.flush()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    delete process.env.RELAY_DATA_DIR
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})
+
+test("a follow-up after a merged job automatically gets a fresh worktree without the createWorktree flag", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-followup-after-merge-"))
+  const repoDir = join(dataDir, "repo")
+  process.env.RELAY_DATA_DIR = dataDir
+  const { Store, projectKey } = await import("./store")
+  const { Engine } = await import("./engine")
+  const { deleteWorktree } = await import("./git")
+
+  await mkdir(repoDir, { recursive: true })
+  await git(repoDir, "init", "-b", "main")
+  await git(repoDir, "config", "user.email", "relay@example.com")
+  await git(repoDir, "config", "user.name", "Relay Test")
+  await writeFile(join(repoDir, "README.md"), "relay\n", "utf8")
+  await git(repoDir, "add", "-A")
+  await git(repoDir, "commit", "-m", "base")
+
+  const store = await Store.load()
+  store.activateProject(repoDir)
+  store.update((state) => {
+    state.settings.autoRun = false
+    state.settings.verify = true
+    state.settings.maxParallel = 1
+    state.settings.maxSubtasks = 1
+  })
+  const record = store.record(repoDir)
+  assert.ok(record)
+  store.update(() => {
+    record.project = {
+      path: repoDir,
+      brief: "Tiny test repository.",
+      scannedAt: Date.now(),
+      reconSessionID: null,
+      scanning: false,
+      error: null,
+    }
+  })
+
+  const createdSessions: Array<{ id: string; title: string; directory: string }> = []
+  const promptCalls: Array<{ sessionID: string; text: string }> = []
+  let sessionCount = 0
+  const plan = {
+    task: "Write the original artifact",
+    context: "",
+    subtasks: [
+      {
+        id: "s1",
+        title: "Write original.txt",
+        instructions: "Write original.txt.",
+        acceptance: "The file exists.",
+        files: ["original.txt"],
+        dependsOn: [],
+      },
+    ],
+    verify: null,
+  }
+  const runtime = {
+    health: async () => ({
+      ok: true,
+      url: "http://127.0.0.1:1",
+      version: "2.4.5",
+      source: "manual",
+      error: null,
+    }),
+    interrupt: async () => undefined,
+    createSession: async (options: { title: string; directory: string }) => {
+      const id = `ses_after_merge_${++sessionCount}`
+      createdSessions.push({ id, ...options })
+      return { id }
+    },
+    runPrompt: async (options: { text: string; sessionID: string }) => {
+      promptCalls.push({ sessionID: options.sessionID, text: options.text })
+      const text = options.text
+      if (text.includes("<<<PLAN_JSON>>>")) {
+        return result(
+          `<<<PLAN_JSON>>>\n${JSON.stringify(plan)}\n<<<END_PLAN_JSON>>>`,
+        )
+      }
+      if (text.includes("<<<VERIFY_JSON>>>")) {
+        return result(
+          '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"verified","issues":[]}\n<<<END_VERIFY_JSON>>>',
+        )
+      }
+      if (text.includes("<<<PREVERIFY_JSON>>>")) {
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"checked","tests":"added checked.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
+        )
+      }
+      if (text.includes("This is a follow-up on JOB")) {
+        const taskForPrompt = engine.tasks.find((item) =>
+          text.includes(`JOB #${item.seq}:`),
+        )
+        assert.ok(taskForPrompt?.worktree)
+        await writeFile(
+          join(taskForPrompt.worktree.workspace, "second.txt"),
+          "follow-up\n",
+          "utf8",
+        )
+        return result("SUMMARY: wrote second.txt")
+      }
+      if (text.includes("You are subagent s1")) {
+        const taskForPrompt = engine.tasks.find((item) =>
+          text.includes(`JOB #${item.seq}:`),
+        )
+        assert.ok(taskForPrompt?.worktree)
+        await writeFile(
+          join(taskForPrompt.worktree.workspace, "original.txt"),
+          "original\n",
+          "utf8",
+        )
+        return result("SUMMARY: wrote original.txt")
+      }
+      throw new Error(`Unexpected prompt: ${text.slice(0, 80)}`)
+    },
+  } as unknown as Runtime
+
+  const engine = new Engine(store, runtime, projectKey(repoDir))
+  const waitFor = async (predicate: () => boolean, message: string) => {
+    const deadline = Date.now() + 15000
+    while (!predicate()) {
+      if (Date.now() > deadline) throw new Error(message)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+  }
+  try {
+    const task = await engine.createTaskNow(
+      "Merged follow-up job",
+      "Write original.txt.",
+    )
+    await waitFor(
+      () => ["done", "failed", "cancelled"].includes(task.status),
+      "Job did not finish",
+    )
+
+    assert.equal(task.status, "done")
+    assert.equal(task.worktree?.status, "merged")
+    assert.ok(task.worktree)
+    const mergedWorktreePath = task.worktree.path
+    assert.equal(existsSync(mergedWorktreePath), false)
+    await assert.rejects(
+      git(repoDir, "rev-parse", "--verify", `relay/${task.id}`),
+    )
+    const originalSessionID = task.subtasks.find((item) => item.id === "s1")?.sessionID
+    assert.ok(originalSessionID)
+
+    await engine.followUpTask(task.id, originalSessionID, "Now write second.txt.")
+    assert.ok(task.worktree)
+    assert.equal(task.worktree.branch, `relay/${task.id}`)
+    assert.equal(task.worktree.path, mergedWorktreePath)
+    assert.notEqual(task.worktree.status, "merged")
+
+    await waitFor(
+      () => task.status === "done" && task.followUps[0]?.finishedAt !== null,
+      "Follow-up did not finish",
+    )
+
+    assert.equal(task.status, "done")
+    assert.equal(task.followUps[0]?.status, "done")
+    assert.equal(task.followUps[0]?.sessionID, originalSessionID)
+    assert.equal(
+      task.subtasks.find((item) => item.id === "s1")?.sessionID,
+      originalSessionID,
+    )
+    const followUpCall = promptCalls.find((call) =>
+      call.text.includes("This is a follow-up on JOB"),
+    )
+    assert.ok(followUpCall)
+    assert.equal(followUpCall.sessionID, originalSessionID)
+    assert.equal(
+      createdSessions.some((session) => session.title.startsWith("Follow-up ·")),
+      false,
+    )
+    assert.equal((await readFile(join(repoDir, "original.txt"), "utf8")).trim(), "original")
+    assert.equal((await readFile(join(repoDir, "second.txt"), "utf8")).trim(), "follow-up")
+    assert.equal(task.worktree?.status, "merged")
+    assert.equal(existsSync(mergedWorktreePath), false)
+    await assert.rejects(
+      git(repoDir, "rev-parse", "--verify", `relay/${task.id}`),
+    )
+  } finally {
+    await engine.shutdown()
+    for (const task of engine.tasks) {
+      if (task.worktree) await deleteWorktree(task.worktree)
+    }
     await store.flush()
     await new Promise((resolve) => setTimeout(resolve, 300))
     delete process.env.RELAY_DATA_DIR

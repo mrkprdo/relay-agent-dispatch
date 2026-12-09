@@ -119,6 +119,7 @@ export function FollowUpSheet({
   const selected = targets.find((subtask) => subtask.sessionID === sessionID)
   const needsWorktree = followUpNeedsWorktree(task, quickShot)
   const promotesQuickShot = task?.quickShot === true && !quickShot
+  const isMergedWorktree = task?.worktree?.status === "merged"
 
   return (
     <Sheet
@@ -172,7 +173,9 @@ export function FollowUpSheet({
           </span>
           <span className="field__help">
             {promotesQuickShot
-              ? "Relay starts a new edit-capable session in the worktree and carries this session's quick-shot Q&A into its context. The original read-only session is not reused."
+              ? isMergedWorktree
+                ? "Relay starts a new edit-capable session in a new worktree from the current HEAD and carries this session's quick-shot Q&A into its context. The original read-only session is not reused. The previous worktree was merged and cleaned up."
+                : "Relay starts a new edit-capable session in the worktree and carries this session's quick-shot Q&A into its context. The original read-only session is not reused."
               : "Relay reopens this subagent's existing OpenCode session. Its transcript, tool history, and edits stay in context."}
           </span>
           <select
@@ -195,8 +198,12 @@ export function FollowUpSheet({
             {quickShot
               ? "Sent directly to the selected session for a direct answer. No verifier, commit, or merge runs."
               : promotesQuickShot
-                ? "This is sent to a new edit-capable agent session in the worktree, not to the harness. The quick-shot Q&A is carried into its context."
-                : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
+                ? isMergedWorktree
+                  ? "This is sent to a new edit-capable agent session in a new worktree from the current HEAD, not to the harness. The quick-shot Q&A is carried into its context. The previous worktree was merged and cleaned up."
+                  : "This is sent to a new edit-capable agent session in the worktree, not to the harness. The quick-shot Q&A is carried into its context."
+                : isMergedWorktree
+                  ? "This is sent to the agent in the selected session, not to the harness. The previous worktree was merged and cleaned up, so Relay will create a new worktree from the current HEAD and run the follow-up there in the selected session."
+                  : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
             {estimate !== null ? (
               <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
             ) : null}
@@ -254,9 +261,11 @@ export function FollowUpSheet({
           <div className="inline-ok">
             <Icon name="check-circle" size={16} />
             <span>
-              {task.worktree
-                ? "This follow-up runs in the job's worktree. Relay will continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."
-                : "This quick-shot job runs in the project folder and has no worktree yet. On confirmation, Relay will create a worktree from the current HEAD and continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."}
+              {isMergedWorktree
+                ? "The previous worktree was merged and cleaned up. Relay will create a new worktree from the current HEAD and continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."
+                : task.worktree
+                  ? "This follow-up runs in the job's worktree. Relay will continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."
+                  : "This quick-shot job runs in the project folder and has no worktree yet. On confirmation, Relay will create a worktree from the current HEAD and continue in a new edit-capable session carrying the quick-shot Q&A as context, then verify, commit, and merge like a full follow-up. Check Quick shot instead to send a read-only follow-up."}
             </span>
           </div>
         ) : null}

@@ -140,9 +140,8 @@ test("a successful verified job merges over a dirty checkout and keeps local wor
     assert.equal((await git(repoDir, "status", "--porcelain")).trim(), "?? local.txt")
     assert.equal((await readFile(join(repoDir, "local.txt"), "utf8")).trim(), "local work")
     assert.equal((await git(repoDir, "stash", "list")).trim(), "")
-    assert.equal(
-      (await git(repoDir, "rev-parse", "--verify", `relay/${task.id}`)).trim().length,
-      40,
+    await assert.rejects(
+      git(repoDir, "rev-parse", "--verify", `relay/${task.id}`),
     )
   } finally {
     await engine.shutdown()
@@ -280,6 +279,10 @@ test("a merge conflict fails the job instead of marking it done", async () => {
       "job version",
     )
     assert.equal(existsSync(task.worktree?.path ?? ""), true)
+    assert.equal(
+      (await git(repoDir, "rev-parse", "--verify", `relay/${task.id}`)).trim().length,
+      40,
+    )
 
     await engine.followUpTask(task.id, task.subtasks[0]!.sessionID!, "Revise the artifact.")
     await waitFor(() => task.status === "failed", "Follow-up did not finish")

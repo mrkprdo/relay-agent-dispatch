@@ -57,6 +57,7 @@ import {
 import {
   abortMerge,
   baseBranchGap,
+  cleanupMergedWorktree,
   commitWorktree,
   createWorktree,
   deleteWorktree,
@@ -65,7 +66,6 @@ import {
   inspectRepo,
   isMerged,
   mergeWorktree,
-  removeWorktree,
   type RepoInfo,
 } from "./git"
 import {
@@ -381,15 +381,19 @@ export class Engine {
     if (this.runs.has(taskID)) throw new Error("This job is still running")
     const task = this.record.tasks.find((item) => item.id === taskID)
     if (!task) throw new Error("Job not found")
+    const effectiveWorktreeMode: WorktreeMode =
+      task.worktree?.status === "merged" && worktreeMode === "continue"
+        ? "new"
+        : worktreeMode
     if (startNow) {
       await this.requireFolder()
       this.assertCapacity()
       if (task.quickShot !== true) await this.requireRepo()
-      this.resetTask(task, worktreeMode, continueSessions)
+      this.resetTask(task, effectiveWorktreeMode, continueSessions)
       this.startTaskRun(task)
       return
     }
-    this.resetTask(task, worktreeMode, continueSessions)
+    this.resetTask(task, effectiveWorktreeMode, continueSessions)
     this.autoStart()
   }
 
@@ -417,6 +421,21 @@ export class Engine {
     if (!subtask) throw new Error("Choose a subagent session to continue")
     if (this.runs.size >= this.capacity()) {
       throw new Error("All job slots are busy. Wait for a run to finish.")
+    }
+    if (!quickShot && task.worktree?.status === "merged") {
+      await this.requireFolder()
+      const repo = await this.requireRepo()
+      const previousBranch = task.worktree.branch
+      const worktree = await createWorktree(repo, task.id, "new")
+      task.worktree = worktree
+      this.consumeRepoInitLog(task)
+      addLog(
+        task,
+        "info",
+        `Previous worktree ${previousBranch} was merged and cleaned up; created a fresh worktree ${worktree.branch} at ${worktree.workspace} from HEAD for this follow-up`,
+      )
+      if (worktree.warning) addLog(task, "warn", worktree.warning)
+      this.touch()
     }
     if (!quickShot && !task.worktree) {
       if (options.createWorktree !== true) {
@@ -2227,13 +2246,17 @@ export class Engine {
       )
     }
     try {
-      await removeWorktree(worktree)
-      addLog(task, "info", `Removed worktree ${worktree.path} after merge`)
+      await cleanupMergedWorktree(worktree)
+      addLog(
+        task,
+        "info",
+        `Removed worktree ${worktree.path} and branch ${worktree.branch} after merge`,
+      )
     } catch (error) {
       addLog(
         task,
         "warn",
-        `Merged, but could not remove ${worktree.path}: ${formatError(error)}`,
+        `Merged, but could not clean up ${worktree.path}: ${formatError(error)}`,
       )
     }
     this.touch()
