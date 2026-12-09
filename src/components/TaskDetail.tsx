@@ -35,6 +35,7 @@ import { Icon, type IconName } from "./Icon"
 import { AttachmentPreview } from "./AttachmentPreview"
 import { ForkSheet } from "./ForkSheet"
 import { InquiryCard } from "./InquiryCard"
+import { JobDiffSheet } from "./JobDiffSheet"
 import { RetrySheet } from "./RetrySheet"
 import { SubtaskCard } from "./SubtaskCard"
 
@@ -123,6 +124,7 @@ export function TaskDetail({
   const [forkOpen, setForkOpen] = useState(false)
   const [retryStartNow, setRetryStartNow] = useState<boolean | null>(null)
   const [contextOpen, setContextOpen] = useState(false)
+  const [diffOpen, setDiffOpen] = useState(false)
   const [transcriptBusy, setTranscriptBusy] = useState(false)
   const [transcriptError, setTranscriptError] = useState<string | null>(null)
   const detailRef = useRef<HTMLElement>(null)
@@ -132,6 +134,7 @@ export function TaskDetail({
     setForkOpen(false)
     setRetryStartNow(null)
     setContextOpen(false)
+    setDiffOpen(false)
     setTranscriptBusy(false)
     setTranscriptError(null)
   }, [task?.id])
@@ -939,6 +942,41 @@ export function TaskDetail({
               </section>
             ) : null}
 
+            {worktree ? (
+              <section className="card">
+                <header className="card__head">
+                  <h2 className="card__title">Changes</h2>
+                  <span className="card__meta">
+                    {worktree.branch} → {worktree.baseBranch}
+                  </span>
+                </header>
+                {worktree.diffFiles != null ? (
+                  <p className="body-copy">
+                    {plural(worktree.diffFiles, "file")} · +
+                    {worktree.diffAdditions ?? 0} −{worktree.diffDeletions ?? 0}
+                  </p>
+                ) : null}
+                <p className="body-copy">
+                  {worktree.status === "merged"
+                    ? `Merged into ${worktree.baseBranch}`
+                    : worktree.error
+                      ? `Left unmerged for review — ${worktree.error}`
+                      : worktree.status === "failed"
+                        ? "Left unmerged for review"
+                        : "Worktree active"}
+                </p>
+                <div className="card__actions">
+                  <button
+                    className="button button--tonal"
+                    onClick={() => setDiffOpen(true)}
+                  >
+                    <Icon name="git" size={18} />
+                    View changes
+                  </button>
+                </div>
+              </section>
+            ) : null}
+
             <TokenUsageCard task={task} onTranscript={onTranscript} />
 
             <section className="card">
@@ -1007,6 +1045,13 @@ export function TaskDetail({
         startNow={retryStartNow ?? false}
         onClose={() => setRetryStartNow(null)}
         onSubmit={(mode, continueSessions) => onRetry(retryStartNow ?? false, mode, continueSessions)}
+      />
+
+      <JobDiffSheet
+        open={diffOpen}
+        taskID={task.id}
+        title={task.title}
+        onClose={() => setDiffOpen(false)}
       />
     </section>
   )

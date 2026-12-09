@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { realpath, rm, stat } from "node:fs/promises"
+import { open, realpath, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import type {
   GitChange,
   GitStatus,
+  TaskDiff,
+  TaskDiffFile,
+  TaskDiffFileStatus,
+  TaskFileDiff,
   TaskWorktree,
   WorktreeMode,
 } from "../shared/types"
@@ -251,6 +255,51 @@ export class WorktreeBusyError extends Error {
   }
 }
 
+export class DiffUnavailableError extends Error {
+  constructor(
+    message = "Diff unavailable for this job",
+    options?: { cause?: unknown },
+  ) {
+    super(message, options)
+    this.name = "DiffUnavailableError"
+  }
+}
+
+export class DiffFileNotFoundError extends Error {
+  constructor(
+    message = "File is not part of this job's diff",
+    options?: { cause?: unknown },
+  ) {
+    super(message, options)
+    this.name = "DiffFileNotFoundError"
+  }
+}
+
+async function headCommitAt(cwd: string): Promise<string | null> {
+  const result = await tryGit(cwd, ["rev-parse", "HEAD"])
+  return result?.stdout.trim() || null
+}
+
+async function resolveCommit(cwd: string, ref: string): Promise<string | null> {
+  const result = await tryGit(cwd, ["rev-parse", "--verify", `${ref}^{commit}`])
+  return result?.stdout.trim() || null
+}
+
+export async function worktreeHeadCommit(
+  worktree: TaskWorktree,
+): Promise<string | null> {
+  if (existsSync(worktree.path)) {
+    const fromPath = await headCommitAt(worktree.path)
+    if (fromPath) return fromPath
+  }
+  const fromBranch = await resolveCommit(
+    worktree.repoRoot,
+    `refs/heads/${worktree.branch}`,
+  )
+  if (fromBranch) return fromBranch
+  return worktree.headCommit || null
+}
+
 function isManagedWorktree(path: string): boolean {
   const rel = relative(WORKTREE_BASE, resolve(path))
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel)
@@ -353,6 +402,11 @@ function worktreeRecord(
     status: "active",
     error: null,
     warning,
+    baseCommit: null,
+    headCommit: null,
+    diffFiles: null,
+    diffAdditions: null,
+    diffDeletions: null,
   }
 }
 
@@ -457,11 +511,16 @@ export async function createWorktree(
   taskID: string,
   mode: WorktreeMode = "new",
 ): Promise<TaskWorktree> {
-  if (mode === "continue") return continueWorktree(repo, taskID)
+  if (mode === "continue") {
+    const record = await continueWorktree(repo, taskID)
+    record.baseCommit = null
+    return record
+  }
   const path = worktreeRoot(repo.root, taskID)
   const branch = `relay/${taskID}`
+  let record: TaskWorktree
   try {
-    return await createFreshWorktree(repo, path, branch)
+    record = await createFreshWorktree(repo, path, branch)
   } catch (error) {
     if (!(error instanceof WorktreeBusyError)) throw error
     const alternate = await alternateWorktree(repo.root, taskID, false)
@@ -473,13 +532,15 @@ export async function createWorktree(
       alternate.path,
       "HEAD",
     ])
-    return worktreeRecord(
+    record = worktreeRecord(
       repo,
       alternate.path,
       alternate.branch,
       cleanOldWorktree(path),
     )
   }
+  record.baseCommit = await headCommitAt(record.path)
+  return record
 }
 
 export async function ensureWorktree(worktree: TaskWorktree): Promise<void> {
@@ -945,4 +1006,371 @@ export async function cleanupMergedWorktree(worktree: TaskWorktree): Promise<voi
   }
   await removeWorktree(worktree)
   await tryGit(worktree.repoRoot, ["branch", "-D", worktree.branch])
+}
+
+const DIFF_FILE_CAP = 200
+const DIFF_PATCH_CAP_BYTES = 512 * 1024
+const UNTRACKED_READ_CAP = 512 * 1024
+
+function mapDiffStatus(letter: string): TaskDiffFileStatus {
+  switch (letter) {
+    case "A":
+      return "added"
+    case "D":
+      return "deleted"
+    case "R":
+      return "renamed"
+    case "C":
+      return "copied"
+    case "T":
+      return "typechange"
+    default:
+      return "modified"
+  }
+}
+
+interface NameStatusEntry {
+  letter: string
+  path: string
+  oldPath: string | null
+}
+
+function parseNameStatusZ(text: string): NameStatusEntry[] {
+  const tokens = text.split("\0")
+  const entries: NameStatusEntry[] = []
+  let index = 0
+  while (index < tokens.length) {
+    const statusToken = tokens[index]
+    index += 1
+    if (!statusToken) continue
+    const letter = statusToken.charAt(0)
+    if (letter === "R" || letter === "C") {
+      const oldPath = tokens[index] ?? ""
+      index += 1
+      const path = tokens[index] ?? ""
+      index += 1
+      entries.push({ letter, path, oldPath })
+    } else {
+      const path = tokens[index] ?? ""
+      index += 1
+      entries.push({ letter, path, oldPath: null })
+    }
+  }
+  return entries
+}
+
+interface NumstatEntry {
+  additions: number | null
+  deletions: number | null
+  binary: boolean
+  path: string
+  oldPath: string | null
+}
+
+function parseNumstatZ(text: string): NumstatEntry[] {
+  const tokens = text.split("\0")
+  const entries: NumstatEntry[] = []
+  let index = 0
+  while (index < tokens.length) {
+    const token = tokens[index]
+    index += 1
+    if (!token) continue
+    const parts = token.split("\t")
+    const addText = parts[0] ?? ""
+    const delText = parts[1] ?? ""
+    const rest = parts.slice(2).join("\t")
+    const binary = addText === "-" && delText === "-"
+    const additions = binary ? null : Number(addText) || 0
+    const deletions = binary ? null : Number(delText) || 0
+    if (rest === "") {
+      const oldPath = tokens[index] ?? ""
+      index += 1
+      const path = tokens[index] ?? ""
+      index += 1
+      entries.push({ additions, deletions, binary, path, oldPath })
+    } else {
+      entries.push({ additions, deletions, binary, path: rest, oldPath: null })
+    }
+  }
+  return entries
+}
+
+async function untrackedFileInfo(
+  worktreePath: string,
+  relPath: string,
+): Promise<{ binary: boolean; additions: number | null; deletions: number | null }> {
+  try {
+    const handle = await open(join(worktreePath, relPath), "r")
+    try {
+      const buffer = Buffer.alloc(UNTRACKED_READ_CAP)
+      const { bytesRead } = await handle.read(buffer, 0, UNTRACKED_READ_CAP, 0)
+      const data = buffer.subarray(0, bytesRead)
+      const binary = data.subarray(0, 8192).includes(0)
+      if (binary) return { binary: true, additions: null, deletions: null }
+      if (bytesRead === 0) return { binary: false, additions: 0, deletions: 0 }
+      let newlines = 0
+      for (const byte of data) {
+        if (byte === 10) newlines += 1
+      }
+      const additions = data[bytesRead - 1] === 10 ? newlines : newlines + 1
+      return { binary: false, additions, deletions: 0 }
+    } finally {
+      await handle.close()
+    }
+  } catch {
+    return { binary: false, additions: 0, deletions: 0 }
+  }
+}
+
+export async function taskDiffSummary(
+  worktree: TaskWorktree,
+  taskID: string,
+): Promise<TaskDiff> {
+  const checkedAt = Date.now()
+  const pathExists = existsSync(worktree.path)
+  let headCommit: string | null = null
+  if (worktree.headCommit) {
+    headCommit = await resolveCommit(worktree.repoRoot, worktree.headCommit)
+  }
+  if (!headCommit) {
+    headCommit = await resolveCommit(
+      worktree.repoRoot,
+      `refs/heads/${worktree.branch}`,
+    )
+  }
+  if (!headCommit && pathExists) {
+    headCommit = await headCommitAt(worktree.path)
+  }
+  let baseCommit: string | null = null
+  if (worktree.baseCommit) {
+    baseCommit = await resolveCommit(worktree.repoRoot, worktree.baseCommit)
+  }
+  if (!baseCommit) {
+    const headRef = headCommit ?? worktree.branch
+    const mergeBase = await tryGit(worktree.repoRoot, [
+      "merge-base",
+      worktree.baseBranch,
+      headRef,
+    ])
+    baseCommit = mergeBase?.stdout.trim() || null
+  }
+  if (!baseCommit) {
+    throw new DiffUnavailableError(
+      `Diff unavailable for ${worktree.branch}: the base or head commit is no longer available in ${worktree.repoRoot}`,
+    )
+  }
+  let mode: TaskDiff["mode"]
+  let cwd: string
+  let baseArgs: string[]
+  let resultHead: string | null
+  if (pathExists) {
+    mode = "worktree"
+    cwd = worktree.path
+    baseArgs = [baseCommit]
+    resultHead = (await headCommitAt(worktree.path)) ?? headCommit
+  } else if (headCommit) {
+    mode = "commit"
+    cwd = worktree.repoRoot
+    baseArgs = [baseCommit, headCommit]
+    resultHead = headCommit
+  } else {
+    throw new DiffUnavailableError(
+      `Diff unavailable for ${worktree.branch}: the worktree is gone and no head commit is stored`,
+    )
+  }
+  let nameStatusText: string
+  let numstatText: string
+  try {
+    const [nameStatus, numstat] = await Promise.all([
+      git(cwd, ["diff", "--name-status", "-z", "--find-renames", ...baseArgs]),
+      git(cwd, ["diff", "--numstat", "-z", "--find-renames", ...baseArgs]),
+    ])
+    nameStatusText = nameStatus.stdout
+    numstatText = numstat.stdout
+  } catch (error) {
+    throw new DiffUnavailableError(
+      `Diff unavailable for ${worktree.branch}: could not read the diff`,
+      { cause: error },
+    )
+  }
+  const nameEntries = parseNameStatusZ(nameStatusText)
+  const numEntries = parseNumstatZ(numstatText)
+  const allFiles: TaskDiffFile[] = nameEntries.map((entry, entryIndex) => {
+    const num = numEntries[entryIndex]
+    return {
+      path: entry.path,
+      oldPath: entry.oldPath,
+      status: mapDiffStatus(entry.letter),
+      additions: num ? num.additions : null,
+      deletions: num ? num.deletions : null,
+      binary: num ? num.binary : false,
+    }
+  })
+  if (mode === "worktree") {
+    const untracked = await tryGit(cwd, [
+      "ls-files",
+      "--others",
+      "--exclude-standard",
+      "-z",
+    ])
+    const untrackedPaths = (untracked?.stdout ?? "")
+      .split("\0")
+      .filter(Boolean)
+      .sort()
+    for (const untrackedPath of untrackedPaths) {
+      const info = await untrackedFileInfo(worktree.path, untrackedPath)
+      allFiles.push({
+        path: untrackedPath,
+        oldPath: null,
+        status: "untracked",
+        additions: info.additions,
+        deletions: info.deletions,
+        binary: info.binary,
+      })
+    }
+  }
+  let additions = 0
+  let deletions = 0
+  for (const file of allFiles) {
+    additions += file.additions ?? 0
+    deletions += file.deletions ?? 0
+  }
+  return {
+    taskID,
+    branch: worktree.branch,
+    baseBranch: worktree.baseBranch,
+    mode,
+    baseCommit,
+    headCommit: resultHead,
+    files: allFiles.slice(0, DIFF_FILE_CAP),
+    fileCount: allFiles.length,
+    additions,
+    deletions,
+    truncated: allFiles.length > DIFF_FILE_CAP,
+    checkedAt,
+  }
+}
+
+function assertSafeDiffPath(path: string): void {
+  const unsafe =
+    !path ||
+    path.includes("\0") ||
+    path.startsWith("-") ||
+    path.startsWith("/") ||
+    path.startsWith("\\") ||
+    isAbsolute(path) ||
+    /^[a-zA-Z]:[\\/]/.test(path) ||
+    path.split(/[\\/]/).includes("..")
+  if (unsafe) {
+    throw new DiffFileNotFoundError(
+      `File is not part of this job's diff: ${path}`,
+    )
+  }
+}
+
+function capPatch(text: string): { patch: string; truncated: boolean } {
+  const buffer = Buffer.from(text, "utf8")
+  if (buffer.byteLength <= DIFF_PATCH_CAP_BYTES) {
+    return { patch: text, truncated: false }
+  }
+  let sliced = buffer.subarray(0, DIFF_PATCH_CAP_BYTES)
+  const lastNewline = sliced.lastIndexOf(10)
+  if (lastNewline >= 0) sliced = sliced.subarray(0, lastNewline + 1)
+  return { patch: sliced.toString("utf8"), truncated: true }
+}
+
+export async function taskFileDiff(
+  worktree: TaskWorktree,
+  path: string,
+  oldPath?: string | null,
+): Promise<TaskFileDiff> {
+  assertSafeDiffPath(path)
+  if (oldPath !== undefined && oldPath !== null) assertSafeDiffPath(oldPath)
+  const summary = await taskDiffSummary(worktree, "")
+  let entry = summary.files.find(
+    (file) => file.path === path && (oldPath == null || file.oldPath === oldPath),
+  )
+  if (!entry) {
+    entry = summary.files.find(
+      (file) => file.oldPath !== null && file.oldPath === path,
+    )
+  }
+  if (!entry && oldPath != null) {
+    entry = summary.files.find((file) => file.oldPath === oldPath)
+  }
+  if (!entry) {
+    throw new DiffFileNotFoundError(
+      `File is not part of this job's diff: ${path}`,
+    )
+  }
+  if (entry.binary) {
+    return {
+      path: entry.path,
+      oldPath: entry.oldPath,
+      status: entry.status,
+      binary: true,
+      truncated: false,
+      patch: null,
+    }
+  }
+  let patchText: string
+  if (entry.status === "untracked") {
+    try {
+      patchText = (
+        await git(worktree.path, [
+          "diff",
+          "--no-index",
+          "/dev/null",
+          "--",
+          entry.path,
+        ])
+      ).stdout
+    } catch (error) {
+      const failure = error as GitFailure
+      const code = failure.code
+      if (
+        (code === 1 || code === "1") &&
+        typeof failure.stdout === "string" &&
+        failure.stdout
+      ) {
+        patchText = failure.stdout
+      } else {
+        throw error
+      }
+    }
+  } else {
+    const baseCommit = summary.baseCommit
+    if (!baseCommit) {
+      throw new DiffUnavailableError(
+        `Diff unavailable for ${worktree.branch}: the base commit is no longer available`,
+      )
+    }
+    let cwd: string
+    let baseArgs: string[]
+    if (summary.mode === "worktree") {
+      cwd = worktree.path
+      baseArgs = [baseCommit]
+    } else {
+      const headCommit = summary.headCommit
+      if (!headCommit) {
+        throw new DiffUnavailableError(
+          `Diff unavailable for ${worktree.branch}: the head commit is no longer available`,
+        )
+      }
+      cwd = worktree.repoRoot
+      baseArgs = [baseCommit, headCommit]
+    }
+    patchText = (
+      await git(cwd, ["diff", "--find-renames", ...baseArgs, "--", entry.path])
+    ).stdout
+  }
+  const capped = capPatch(patchText)
+  return {
+    path: entry.path,
+    oldPath: entry.oldPath,
+    status: entry.status,
+    binary: false,
+    truncated: capped.truncated,
+    patch: capped.patch,
+  }
 }

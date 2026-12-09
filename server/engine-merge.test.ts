@@ -132,6 +132,10 @@ test("a successful verified job merges over a dirty checkout and keeps local wor
     assert.equal(task.worktree?.error, null)
     assert.equal(task.worktree?.status, "merged")
     assert.equal(existsSync(task.worktree?.path ?? ""), false)
+    assert.match(task.worktree?.baseCommit ?? "", /^[0-9a-f]{40}$/)
+    assert.match(task.worktree?.headCommit ?? "", /^[0-9a-f]{40}$/)
+    assert.ok((task.worktree?.diffFiles ?? 0) >= 1)
+    assert.ok((task.worktree?.diffAdditions ?? 0) >= 1)
     assert.equal((await git(repoDir, "show", "HEAD:artifact.txt")).trim(), "merged")
     assert.match(
       (await git(repoDir, "log", "-1", "--format=%s")).trim(),

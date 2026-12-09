@@ -168,6 +168,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       "The top-bar git chip shows branch, ahead and behind counts, and changed files, and opens the full git status sheet with branch, upstream, position, remote, and working tree changes, plus Refresh, Fetch, and Push.",
       "Push is only enabled on a branch with an upstream that is ahead and not behind, and it sends committed history only. It stays available while jobs run because each job works in its own worktree, but the server refuses a push while a merge is actually in progress or the checkout has unresolved conflicts.",
       "Relay never pushes automatically, so publish with the chip Push button when the branch is ahead.",
+      "On a job that ran in a worktree, the Changes card in the job detail shows the branch and its base branch plus the stored file and line counts. View changes opens a larger popup with the changed file list and side-by-side or unified diffs, available while the job is running and after a successful merge; older merged jobs whose branch was already deleted may report the diff as unavailable.",
     ],
   },
   {

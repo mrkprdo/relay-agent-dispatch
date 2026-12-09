@@ -259,6 +259,44 @@ test("taskTranscript falls back to Request failed (<status>) on a non-JSON failu
   })
 })
 
+test("taskDiff GETs /api/tasks/<id>/diff and returns parsed JSON", async () => {
+  const diff = { taskID: "task-1", branch: "relay/task-1", files: [] }
+  stubFetch(() => jsonResponse(diff))
+  const result = await api.taskDiff("task-1")
+  assert.deepEqual(result, diff)
+  const call = lastCall()
+  assert.equal(call.url, "/api/tasks/task-1/diff")
+  assert.equal(call.init?.method, undefined)
+})
+
+test("taskFileDiff URI-encodes a path with spaces and '&' and omits oldPath by default", async () => {
+  stubFetch(() => jsonResponse({ path: "a b&c.txt", patch: "@@ -1 +1 @@" }))
+  const path = "src/my file & notes.txt"
+  const result = await api.taskFileDiff("task-1", path)
+  assert.deepEqual(result, { path: "a b&c.txt", patch: "@@ -1 +1 @@" })
+  const call = lastCall()
+  assert.equal(call.url, `/api/tasks/task-1/diff/file?path=${encodeURIComponent(path)}`)
+  assert.equal(call.url.includes("oldPath"), false)
+})
+
+test("taskFileDiff omits oldPath when null and includes it URI-encoded when given", async () => {
+  stubFetch(() => jsonResponse({ patch: null }))
+  const path = "src/new file.txt"
+  await api.taskFileDiff("task-1", path, null)
+  assert.equal(
+    lastCall().url,
+    `/api/tasks/task-1/diff/file?path=${encodeURIComponent(path)}`,
+  )
+
+  stubFetch(() => jsonResponse({ patch: null }))
+  const oldPath = "src/old & draft.txt"
+  await api.taskFileDiff("task-1", path, oldPath)
+  assert.equal(
+    lastCall().url,
+    `/api/tasks/task-1/diff/file?path=${encodeURIComponent(path)}&oldPath=${encodeURIComponent(oldPath)}`,
+  )
+})
+
 test("findTask returns null for a null state or id and for a miss", () => {
   const task = { id: "task-1" } as unknown as Task
   const state = { tasks: [task] } as unknown as AppState

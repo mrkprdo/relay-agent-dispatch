@@ -3095,6 +3095,286 @@ button.runner__now:hover {
   color: var(--md-sys-color-primary);
 }
 
+/* ---------- Job diff ---------- */
+
+.job-diff {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.job-diff-layout {
+  display: grid;
+  grid-template-columns: 280px minmax(0, 1fr);
+  height: min(62vh, 640px);
+  height: min(62dvh, 640px);
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--md-sys-color-outline-variant);
+  border-radius: var(--md-sys-shape-corner-large);
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+.job-diff-file-list {
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  border-right: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.job-diff-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: transparent;
+  color: var(--md-sys-color-on-surface);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.job-diff-file:hover {
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.job-diff-file.is-selected {
+  background: var(--md-sys-color-surface-container-high);
+  box-shadow: inset 3px 0 0 var(--md-sys-color-primary);
+}
+
+.job-diff-file-status {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--md-sys-shape-corner-extra-small);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.job-diff-file-status--added {
+  background: var(--md-sys-color-success-container);
+  color: var(--md-sys-color-on-success-container);
+}
+
+.job-diff-file-status--modified {
+  background: var(--md-sys-color-tertiary-container);
+  color: var(--md-sys-color-on-tertiary-container);
+}
+
+.job-diff-file-status--deleted {
+  background: var(--md-sys-color-error-container);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.job-diff-file-status--renamed {
+  background: var(--md-sys-color-info-container);
+  color: var(--md-sys-color-on-info-container);
+}
+
+.job-diff-file-status--copied {
+  background: var(--md-sys-color-info-container);
+  color: var(--md-sys-color-on-info-container);
+}
+
+.job-diff-file-status--typechange {
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-on-warning-container);
+}
+
+.job-diff-file-status--untracked {
+  background: var(--md-sys-color-surface-container-highest);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.job-diff-file-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-diff-file-meta {
+  flex: 0 0 auto;
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+}
+
+.job-diff-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+.job-diff-pane-head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
+}
+
+.job-diff-pane-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--md-sys-color-on-surface);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-diff-view-toggle {
+  flex: 0 0 auto;
+  margin: 0;
+}
+
+.job-diff-view-button {
+  flex: 0 0 auto;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 0.75rem;
+}
+
+.job-diff-notice {
+  flex: 0 0 auto;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-on-warning-container);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.job-diff-state {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 20px 16px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.job-diff-split,
+.job-diff-unified {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+
+.job-diff-hunk {
+  min-width: 680px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.job-diff-hunk:last-child {
+  border-bottom: 0;
+}
+
+.job-diff-row {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  color: var(--md-sys-color-on-surface);
+}
+
+.job-diff-split .job-diff-row:not(.job-diff-row--header) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.job-diff-row--header {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface-variant);
+}
+
+.job-diff-cell {
+  display: flex;
+  min-width: 0;
+}
+
+.job-diff-cell + .job-diff-cell {
+  border-left: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.job-diff-gutter {
+  flex: 0 0 3.5em;
+  padding: 0 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-family: var(--font-mono);
+  font-size: 0.6875rem;
+  line-height: 1.9;
+  text-align: right;
+  user-select: none;
+}
+
+.job-diff-sign {
+  flex: 0 0 1.5em;
+  color: var(--md-sys-color-on-surface-variant);
+  text-align: center;
+  user-select: none;
+}
+
+.job-diff-line-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-right: 12px;
+  white-space: pre;
+}
+
+.job-diff-line-add {
+  background: color-mix(in srgb, var(--md-sys-color-success-container) 45%, transparent);
+  color: var(--md-sys-color-on-success-container);
+}
+
+.job-diff-line-del {
+  background: color-mix(in srgb, var(--md-sys-color-error-container) 45%, transparent);
+  color: var(--md-sys-color-on-error-container);
+}
+
+.job-diff-line-context {
+  background: transparent;
+}
+
+.job-diff-line-meta {
+  color: var(--md-sys-color-on-surface-variant);
+  font-style: italic;
+}
+
 .followup-note {
   display: flex;
   align-items: flex-start;
@@ -5615,6 +5895,44 @@ button.runner__now:hover {
 
   .manual__startup {
     flex: 1 1 200px;
+  }
+
+  .job-diff-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: min(68vh, 620px);
+    height: min(68dvh, 620px);
+  }
+
+  .job-diff-file-list {
+    display: flex;
+    flex-direction: row;
+    max-height: 48px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    border-right: 0;
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  }
+
+  .job-diff-file {
+    flex: 0 0 auto;
+    max-width: 280px;
+    border-right: 1px solid var(--md-sys-color-outline-variant);
+    border-bottom: 0;
+  }
+
+  .job-diff-pane {
+    min-width: 0;
+    overflow-x: auto;
+  }
+
+  .job-diff-pane-head {
+    flex-wrap: wrap;
+  }
+
+  .job-diff-split {
+    min-width: 0;
+    overflow-x: auto;
   }
 }
 

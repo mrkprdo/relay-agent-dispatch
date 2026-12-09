@@ -14,6 +14,8 @@ import type {
   TerminalShellInfo,
   ServerModel,
   Task,
+  TaskDiff,
+  TaskFileDiff,
   TerminalCompletionCandidate,
   TelegramTestResult,
   Transcript,
@@ -161,6 +163,15 @@ export const api = {
     request<DirectoryListing>(`/api/fs?path=${encodeURIComponent(path)}`),
   transcript: (sessionID: string) =>
     request<Transcript>(`/api/sessions/${sessionID}/transcript`),
+  taskDiff: (taskID: string) => request<TaskDiff>(`/api/tasks/${taskID}/diff`),
+  taskFileDiff: (taskID: string, path: string, oldPath?: string | null) =>
+    request<TaskFileDiff>(
+      `/api/tasks/${taskID}/diff/file?path=${encodeURIComponent(path)}${
+        oldPath !== undefined && oldPath !== null
+          ? `&oldPath=${encodeURIComponent(oldPath)}`
+          : ""
+      }`,
+    ),
   taskTranscript: async (taskID: string): Promise<Blob> => {
     const response = await fetch(`/api/tasks/${taskID}/transcript.txt`)
     if (!response.ok) {

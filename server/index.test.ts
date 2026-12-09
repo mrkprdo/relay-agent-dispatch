@@ -180,3 +180,51 @@ test("GET /api/events responds with a text/event-stream first state message", as
     reader.releaseLock()
   }
 })
+
+test("GET /api/tasks/:taskID/diff returns 404 for an unknown job", async () => {
+  const response = await fetch(`${baseUrl}/api/tasks/does-not-exist/diff`)
+  assert.equal(response.status, 404)
+  const body = (await response.json()) as Record<string, unknown>
+  assert.equal(body.error, "Job not found")
+})
+
+test("job diff endpoints return 409 for a queued job without a worktree and 400 without a file path", async () => {
+  const settingsResponse = await fetch(`${baseUrl}/api/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ projectPath: dataDir, autoRun: false }),
+  })
+  assert.equal(settingsResponse.status, 200)
+  await settingsResponse.body?.cancel().catch(() => undefined)
+
+  const createResponse = await fetch(`${baseUrl}/api/tasks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Diff endpoint queued job" }),
+  })
+  assert.equal(createResponse.status, 201)
+  const created = (await createResponse.json()) as Record<string, unknown>
+  assert.equal(typeof created.taskID, "string")
+  assert.ok((created.taskID as string).length > 0)
+  const taskID = created.taskID as string
+
+  const summaryResponse = await fetch(`${baseUrl}/api/tasks/${taskID}/diff`)
+  assert.equal(summaryResponse.status, 409)
+  const summaryBody = (await summaryResponse.json()) as Record<string, unknown>
+  assert.equal(typeof summaryBody.error, "string")
+  assert.match(summaryBody.error as string, /diff unavailable|worktree/i)
+
+  const missingPathResponse = await fetch(`${baseUrl}/api/tasks/${taskID}/diff/file`)
+  assert.equal(missingPathResponse.status, 400)
+  const missingPathBody = (await missingPathResponse.json()) as Record<string, unknown>
+  assert.equal(typeof missingPathBody.error, "string")
+  assert.ok((missingPathBody.error as string).length > 0)
+
+  const fileResponse = await fetch(
+    `${baseUrl}/api/tasks/${taskID}/diff/file?path=${encodeURIComponent("src/x.ts")}`,
+  )
+  assert.equal(fileResponse.status, 409)
+  const fileBody = (await fileResponse.json()) as Record<string, unknown>
+  assert.equal(typeof fileBody.error, "string")
+  assert.match(fileBody.error as string, /diff unavailable|worktree/i)
+})

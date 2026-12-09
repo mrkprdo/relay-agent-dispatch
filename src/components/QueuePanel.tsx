@@ -286,6 +286,7 @@ export function QueuePanel({
           const total = task.subtasks.length
           const canMove = task.status === "queued"
           const tone = statusToneClass(task.status)
+          const diffFiles = task.worktree?.diffFiles ?? null
           const liveStatus =
             task.status === "running" ||
             task.status === "planning" ||
@@ -326,6 +327,12 @@ export function QueuePanel({
                   {task.cost > 0 ? <span>{formatCost(task.cost)}</span> : null}
                   {tokenUsageTotal(task.tokens) > 0 ? (
                     <span>{formatTokens(task.tokens)} tok</span>
+                  ) : null}
+                  {diffFiles != null && diffFiles > 0 ? (
+                    <span>
+                      {diffFiles} files +{task.worktree?.diffAdditions ?? 0} −
+                      {task.worktree?.diffDeletions ?? 0}
+                    </span>
                   ) : null}
                   <span className="job-card__time">
                     {liveStatus

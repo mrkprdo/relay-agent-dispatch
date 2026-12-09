@@ -17,7 +17,15 @@ import type {
   UpdateTaskInput,
 } from "../shared/types"
 import { Engines, stableProjectPath } from "./engine"
-import { fetchProject, projectGitStatus, pushCurrentBranch } from "./git"
+import {
+  DiffFileNotFoundError,
+  DiffUnavailableError,
+  fetchProject,
+  projectGitStatus,
+  pushCurrentBranch,
+  taskDiffSummary,
+  taskFileDiff,
+} from "./git"
 import { formatError, Runtime } from "./opencode"
 import { listTerminalCompletions, listTerminalShells, TerminalSessions } from "./terminal"
 import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
@@ -840,6 +848,41 @@ app.get("/api/tasks/:taskID/transcript.txt", async (req, res) => {
     `attachment; filename="${taskTranscriptFilename(task)}"`,
   )
   res.send(formatTaskTranscript(task, sections))
+})
+
+app.get("/api/tasks/:taskID/diff", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (!task.worktree) fail("Diff unavailable for this job: no worktree", 409)
+  try {
+    res.json(await taskDiffSummary(task.worktree, task.id))
+  } catch (error) {
+    if (error instanceof DiffUnavailableError) fail(error.message, 409)
+    throw error
+  }
+})
+
+app.get("/api/tasks/:taskID/diff/file", async (req, res) => {
+  const path = req.query.path
+  if (typeof path !== "string" || !path) fail("path is required")
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (!task.worktree) fail("Diff unavailable for this job: no worktree", 409)
+  const oldPath =
+    typeof req.query.oldPath === "string" && req.query.oldPath ? req.query.oldPath : undefined
+  try {
+    const diff =
+      oldPath === undefined
+        ? await taskFileDiff(task.worktree, path)
+        : await taskFileDiff(task.worktree, path, oldPath)
+    res.json(diff)
+  } catch (error) {
+    if (error instanceof DiffUnavailableError) fail(error.message, 409)
+    if (error instanceof DiffFileNotFoundError) fail(error.message, 404)
+    throw error
+  }
 })
 
 app.get("/api/tasks/:taskID/attachments/:attachmentID", async (req, res) => {
