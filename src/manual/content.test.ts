@@ -66,6 +66,21 @@ test("every section names a real exported component in its file", () => {
   }
 })
 
+test("docs describe git auto-init and missing-git guidance without stale repository wording", () => {
+  const readme = readFileSync(join(root, "README.md"), "utf8")
+  const manual = readFileSync(join(here, "content.ts"), "utf8")
+  for (const text of [readme, manual]) {
+    assert.match(text, /Git is not installed or not on PATH/)
+    assert.match(text, /Initialized a git repository in/)
+    assert.match(text, /initial commit/)
+    assert.match(text, /Quick shots (are exempt|never)/)
+    assert.doesNotMatch(
+      text,
+      /initialize one first|Pick a repository|must be a git repository/i,
+    )
+  }
+})
+
 test("every docs= topic referenced in the UI exists in the manual", () => {
   const known = new Set(MANUAL_SECTIONS.map((section) => section.id))
   const componentDir = join(root, "src", "components")

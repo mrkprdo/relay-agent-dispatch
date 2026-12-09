@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { realpath, rm } from "node:fs/promises"
+import { realpath, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve } from "node:path"
 import type {
@@ -128,6 +128,115 @@ export async function inspectRepo(path: string): Promise<RepoInfo | null> {
   } catch {
     return null
   }
+}
+
+export const GIT_NOT_INSTALLED_MESSAGE = "Git is not installed or not on PATH"
+
+export async function isGitAvailable(): Promise<boolean> {
+  try {
+    await git(resolve("."), ["--version"])
+    return true
+  } catch (error) {
+    return (error as GitFailure).code !== "ENOENT"
+  }
+}
+
+export interface EnsureRepoResult {
+  repo: RepoInfo
+  initialized: boolean
+}
+
+async function hasStagedChanges(root: string): Promise<boolean> {
+  try {
+    await git(root, ["diff", "--cached", "--quiet"])
+    return false
+  } catch (error) {
+    return (error as GitFailure).code === 1
+  }
+}
+
+async function commitInitial(root: string): Promise<void> {
+  const [name, email] = await Promise.all([
+    tryGit(root, ["config", "--get", "user.name"]),
+    tryGit(root, ["config", "--get", "user.email"]),
+  ])
+  const identity =
+    name?.stdout.trim() && email?.stdout.trim()
+      ? []
+      : ["-c", "user.name=Relay", "-c", "user.email=relay@localhost"]
+  const staged = await hasStagedChanges(root)
+  await git(root, [
+    ...identity,
+    "commit",
+    "-q",
+    ...(staged ? [] : ["--allow-empty"]),
+    "-m",
+    "Initial commit",
+  ])
+}
+
+async function bootstrapRepo(
+  root: string,
+  projectPath: string,
+): Promise<EnsureRepoResult> {
+  await git(root, ["add", "-A"])
+  await commitInitial(root)
+  const repo = await inspectRepo(projectPath)
+  if (!repo) throw new Error(`Could not open the git repository at ${root}`)
+  return { repo, initialized: true }
+}
+
+async function ensureRepoForPath(projectPath: string): Promise<EnsureRepoResult> {
+  const info = await stat(projectPath).catch(() => null)
+  if (!info) {
+    throw new Error(
+      `Project folder not found: ${projectPath}. It may have been renamed, moved, or deleted.`,
+    )
+  }
+  if (!info.isDirectory()) throw new Error(`Not a directory: ${projectPath}`)
+  if (!(await isGitAvailable())) throw new Error(GIT_NOT_INSTALLED_MESSAGE)
+
+  const bare = await tryGit(projectPath, ["rev-parse", "--is-bare-repository"])
+  if (bare?.stdout.trim() === "true") {
+    throw new Error(
+      `The project folder is a bare git repository, so Relay cannot run a job worktree there: ${projectPath}`,
+    )
+  }
+
+  const toplevel = await tryGit(projectPath, ["rev-parse", "--show-toplevel"])
+  const rootText = toplevel?.stdout.trim()
+  if (rootText) {
+    const root = await canonicalPath(rootText)
+    const head = await tryGit(projectPath, ["rev-parse", "-q", "--verify", "HEAD"])
+    if (head?.stdout.trim()) {
+      const repo = await inspectRepo(projectPath)
+      if (!repo) {
+        throw new Error(
+          "The project checkout is in a detached HEAD state. Check out a branch before starting a job.",
+        )
+      }
+      return { repo, initialized: false }
+    }
+    await git(projectPath, ["symbolic-ref", "HEAD", "refs/heads/main"])
+    return bootstrapRepo(root, projectPath)
+  }
+
+  await git(projectPath, ["init", "-q", "-b", "main"])
+  return bootstrapRepo(projectPath, projectPath)
+}
+
+const ensureRepoInFlight = new Map<string, Promise<EnsureRepoResult>>()
+
+export async function ensureRepo(path: string): Promise<EnsureRepoResult> {
+  const projectPath = await canonicalPath(path)
+  const key = process.platform === "win32" ? projectPath.toLowerCase() : projectPath
+  const existing = ensureRepoInFlight.get(key)
+  if (existing) return existing
+  const pending = ensureRepoForPath(projectPath).finally(() => {
+    ensureRepoInFlight.delete(key)
+  })
+  ensureRepoInFlight.set(key, pending)
+  return pending
 }
 
 const WORKTREE_BASE = join(tmpdir(), "relay-worktrees")
@@ -669,7 +778,9 @@ export async function projectGitStatus(path: string): Promise<GitStatus> {
       changeCount: 0,
       changes: [],
       remoteUrl: null,
-      error: "Not a git repository",
+      error: (await isGitAvailable())
+        ? "Not a git repository"
+        : GIT_NOT_INSTALLED_MESSAGE,
       objectFormat: "sha1",
       checkedAt,
     }
@@ -715,7 +826,13 @@ export async function pushCurrentBranch(
   path: string,
 ): Promise<{ branch: string; upstream: string }> {
   const repo = await statusRepo(path)
-  if (!repo) throw new Error("Not a git repository")
+  if (!repo) {
+    throw new Error(
+      (await isGitAvailable())
+        ? "Not a git repository"
+        : GIT_NOT_INSTALLED_MESSAGE,
+    )
+  }
   if (repo.branch === "HEAD") {
     throw new Error("The checkout is detached. Check out a branch before pushing.")
   }
@@ -767,7 +884,13 @@ export async function pushCurrentBranch(
 
 export async function fetchProject(path: string): Promise<void> {
   const repo = await statusRepo(path)
-  if (!repo) throw new Error("Not a git repository")
+  if (!repo) {
+    throw new Error(
+      (await isGitAvailable())
+        ? "Not a git repository"
+        : GIT_NOT_INSTALLED_MESSAGE,
+    )
+  }
   const configured = await tryGit(repo.root, [
     "config",
     "--get",

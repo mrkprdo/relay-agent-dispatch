@@ -11,9 +11,11 @@ import {
   commitWorktree,
   createWorktree,
   deleteWorktree,
+  ensureRepo,
   ensureWorktree,
   fetchProject,
   inspectRepo,
+  isGitAvailable,
   isMerged,
   mergeWorktree,
   projectGitStatus,
@@ -666,3 +668,200 @@ test(
     }
   },
 )
+
+test("ensureRepo bootstraps an empty folder with one initial commit and a working worktree", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "relay-git-bootstrap-"))
+  const project = join(parent, "proj")
+  try {
+    await mkdir(project)
+    await writeFile(join(project, "hello.txt"), "hello\n", "utf8")
+    await writeFile(join(project, ".gitignore"), "ignored.txt\n", "utf8")
+    await writeFile(join(project, "ignored.txt"), "secret\n", "utf8")
+
+    assert.equal(await isGitAvailable(), true)
+    const ensured = await ensureRepo(project)
+    assert.equal(ensured.initialized, true)
+    assert.equal(ensured.repo.branch, "main")
+    assert.equal(ensured.repo.root, await realpath(project))
+    assert.equal(ensured.repo.relative, "")
+    assert.equal(existsSync(join(project, ".git")), true)
+    assert.equal(existsSync(join(parent, ".git")), false)
+    assert.equal((await git(project, "rev-list", "--count", "HEAD")).trim(), "1")
+    assert.equal((await git(project, "show", "HEAD:hello.txt")).trim(), "hello")
+    await assert.rejects(git(project, "show", "HEAD:ignored.txt"))
+
+    const worktree = await createWorktree(ensured.repo, "tsk_boot")
+    try {
+      assert.equal(await readFile(join(worktree.workspace, "hello.txt"), "utf8"), "hello\n")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+
+    const again = await ensureRepo(project)
+    assert.equal(again.initialized, false)
+    assert.equal(again.repo.branch, "main")
+    assert.equal((await git(project, "rev-list", "--count", "HEAD")).trim(), "1")
+  } finally {
+    await rm(parent, { recursive: true, force: true })
+  }
+})
+
+test("ensureRepo serializes concurrent calls and makes an empty initial commit for a truly empty folder", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-bootstrap-empty-"))
+  try {
+    const results = await Promise.all([
+      ensureRepo(root),
+      ensureRepo(root),
+      ensureRepo(root),
+    ])
+    for (const result of results) {
+      assert.equal(result.initialized, true)
+      assert.equal(result.repo.branch, "main")
+    }
+    assert.equal((await git(root, "rev-list", "--count", "HEAD")).trim(), "1")
+    assert.equal((await git(root, "ls-tree", "-r", "--name-only", "HEAD")).trim(), "")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("ensureRepo leaves an existing repository and its subdirectories untouched", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-bootstrap-existing-"))
+  const sub = join(root, "sub")
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    await mkdir(sub)
+
+    const ensured = await ensureRepo(sub)
+    assert.equal(ensured.initialized, false)
+    assert.equal(ensured.repo.root, await realpath(root))
+    assert.equal(ensured.repo.relative, "sub")
+    assert.equal(existsSync(join(sub, ".git")), false)
+    assert.equal((await git(root, "rev-list", "--count", "HEAD")).trim(), "1")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("ensureRepo bootstraps a pre-existing unborn repository at its toplevel, not in a subdirectory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-bootstrap-unborn-"))
+  const sub = join(root, "sub")
+  try {
+    await git(root, "init", "-b", "develop")
+    await mkdir(sub)
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+
+    const ensured = await ensureRepo(sub)
+    assert.equal(ensured.initialized, true)
+    assert.equal(ensured.repo.branch, "main")
+    assert.equal(ensured.repo.root, await realpath(root))
+    assert.equal(ensured.repo.relative, "sub")
+    assert.equal(existsSync(join(sub, ".git")), false)
+    assert.equal((await git(root, "rev-list", "--count", "HEAD")).trim(), "1")
+    assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("ensureRepo rejects bare repositories and detached HEAD without converting them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-bootstrap-reject-"))
+  const bare = join(root, "bare.git")
+  try {
+    await git(root, "init", "--bare", bare)
+    await assert.rejects(ensureRepo(bare), /bare git repository/)
+
+    const repoDir = join(root, "detached")
+    await mkdir(repoDir)
+    await git(repoDir, "init", "-b", "main")
+    await git(repoDir, "config", "user.email", "relay@example.test")
+    await git(repoDir, "config", "user.name", "Relay Test")
+    await writeFile(join(repoDir, "a.txt"), "base\n", "utf8")
+    await git(repoDir, "add", "-A")
+    await git(repoDir, "commit", "-m", "base")
+    const sha = (await git(repoDir, "rev-parse", "HEAD")).trim()
+    await git(repoDir, "checkout", "-q", sha)
+
+    await assert.rejects(ensureRepo(repoDir), /detached HEAD/)
+    assert.equal((await git(repoDir, "rev-parse", "--abbrev-ref", "HEAD")).trim(), "HEAD")
+    assert.equal((await git(repoDir, "rev-list", "--count", "HEAD")).trim(), "1")
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("ensureRepo falls back to a Relay identity without writing persistent config", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-bootstrap-identity-"))
+  const project = join(root, "proj")
+  const keys = [
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_COUNT",
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "XDG_CONFIG_HOME",
+  ] as const
+  const saved = new Map(keys.map((key) => [key, process.env[key]]))
+  try {
+    await mkdir(project)
+    await writeFile(join(project, "a.txt"), "base\n", "utf8")
+    const emptyConfig = join(root, "empty.gitconfig")
+    await writeFile(emptyConfig, "", "utf8")
+    process.env.GIT_CONFIG_GLOBAL = emptyConfig
+    process.env.GIT_CONFIG_SYSTEM = emptyConfig
+    process.env.XDG_CONFIG_HOME = join(root, "xdg")
+    delete process.env.GIT_CONFIG_COUNT
+    delete process.env.GIT_AUTHOR_NAME
+    delete process.env.GIT_AUTHOR_EMAIL
+    delete process.env.GIT_COMMITTER_NAME
+    delete process.env.GIT_COMMITTER_EMAIL
+
+    const ensured = await ensureRepo(project)
+    assert.equal(ensured.initialized, true)
+    assert.equal(
+      (await git(project, "log", "-1", "--format=%an <%ae>")).trim(),
+      "Relay <relay@localhost>",
+    )
+    await assert.rejects(git(project, "config", "--get", "user.name"))
+  } finally {
+    for (const key of keys) {
+      const value = saved.get(key)
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("missing git is reported distinctly from not a repository", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-missing-"))
+  const project = join(root, "proj")
+  const emptyBin = join(root, "empty-bin")
+  const savedPath = process.env.PATH
+  try {
+    await mkdir(project)
+    await mkdir(emptyBin)
+    await writeFile(join(project, "a.txt"), "base\n", "utf8")
+    assert.equal(await isGitAvailable(), true)
+
+    process.env.PATH = emptyBin
+    assert.equal(await isGitAvailable(), false)
+    await assert.rejects(ensureRepo(project), /Git is not installed or not on PATH/)
+    const status = await projectGitStatus(project)
+    assert.equal(status.error, "Git is not installed or not on PATH")
+    await assert.rejects(pushCurrentBranch(project), /Git is not installed or not on PATH/)
+    await assert.rejects(fetchProject(project), /Git is not installed or not on PATH/)
+    assert.equal(existsSync(join(project, ".git")), false)
+  } finally {
+    if (savedPath === undefined) delete process.env.PATH
+    else process.env.PATH = savedPath
+    await rm(root, { recursive: true, force: true })
+  }
+})
