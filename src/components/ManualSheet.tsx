@@ -50,11 +50,6 @@ function ManualFooter({
         />
         <span className="manual__startup-text">
           <span className="manual__startup-label">Show on startup</span>
-          <span className="manual__startup-hint">
-            This manual opens by itself on first launch. Check this to also open
-            it on every launch; uncheck to stop that. The Book button in the top
-            bar always opens it.
-          </span>
         </span>
       </label>
       <button type="button" className="button button--filled" onClick={onClose}>
