@@ -53,3 +53,29 @@ export function terminalKeyAction(
       return null
   }
 }
+
+export interface TerminalShortcutHelpEntry {
+  keys: string
+  label: string
+}
+
+export const TERMINAL_SHORTCUT_HELP: TerminalShortcutHelpEntry[] = [
+  {
+    keys: "Ctrl+C",
+    label: "Interrupt the running command (with text selected it leaves the selection alone so you can copy)",
+  },
+  { keys: "Ctrl+L", label: "Clear terminal output" },
+  { keys: "Ctrl+A", label: "Move to the start of the command line" },
+  { keys: "Ctrl+E", label: "Move to the end of the command line" },
+  { keys: "Ctrl+K", label: "Delete from the cursor to the end of the command line" },
+  { keys: "Ctrl+U", label: "Delete the whole command line" },
+  { keys: "Ctrl+W", label: "Delete the word before the cursor" },
+  { keys: "Ctrl+Z", label: "Send the suspend character to the shell" },
+  { keys: "Ctrl+D", label: "Send end-of-transmission to the shell" },
+  { keys: "Ctrl+\\", label: "Send the quit character to the shell" },
+  { keys: "Enter / Ctrl+M", label: "Submit the command line" },
+  {
+    keys: "Tab",
+    label: "Complete commands and file paths relative to the project folder",
+  },
+]

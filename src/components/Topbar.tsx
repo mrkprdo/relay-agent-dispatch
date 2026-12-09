@@ -10,6 +10,7 @@ interface TopbarProps {
   onSettings: () => void
   onProjects: () => void
   onScan: () => void
+  onManual: () => void
 }
 
 function projectName(path: string): string {
@@ -18,7 +19,7 @@ function projectName(path: string): string {
   return parts.at(-1) ?? path
 }
 
-export function Topbar({ state, scanning, onSettings, onProjects, onScan }: TopbarProps) {
+export function Topbar({ state, scanning, onSettings, onProjects, onScan, onManual }: TopbarProps) {
   const connection = state.connection
   const theme = useTheme()
   const active = state.tasks.some((task) =>
@@ -102,6 +103,14 @@ export function Topbar({ state, scanning, onSettings, onProjects, onScan }: Topb
             <Icon name={scanning ? "loader" : "scan"} size={20} className={scanning ? "spin" : ""} />
           </button>
         ) : null}
+        <button
+          className="icon-button"
+          onClick={onManual}
+          title="Relay manual"
+          aria-label="Open Relay manual"
+        >
+          <Icon name="book" size={20} />
+        </button>
         <button
           className="icon-button"
           onClick={theme.toggle}

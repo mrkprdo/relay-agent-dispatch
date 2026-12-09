@@ -135,6 +135,8 @@ function sleep(ms) {
   return new Promise((resolvePromise) => setTimeout(resolvePromise, ms))
 }
 
+let manualSeeded = false
+
 function parseConfig() {
   const raw = process.env.VISUAL_CAPTURE_CONFIG ?? ""
   if (!raw.trim()) throw new Error("VISUAL_CAPTURE_CONFIG is not set")
@@ -280,6 +282,27 @@ async function captureOne(capture) {
     })
     void win.loadURL(capture.url).catch(() => undefined)
     await loadPromise
+    if (!manualSeeded && !capture.url.includes("sheet=manual")) {
+      // Seed seen=1 and reload so the first-launch auto-open cannot cover non-manual captures.
+      try {
+        await win.webContents.executeJavaScript(`localStorage.setItem("relay-manual-seen", "1")`)
+      } catch {
+        // Best-effort seed; the reload still gives the app a chance to read it.
+      }
+      manualSeeded = true
+      const reloadPromise = new Promise((resolvePromise, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(`Timed out reloading ${capture.url}`)),
+          30_000,
+        )
+        win.webContents.once("did-finish-load", () => {
+          clearTimeout(timer)
+          resolvePromise()
+        })
+      })
+      win.webContents.reload()
+      await reloadPromise
+    }
     await waitForReady(win, capture.url)
     await sleep(800)
     let appliedScroll = null

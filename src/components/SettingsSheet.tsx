@@ -20,8 +20,14 @@ import {
 import { isTelegramToken } from "../../shared/telegram"
 import { shortHash, type UpdateHashPayload } from "../../shared/updates"
 import { useRelayUpdates } from "../lib/useRelayUpdates"
+import {
+  browserManualStorage,
+  manualShowOnStartup,
+  setManualShowOnStartup,
+} from "../lib/manual"
 import { SOURCE_COLORS, useTheme, type ThemeMode } from "../theme"
 import { ConfirmDialog } from "./ConfirmDialog"
+import { DocsButton } from "./DocsButton"
 import { FolderPicker } from "./FolderPicker"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
@@ -131,9 +137,13 @@ export function SettingsSheet({
   const [hashStatus, setHashStatus] = useState<UpdateHashPayload | null>(null)
   const updatesApi = useRelayUpdates()
   const theme = useTheme()
+  const [showManualOnStartup, setShowManualOnStartup] = useState(() =>
+    manualShowOnStartup(browserManualStorage()),
+  )
 
   useEffect(() => {
     if (!open) return
+    setShowManualOnStartup(manualShowOnStartup(browserManualStorage()))
     setForm(fromState(state))
     setFormError(null)
     setUpdateCheck({ kind: "idle" })
@@ -479,8 +489,9 @@ export function SettingsSheet({
         <div className="settings">
           <section className="settings__section">
             <header className="section-head">
-              <div>
+              <div className="sheet__actions">
                 <h3>OpenCode service</h3>
+                <DocsButton docs="what-why-how" className="mini-button" />
               </div>
               <StatusPill result={testResult} connection={state.connection} />
             </header>
@@ -824,8 +835,9 @@ export function SettingsSheet({
 
           <section className="settings__section">
             <header className="section-head">
-              <div>
+              <div className="sheet__actions">
                 <h3>Project folder</h3>
+                <DocsButton docs="projects" className="mini-button" />
               </div>
             </header>
             <div className="path-field">
@@ -868,8 +880,9 @@ export function SettingsSheet({
 
           <section className="settings__section">
             <header className="section-head">
-              <div>
+              <div className="sheet__actions">
                 <h3>Models and agents</h3>
+                <DocsButton docs="settings" className="mini-button" />
               </div>
               <button
                 className="button button--ghost button--small"
@@ -1124,8 +1137,9 @@ export function SettingsSheet({
 
           <section className="settings__section">
             <header className="section-head">
-              <div>
+              <div className="sheet__actions">
                 <h3>Autonomy</h3>
+                <DocsButton docs="permissions-questions" className="mini-button" />
               </div>
             </header>
             <div className="switch-list">
@@ -1197,6 +1211,17 @@ export function SettingsSheet({
                   aria-pressed={theme.source === color.value}
                 />
               ))}
+            </div>
+            <div className="switch-list switch-list--spaced">
+              <Switch
+                label="Show manual on startup"
+                description="Open the Relay manual automatically when the app starts. Applies immediately on this device — no need to save settings."
+                checked={showManualOnStartup}
+                onChange={(value) => {
+                  setManualShowOnStartup(browserManualStorage(), value)
+                  setShowManualOnStartup(value)
+                }}
+              />
             </div>
           </section>
 

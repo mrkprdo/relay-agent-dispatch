@@ -52,6 +52,7 @@ export type IconName =
   | "maximize"
   | "restore"
   | "download"
+  | "book"
 
 interface IconProps extends SVGProps<SVGSVGElement> {
   name: IconName
@@ -183,6 +184,9 @@ const paths: Record<IconName, React.ReactNode> = {
     </>
   ),
   download: <path d="M12 3v11M7.5 9.5L12 14l4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />,
+  book: (
+    <path d="M4 5h5a3 3 0 0 1 3 3v11a2.5 2.5 0 0 0-2.5-2.5H4zM20 5h-5a3 3 0 0 0-3 3v11a2.5 2.5 0 0 1 2.5-2.5H20z" />
+  ),
 }
 
 export function Icon({ name, size = 16, ...props }: IconProps) {

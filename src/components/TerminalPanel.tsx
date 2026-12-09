@@ -15,6 +15,7 @@ import {
   splitCompletionToken,
 } from "../lib/terminal-completion"
 import { terminalKeyAction } from "../lib/terminal-keys"
+import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
 
 const MIN_HEIGHT = 140
@@ -645,6 +646,7 @@ export function TerminalPanel({
             >
               <Icon name="retry" size={15} />
             </button>
+            <DocsButton docs="terminal" className="terminal-head__button" />
             <button
               type="button"
               className="terminal-head__button"

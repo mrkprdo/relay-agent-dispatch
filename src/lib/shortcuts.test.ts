@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  SHORTCUT_HELP,
   cycledProjectPath,
   sameProjectPaths,
   shortcutForKey,
+  type ShortcutAction,
   type ShortcutKeyEvent,
 } from "./shortcuts"
 
@@ -111,6 +113,39 @@ test("does not cycle with fewer than two projects", () => {
   assert.equal(cycledProjectPath([], "", 1), null)
   assert.equal(cycledProjectPath(["/only"], "/only", 1), null)
   assert.equal(cycledProjectPath(["/only"], "/only", -1), null)
+})
+
+test("documents every shortcut action in SHORTCUT_HELP", () => {
+  const actions: ShortcutAction[] = [
+    "toggle-terminal",
+    "new-job",
+    "new-quick-shot",
+    "next-project",
+    "previous-project",
+  ]
+  const documented = new Set(
+    SHORTCUT_HELP.map((entry) => entry.action).filter(
+      (action): action is ShortcutAction => action !== null,
+    ),
+  )
+  for (const action of actions) {
+    assert.ok(documented.has(action), `SHORTCUT_HELP covers ${action}`)
+  }
+  for (const entry of SHORTCUT_HELP) {
+    assert.ok(entry.keys.trim().length > 0)
+    assert.ok(entry.label.trim().length > 0)
+  }
+})
+
+test("documents both terminal toggles and the plain n shortcut", () => {
+  const keys = SHORTCUT_HELP.map((entry) => entry.keys)
+  assert.ok(keys.includes("Ctrl+J"))
+  assert.ok(keys.includes("Ctrl+`"))
+  assert.ok(keys.includes("Ctrl+N"))
+  assert.ok(keys.includes("Ctrl+Shift+N"))
+  assert.ok(keys.includes("Ctrl+Tab"))
+  assert.ok(keys.includes("Ctrl+Shift+Tab"))
+  assert.ok(keys.includes("n"))
 })
 
 test("compares project path sets regardless of order", () => {

@@ -3379,6 +3379,199 @@ button.runner__now:hover {
   line-height: 1rem;
 }
 
+.manual {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 20px;
+  min-width: 0;
+}
+
+.manual__nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  align-self: start;
+  position: sticky;
+  top: 0;
+}
+
+.manual__nav-title {
+  padding: 6px 8px 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.manual__nav-item {
+  padding: 6px 8px;
+  border-radius: var(--md-sys-shape-corner-small);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.manual__nav-item:hover {
+  background: var(--md-sys-color-surface-container-high);
+  color: var(--md-sys-color-on-surface);
+}
+
+.manual__nav-item[aria-current="true"] {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 14%, transparent);
+  color: var(--md-sys-color-on-surface);
+  font-weight: 600;
+}
+
+.manual__content {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  min-width: 0;
+}
+
+.manual__section {
+  min-width: 0;
+}
+
+.manual__section-title {
+  color: var(--md-sys-color-on-surface);
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.manual__section p {
+  margin-top: 8px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.875rem;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.manual__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 10px;
+  margin-left: 18px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.875rem;
+  line-height: 1.55;
+  list-style: disc;
+}
+
+.manual__list li {
+  overflow-wrap: anywhere;
+}
+
+.manual__subtitle {
+  margin-top: 16px;
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.manual__table-wrap {
+  min-width: 0;
+  margin-top: 8px;
+  overflow-x: auto;
+}
+
+.manual__table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.manual__table th,
+.manual__table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--md-sys-color-outline-variant);
+  color: var(--md-sys-color-on-surface-variant);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.manual__table th {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.manual__table .kbd {
+  height: auto;
+  min-height: 20px;
+  padding: 2px 6px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.manual__foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-width: 0;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--md-sys-color-outline-variant);
+}
+
+.sheet__foot .manual__foot {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
+.manual__startup {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.manual__startup input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--md-sys-color-primary);
+}
+
+.manual__startup-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.manual__startup-label {
+  color: var(--md-sys-color-on-surface);
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.manual__startup-hint {
+  max-width: 56ch;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.75rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .confirm-copy {
   max-width: 56ch;
   color: var(--md-sys-color-on-surface-variant);
@@ -5274,6 +5467,37 @@ button.runner__now:hover {
     position: sticky;
     bottom: 0;
     z-index: 30;
+  }
+
+  .manual {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .manual__nav {
+    position: static;
+    flex-direction: row;
+    max-width: 100%;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+
+  .manual__nav-title {
+    flex: 0 0 auto;
+    align-self: center;
+  }
+
+  .manual__nav-item {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .manual__foot {
+    flex-wrap: wrap;
+  }
+
+  .manual__startup {
+    flex: 1 1 200px;
   }
 }
 

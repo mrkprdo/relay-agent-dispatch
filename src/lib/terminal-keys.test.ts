@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  TERMINAL_SHORTCUT_HELP,
   terminalKeyAction,
   type TerminalKeyAction,
   type TerminalKeyEvent,
@@ -39,6 +40,31 @@ test("maps every supported Ctrl combo", () => {
       `Ctrl+${key}`,
     )
   }
+})
+
+test("documents every supported terminal shortcut in TERMINAL_SHORTCUT_HELP", () => {
+  const documented = TERMINAL_SHORTCUT_HELP.map((entry) =>
+    entry.keys.toLowerCase(),
+  ).join(" ")
+  for (const key of ["c", "l", "a", "e", "k", "u", "w", "z", "d"]) {
+    assert.ok(
+      documented.includes(`ctrl+${key}`),
+      `TERMINAL_SHORTCUT_HELP covers Ctrl+${key}`,
+    )
+  }
+  assert.ok(documented.includes("ctrl+\\"))
+  assert.ok(documented.includes("ctrl+m"))
+  assert.ok(documented.includes("enter"))
+  assert.ok(documented.includes("tab"))
+  for (const entry of TERMINAL_SHORTCUT_HELP) {
+    assert.ok(entry.keys.trim().length > 0)
+    assert.ok(entry.label.trim().length > 0)
+  }
+  const interrupt = TERMINAL_SHORTCUT_HELP.find(
+    (entry) => entry.keys === "Ctrl+C",
+  )
+  assert.ok(interrupt)
+  assert.ok(interrupt.label.toLowerCase().includes("select"))
 })
 
 test("compares keys case-insensitively", () => {
