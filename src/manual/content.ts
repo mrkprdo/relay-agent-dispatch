@@ -34,7 +34,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     paragraphs: [
       "Relay is a local dispatch queue for OpenCode agents. Queue up coding jobs and walk away: Relay scans your repository once, turns each job into a dependency-aware plan, runs the subtasks as parallel OpenCode sessions in an isolated git worktree, verifies the result in a fresh session, then commits and merges verified work back into the branch you had checked out.",
       "The pipeline goes queued, planning, running, reviewing, then done. A read-only recon session briefs the repo once and that brief is cached and reused for every job until you rescan. A harness then plans 1 to 12 subtasks with dependencies, files, and acceptance checks.",
-      "Subagents run in parallel in a temporary worktree, and a fresh verifier session checks the result, runs your checks, and fixes small gaps. Successful verified jobs merge into your checked-out branch. Failed or unverified work stays on its own relay/<task id> branch for review, and Relay never pushes on its own.",
+      "Subagents run in parallel in a temporary worktree. When verification is on, a pre-verification subagent then runs the relevant checks itself and adds or updates tests where applicable — it must return a structured pass before anything lands — and a fresh verifier session checks the result, runs your checks, and fixes small gaps. Successful verified jobs merge into your checked-out branch. Failed or unverified work stays on its own relay/<task id> branch for review, and Relay never pushes on its own.",
     ],
     bullets: [
       "Queued jobs run in order, one at a time, or immediately with Start now.",
@@ -153,7 +153,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       "Auto-run new jobs: start each project queue as soon as a job is added. Pause the queue to hold work.",
       "Auto-approve permissions: on by default, sessions get an allow-all ruleset. Off, edits and shell commands wait for your approval.",
       "Allow agent questions: let subagents and the verifier ask a blocking question instead of guessing. Off by default.",
-      "Verify with a fresh session: run a separate verifier after dispatch, skipped if any subtask failed.",
+      "Verify with a fresh session: when on, Relay appends a pre-verification subagent (the QA profile, or the default subagent when specialty agents are off) after the implementation subtasks. It runs the relevant checks itself, adds or updates tests where applicable, and must return a structured pass that reports its test coverage; then a separate verifier runs. Everything is skipped if any subtask, including pre-verification, failed.",
       "Stop queue on failure: pause the project queue after a failed or cancelled job.",
       "Telegram and app updates are also configured here, including a local folder or URL update feed and Check now.",
     ],

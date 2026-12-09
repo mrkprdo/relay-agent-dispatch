@@ -80,7 +80,7 @@ test("default specialty agents are investigator, coder, and qa with null models"
   )
   assert.equal(
     agents[2]?.role,
-    "QA/tester: writes or runs tests, reproduces failures, and reports exact failing cases; edits only test files unless the subtask says otherwise.",
+    "QA/tester (Relay pre-verifier): independently verifies a completed implementation before final verification — runs the relevant checks, adds or updates unit/e2e tests for changed behaviour where applicable, reproduces failures, and reports exact failing cases; edits only test files unless fixing a small in-scope gap its checks expose.",
   )
   const mutated = defaultSpecialtyAgents()
   const first = mutated[0]

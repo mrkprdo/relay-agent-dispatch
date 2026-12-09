@@ -6,9 +6,12 @@ import {
   followUpPrompt,
   handoffRule,
   parsePlan,
+  parsePreverify,
   parseReconBrief,
   parseVerification,
   planPrompt,
+  PREVERIFY_SUBTASK_ID,
+  preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
   quickShotPrompt,
@@ -16,6 +19,7 @@ import {
   retrySubtaskPrompt,
   subtaskPrompt,
   verifyPrompt,
+  withPreverifySubtask,
   type VerificationResult,
 } from "./prompts"
 
@@ -335,7 +339,7 @@ test("plan prompt lists the available subagents catalog when provided", () => {
   assert.match(prompt, /Assign investigator for read-only fact-finding/)
   assert.match(prompt, /dependent coder subtask when it needs the findings, otherwise in parallel/)
   assert.match(prompt, /Assign coder for implementation/)
-  assert.match(prompt, /Assign qa for test-only work/)
+  assert.match(prompt, /Assign qa only for standalone test work/)
   assert.match(prompt, /custom profiles strictly by their role text/)
   assert.match(
     prompt,
@@ -510,6 +514,191 @@ test("empty brief falls back to the title in every job prompt", () => {
     promotedFollowUpPrompt({ seq: 21, title, brief: "" }, { id: "q1", title: "Quick shot", result: "An answer." }, "Now do it."),
     /Original quick-shot question:\nPrompt only zebra instruction/,
   )
+})
+
+function jobFixtures() {
+  const project = {
+    path: "C:/repo",
+    brief: "A tiny repo.",
+    scannedAt: 1,
+    reconSessionID: null,
+    scanning: false,
+    error: null,
+  } satisfies ProjectContext
+  const task = { seq: 31, title: "Add the thing", brief: "Do it." } as Task
+  const plan = {
+    task: "Add the thing",
+    context: "",
+    subtasks: [
+      {
+        id: "s1",
+        title: "Implement",
+        instructions: "Implement it.",
+        acceptance: "It works and its tests pass.",
+        files: ["src/thing.ts"],
+        dependsOn: [],
+        agentId: "coder",
+      },
+    ],
+    verify: "Run the suite.",
+  } satisfies TaskPlan
+  const subtask = {
+    ...plan.subtasks[0],
+    status: "done",
+    sessionID: "ses_31",
+    result: "SUMMARY: implemented",
+    error: null,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    startedAt: null,
+    finishedAt: null,
+  } as Subtask
+  return { project, task, plan, subtask }
+}
+
+test("plan prompt tells the planner Relay appends the pre-verification subtask", () => {
+  const { project, task } = jobFixtures()
+  const prompt = planPrompt(task, project, 3, "C:/tmp/relay/tsk_31")
+  assert.match(prompt, /Relay appends a pre-verification subtask \(id preverify, qa agent\)/)
+  assert.match(prompt, /after your subtasks, depending on all of them/)
+  assert.match(prompt, /Do not plan a final QA, review, or pre-verification subtask/)
+  assert.match(prompt, /must return a structured pass before the final verifier runs/)
+  assert.match(
+    prompt,
+    /Implementation subtasks must add or update tests for the behavior they change/,
+  )
+})
+
+test("parsePlan with preVerify appends the canonical pre-verification subtask last", () => {
+  const plan = parsePlan(
+    planBody([
+      { id: "s1", title: "One", instructions: "Do one", agent: "coder" },
+      { id: "s2", title: "Two", instructions: "Do two", dependsOn: ["s1"], agent: "coder" },
+    ]),
+    { ...limits, preVerify: true, allowedAgents: ["subagent", "coder", "qa"] },
+  )
+  assert.deepEqual(
+    plan.subtasks.map((item) => item.id),
+    ["s1", "s2", PREVERIFY_SUBTASK_ID],
+  )
+  const preverify = plan.subtasks.at(-1)
+  assert.ok(preverify)
+  assert.equal(preverify.agentId, "qa")
+  assert.deepEqual(preverify.dependsOn, ["s1", "s2"])
+  assert.match(preverify.title, /Pre-verify/)
+  assert.match(preverify.acceptance, /actually run and pass/)
+  const again = withPreverifySubtask(plan)
+  assert.deepEqual(
+    again.subtasks.map((item) => item.id),
+    ["s1", "s2", PREVERIFY_SUBTASK_ID],
+  )
+})
+
+test("parsePlan with preVerify replaces a planner-authored preverify subtask", () => {
+  const plan = parsePlan(
+    planBody([
+      { id: "s1", title: "One", instructions: "Do one" },
+      { id: "preverify", title: "QA pass", instructions: "Check it", dependsOn: ["s1"], agent: "qa" },
+      { id: "s2", title: "Two", instructions: "Do two", dependsOn: ["preverify"] },
+    ]),
+    { ...limits, preVerify: true, allowedAgents: ["subagent", "qa"] },
+  )
+  assert.deepEqual(
+    plan.subtasks.map((item) => item.id),
+    ["s1", "s2", PREVERIFY_SUBTASK_ID],
+  )
+  assert.deepEqual(plan.subtasks.find((item) => item.id === "s2")?.dependsOn, [])
+  assert.deepEqual(plan.subtasks.at(-1)?.dependsOn, ["s1", "s2"])
+})
+
+test("parsePlan without preVerify keeps the old plan shape", () => {
+  const plan = parsePlan(
+    planBody([{ id: "s1", title: "One", instructions: "Do one", agent: "qa" }]),
+    limits,
+  )
+  assert.deepEqual(
+    plan.subtasks.map((item) => item.id),
+    ["s1"],
+  )
+})
+
+test("fallback plan with preVerify includes the canonical subtask depending on s1", () => {
+  const plan = fallbackPlan({ ...limits, preVerify: true })
+  assert.deepEqual(
+    plan.subtasks.map((item) => item.id),
+    ["s1", PREVERIFY_SUBTASK_ID],
+  )
+  assert.deepEqual(plan.subtasks.at(-1)?.dependsOn, ["s1"])
+  assert.equal(plan.subtasks.at(-1)?.agentId, "qa")
+})
+
+test("preverify prompt demands real checks, applicable tests, and a structured report", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const prompt = preverifyPrompt(task, project, plan, [subtask], false, "C:/tmp/relay/tsk_31")
+  assert.match(prompt, /You are subagent preverify for JOB #31/)
+  assert.match(prompt, /Implementation subagent reports:/)
+  assert.match(prompt, /Acceptance: It works and its tests pass\./)
+  assert.match(prompt, /Run the relevant existing checks yourself/)
+  assert.match(prompt, /add or update colocated unit tests/)
+  assert.match(prompt, /e2e or visual coverage only where this repository already has such a harness/)
+  assert.match(prompt, /register new test files wherever this repository registers tests/)
+  assert.match(prompt, /state exactly why in the tests field/)
+  assert.match(prompt, /Never weaken, skip, delete, or loosen an existing test/)
+  assert.match(prompt, /<<<PREVERIFY_JSON>>>/)
+  assert.match(prompt, /"tests": "tests added or updated/)
+  assert.doesNotMatch(prompt, /<<<VERIFY_JSON>>>/)
+  assert.match(prompt, /Relay never pushes/)
+
+  const retry = preverifyPrompt(
+    task,
+    project,
+    plan,
+    [subtask],
+    false,
+    "C:/tmp/relay/tsk_31",
+    "previous gate failed: npm test red",
+  )
+  assert.match(retry, /previous gate failed: npm test red/)
+})
+
+test("parsePreverify passes only a structured pass that reports its tests", () => {
+  const pass = parsePreverify(
+    `<<<PREVERIFY_JSON>>>${JSON.stringify({
+      status: "pass",
+      summary: "Suite green.",
+      tests: "added src/thing.test.ts",
+      issues: [],
+    })}<<<END_PREVERIFY_JSON>>>`,
+  )
+  assert.equal(pass.passed, true)
+  assert.equal(pass.tests, "added src/thing.test.ts")
+  assert.deepEqual(pass.issues, [])
+
+  const fail = parsePreverify(
+    JSON.stringify({
+      status: "fail",
+      summary: "One case red.",
+      tests: "added src/thing.test.ts",
+      issues: ["thing.test.ts: expected 1 got 2"],
+    }),
+  )
+  assert.equal(fail.passed, false)
+  assert.deepEqual(fail.issues, ["thing.test.ts: expected 1 got 2"])
+
+  const silentTests = parsePreverify(
+    JSON.stringify({ status: "pass", summary: "All good." }),
+  )
+  assert.equal(silentTests.passed, false)
+  assert.ok(silentTests.issues.some((issue) => issue.includes("did not report")))
+
+  const blocked = parsePreverify(
+    JSON.stringify({ status: "blocked", summary: "Stuck.", tests: "none" }),
+  )
+  assert.equal(blocked.passed, false)
+
+  const prose = parsePreverify("Everything looks thoroughly tested to me.")
+  assert.equal(prose.passed, false)
+  assert.equal(prose.tests, "")
 })
 
 test("fallback plan uses the title when the brief is empty", () => {

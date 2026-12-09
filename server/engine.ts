@@ -80,9 +80,12 @@ import {
   followUpPrompt,
   jobText,
   parsePlan,
+  parsePreverify,
   parseReconBrief,
   parseVerification,
   planPrompt,
+  PREVERIFY_SUBTASK_ID,
+  preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
   quickShotPrompt,
@@ -91,6 +94,7 @@ import {
   summarize,
   subtaskPrompt,
   verifyPrompt,
+  withPreverifySubtask,
   type VerificationResult,
 } from "./prompts"
 
@@ -800,7 +804,13 @@ export class Engine {
           )
         }
       }
+      let preverifyPassed = true
       if (this.store.settings.verify && task.plan && project?.brief) {
+        await this.runPreverifyGate(task, subtask, followUp, project, signal, workspacePath, files)
+        preverifyPassed =
+          task.subtasks.find((item) => item.id === PREVERIFY_SUBTASK_ID)?.status === "done"
+      }
+      if (this.store.settings.verify && task.plan && project?.brief && preverifyPassed) {
         task.verification = {
           status: "running",
           sessionID: null,
@@ -857,7 +867,7 @@ export class Engine {
           startedAt: null,
           finishedAt: null,
         }
-        if (this.store.settings.verify && !promotionScanFailed) {
+        if (this.store.settings.verify && !promotionScanFailed && preverifyPassed) {
           addLog(
             task,
             "warn",
@@ -1267,6 +1277,28 @@ export class Engine {
         )
       }
     }
+    if (resume && settings.verify && task.plan && !task.subtasks.some((item) => item.id === PREVERIFY_SUBTASK_ID)) {
+      task.plan = withPreverifySubtask(task.plan)
+      const canonical = task.plan.subtasks.find((item) => item.id === PREVERIFY_SUBTASK_ID)
+      if (canonical) {
+        task.subtasks.push({
+          ...canonical,
+          status: "pending",
+          sessionID: null,
+          result: null,
+          error: null,
+          cost: 0,
+          tokens: zeroTokenUsage(),
+          startedAt: null,
+          finishedAt: null,
+        })
+        addLog(
+          task,
+          "info",
+          `Pre-verification subagent ${PREVERIFY_SUBTASK_ID} appended for this resumed job`,
+        )
+      }
+    }
     this.touch()
     this.throwIfCancelled(task)
 
@@ -1328,11 +1360,13 @@ export class Engine {
         title: task.title,
         brief: task.brief,
         allowedAgents: catalog.map((entry) => entry.id),
+        preVerify: settings.verify,
       })
       const plan = parsedPlan.subtasks.length > 0 ? parsedPlan : fallbackPlan({
         maxSubtasks: settings.maxSubtasks,
         title: task.title,
         brief: task.brief,
+        preVerify: settings.verify,
       })
       task.plan = plan
       task.subtasks = plan.subtasks.map((item) => ({
@@ -1348,6 +1382,13 @@ export class Engine {
       }))
       task.status = "running"
       addLog(task, "success", `Plan ready with ${plan.subtasks.length} subtask(s)`)
+      if (plan.subtasks.some((item) => item.id === PREVERIFY_SUBTASK_ID)) {
+        addLog(
+          task,
+          "info",
+          `Pre-verification subagent ${PREVERIFY_SUBTASK_ID} appended; it runs after the implementation subtasks and must pass before final verification`,
+        )
+      }
       this.touch()
       this.throwIfCancelled(task)
     }
@@ -1566,6 +1607,154 @@ export class Engine {
     }
   }
 
+  private async runPreverifyGate(
+    task: Task,
+    followed: Subtask,
+    followUp: FollowUp,
+    project: ProjectContext,
+    signal: AbortSignal,
+    workspacePath: string,
+    files: PromptFileArg[],
+  ): Promise<void> {
+    if (!task.plan) return
+    task.plan = withPreverifySubtask(task.plan)
+    let found = task.subtasks.find((item) => item.id === PREVERIFY_SUBTASK_ID)
+    if (!found) {
+      const canonical = task.plan.subtasks.find((item) => item.id === PREVERIFY_SUBTASK_ID)
+      if (!canonical) return
+      found = {
+        ...canonical,
+        status: "pending",
+        sessionID: null,
+        result: null,
+        error: null,
+        cost: 0,
+        tokens: zeroTokenUsage(),
+        startedAt: null,
+        finishedAt: null,
+      }
+      task.subtasks.push(found)
+    }
+    const preverify = found
+    if (followed.id === PREVERIFY_SUBTASK_ID) {
+      const gate = parsePreverify(followUp.result ?? "")
+      if (gate.passed) {
+        preverify.status = "done"
+        preverify.error = null
+        addLog(task, "info", `Pre-verification tests: ${gate.tests}`, followUp.sessionID)
+      } else {
+        preverify.status = "failed"
+        preverify.error =
+          gate.issues.join("\n") || gate.summary || "Pre-verification did not pass."
+        addLog(
+          task,
+          "error",
+          `Pre-verification failed after the follow-up; the final verifier will be skipped and the branch left unmerged: ${summarize(preverify.error, 300)}`,
+          followUp.sessionID,
+        )
+      }
+      this.touch()
+      return
+    }
+    const settings = this.store.settings
+    const profile = resolveSubagentAgent(settings, preverify.agentId ?? "qa", task.effort)
+    const previousError =
+      preverify.status === "failed" ? preverify.error ?? undefined : undefined
+    preverify.status = "running"
+    preverify.startedAt = Date.now()
+    preverify.finishedAt = null
+    this.touch()
+    let sessionID = preverify.sessionID
+    try {
+      if (!sessionID) {
+        const session = await this.runtime.createSession({
+          title: `#${task.seq}·${preverify.id} ${preverify.title}`.slice(0, 120),
+          directory: workspacePath,
+          model: withEffort(profile.model, profile.effort),
+          agent: profile.agent,
+          autoApprove: settings.autoApprove,
+          allowQuestions: settings.allowQuestions,
+          readOnly: profile.readOnly,
+        })
+        sessionID = session.id
+        preverify.sessionID = session.id
+        addLog(task, "info", `Subagent ${preverify.id} session opened`, session.id)
+        this.touch()
+      }
+      const activeSessionID = sessionID
+      const usage = this.liveUsage((cost, tokens) => {
+        preverify.cost += cost
+        addTokenUsage(preverify.tokens, tokens)
+        task.cost += cost
+        addTokenUsage(task.tokens, tokens)
+      })
+      const run = await this.runtime.runPrompt({
+        sessionID: activeSessionID,
+        text: preverifyPrompt(
+          task,
+          project,
+          task.plan,
+          task.subtasks.filter((item) => item.id !== preverify.id),
+          settings.allowQuestions,
+          workspacePath,
+          previousError,
+        ),
+        files: files.length > 0 ? files : undefined,
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) => this.handleInquiries(task, activeSessionID, forms),
+        onUsage: usage.onUsage,
+      })
+      usage.finish(run)
+      preverify.result = summarize(run.lastText || run.text || "No report was produced.", 20000)
+      if (run.outcome !== "succeeded") {
+        preverify.status = "failed"
+        preverify.error = run.error ?? `Session outcome: ${run.outcome}`
+        addLog(
+          task,
+          "error",
+          `Pre-verification failed after the follow-up: ${preverify.error}`,
+          activeSessionID,
+        )
+      } else {
+        const gate = parsePreverify(run.lastText || run.text)
+        if (gate.passed) {
+          preverify.status = "done"
+          preverify.error = null
+          addLog(task, "success", "Pre-verification passed after the follow-up", activeSessionID)
+          addLog(task, "info", `Pre-verification tests: ${gate.tests}`, activeSessionID)
+        } else {
+          preverify.status = "failed"
+          preverify.error =
+            gate.issues.join("\n") || gate.summary || "Pre-verification did not pass."
+          addLog(
+            task,
+            "error",
+            `Pre-verification failed after the follow-up; the final verifier will be skipped and the branch left unmerged: ${summarize(preverify.error, 300)}`,
+            activeSessionID,
+          )
+        }
+      }
+    } catch (error) {
+      if (error instanceof CancelledError || this.cancelled.has(task.id)) throw error
+      preverify.status = "failed"
+      preverify.error = formatError(error)
+      addLog(
+        task,
+        "error",
+        `Pre-verification failed after the follow-up: ${preverify.error}`,
+        sessionID ?? undefined,
+      )
+    } finally {
+      preverify.finishedAt = Date.now()
+      if (sessionID) {
+        this.clearPermissionsForSession(sessionID)
+        this.clearInquiriesForSession(sessionID)
+      }
+      this.touch()
+    }
+  }
+
   private async runVerification(
     task: Task,
     project: ProjectContext,
@@ -1772,18 +1961,30 @@ export class Engine {
       const upstream = subtask.dependsOn
         .map((dep) => task.subtasks.find((item) => item.id === dep))
         .filter((item): item is Subtask => Boolean(item))
-      const text = resumedSessionID
-        ? retrySubtaskPrompt(task, subtask, settings.allowQuestions, profile)
-        : subtaskPrompt(
+      const isPreverify = subtask.id === PREVERIFY_SUBTASK_ID
+      const implementationSubtasks = task.subtasks.filter((item) => item.id !== subtask.id)
+      const text = isPreverify
+        ? preverifyPrompt(
             task,
             project,
             task.plan!,
-            subtask,
-            upstream,
+            implementationSubtasks,
             settings.allowQuestions,
             workspacePath,
-            profile,
+            resumedSessionID ? subtask.error ?? undefined : undefined,
           )
+        : resumedSessionID
+          ? retrySubtaskPrompt(task, subtask, settings.allowQuestions, profile)
+          : subtaskPrompt(
+              task,
+              project,
+              task.plan!,
+              subtask,
+              upstream,
+              settings.allowQuestions,
+              workspacePath,
+              profile,
+            )
       if (resumedSessionID) subtask.error = null
       const usage = this.liveUsage((cost, tokens) => {
         subtask.cost += cost
@@ -1803,7 +2004,25 @@ export class Engine {
       subtask.result = summarize(run.lastText || run.text || "No report was produced.", 20000)
       usage.finish(run)
 
-      if (run.outcome === "succeeded") {
+      if (run.outcome === "succeeded" && isPreverify) {
+        const gate = parsePreverify(run.lastText || run.text)
+        if (gate.passed) {
+          subtask.status = "done"
+          subtask.error = null
+          addLog(task, "success", `Subagent ${subtask.id} finished`, session.id)
+          addLog(task, "info", `Pre-verification tests: ${gate.tests}`, session.id)
+        } else {
+          subtask.status = "failed"
+          subtask.error =
+            gate.issues.join("\n") || gate.summary || "Pre-verification did not pass."
+          addLog(
+            task,
+            "error",
+            `Pre-verification failed; the final verifier will be skipped and the branch left unmerged: ${summarize(subtask.error, 300)}`,
+            session.id,
+          )
+        }
+      } else if (run.outcome === "succeeded") {
         subtask.status = "done"
         subtask.error = null
         addLog(task, "success", `Subagent ${subtask.id} finished`, session.id)

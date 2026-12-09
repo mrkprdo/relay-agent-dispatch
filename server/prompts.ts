@@ -40,7 +40,7 @@ function availableSubagentsLines(catalog: AgentCatalogEntry[]): string[] {
     "- Use 'subagent' when unsure or when the catalog has only the default.",
     "- Assign investigator for read-only fact-finding: before a dependent coder subtask when it needs the findings, otherwise in parallel.",
     "- Assign coder for implementation.",
-    "- Assign qa for test-only work.",
+    "- Assign qa only for standalone test work the plan itself needs; Relay appends its own qa pre-verification subtask last (see below).",
     "- Assign custom profiles strictly by their role text.",
     "- Only leave subtasks independent (no dependsOn) when their owned files are disjoint; otherwise add a dependency.",
   ]
@@ -52,6 +52,9 @@ const RECON_START = "<<<PROJECT_JSON>>>"
 const RECON_END = "<<<END_PROJECT_JSON>>>"
 const VERIFY_START = "<<<VERIFY_JSON>>>"
 const VERIFY_END = "<<<END_VERIFY_JSON>>>"
+const PREVERIFY_START = "<<<PREVERIFY_JSON>>>"
+const PREVERIFY_END = "<<<END_PREVERIFY_JSON>>>"
+export const PREVERIFY_SUBTASK_ID = "preverify"
 
 export const HARNESS_SYSTEM_NOTE = [
   "You are part of Relay, a local dispatch queue for OpenCode agents.",
@@ -132,7 +135,9 @@ export function planPrompt(
     "- Never schedule two parallel subtasks that must edit the same files.",
     "- Give each subtask concrete instructions, the files it owns, and an objective acceptance check.",
     "- Include investigation, implementation, tests, and cleanup where they are genuinely needed.",
-    "- A final verification step is run separately; do not add a pure review subtask unless it changes files.",
+    "- Implementation subtasks must add or update tests for the behavior they change when the repository has a test harness; do not leave testing to a later subtask.",
+    "- When verification is on, Relay appends a pre-verification subtask (id preverify, qa agent) after your subtasks, depending on all of them. Do not plan a final QA, review, or pre-verification subtask yourself; Relay replaces it with its canonical one. The pre-verifier independently runs the relevant checks, adds or updates tests where applicable, and must return a structured pass before the final verifier runs.",
+    "- A final verification step is run separately after pre-verification; do not add a pure review subtask unless it changes files.",
     "- Use ids s1, s2, ... and reference them in dependsOn.",
     "- Do not ask questions. Plan from the brief and make assumptions explicit.",
     ...(catalog ? availableSubagentsLines(catalog) : []),
@@ -387,6 +392,76 @@ export function promotedFollowUpPrompt(
   ].join("\n")
 }
 
+export function preverifyPrompt(
+  task: Task,
+  project: ProjectContext,
+  plan: TaskPlan,
+  subtasks: Subtask[],
+  allowQuestions = false,
+  workspacePath = project.path,
+  previousError?: string,
+): string {
+  const results = subtasks
+    .map(
+      (item) =>
+        `### ${item.id} — ${item.title}\nAcceptance: ${item.acceptance || "none stated"}\nStatus: ${item.status}\n${item.result?.trim() || item.error?.trim() || "No result text."}`,
+    )
+    .join("\n\n")
+
+  return [
+    `You are subagent ${PREVERIFY_SUBTASK_ID} for JOB #${task.seq}: ${task.title}.`,
+    "You are Relay's pre-verification pass. The implementation subtasks have finished; before the final verifier runs, independently prove the result works and close the test gaps.",
+    `Repository: ${workspacePath}`,
+    "This is the job's isolated git worktree. Relay commits it only after pre-verification and the final verifier pass, then merges the branch into the base branch without pushing it.",
+    "",
+    ...(previousError
+      ? [
+          "A previous pre-verification attempt did not complete:",
+          previousError,
+          "Pick up from the current working tree; do not redo work that is already complete.",
+          "",
+        ]
+      : []),
+    `JOB #${task.seq}: ${task.title}`,
+    "Brief:",
+    jobText(task),
+    "",
+    ...attachmentLines(task.attachments),
+    "Cached project brief:",
+    project.brief,
+    "",
+    `Plan verification focus: ${plan.verify || "Check the job brief against the actual working tree."}`,
+    "",
+    "Implementation subagent reports:",
+    results || "No implementation subtask reports.",
+    "",
+    "Do this work, in order:",
+    "1. Inspect the actual changes in this worktree (for example git status and git diff) and check them against the brief and each acceptance criterion above. Do not trust the subagent reports alone.",
+    "2. Run the relevant existing checks yourself: the unit tests covering the changed areas, plus typecheck, lint, build, or e2e/visual checks where this repository defines them. A check you did not run does not count.",
+    "3. If a test case is applicable, implement it: add or update colocated unit tests for new or changed behavior, including edge, error, and regression cases; add e2e or visual coverage only where this repository already has such a harness and the behavior crosses a user or API boundary. Follow the repository's existing test style and fixtures, and register new test files wherever this repository registers tests so they actually run in the suite.",
+    "4. If no test case is applicable, state exactly why in the tests field (for example docs-only change, generated output, or already covered by a named existing test you ran). Vague claims do not count.",
+    "5. Fix only small, clearly in-scope gaps your checks expose, including a bug a new test reveals in the changed code. Do not undo completed work or start unrelated refactors.",
+    "Never weaken, skip, delete, or loosen an existing test or assertion to make it pass, and never claim a check or coverage you did not actually run. If a relevant check fails and you cannot fix it in scope, report pre-verification as failed with the exact failing command and case in issues.",
+    "Take enough steps to be confident.",
+    handoffRule(),
+    questionRule(allowQuestions),
+    "",
+    "Return only this delimited JSON, with no prose outside the delimiters:",
+    PREVERIFY_START,
+    JSON.stringify(
+      {
+        status: "pass",
+        summary: "one paragraph on what you actually ran and what is true now",
+        tests: "tests added or updated (paths), or none applicable: why",
+        issues: ["remaining issue, or omit"],
+      },
+      null,
+      2,
+    ),
+    PREVERIFY_END,
+  ].join("\n")
+}
+
 export function verifyPrompt(
   task: Task,
   project: ProjectContext,
@@ -501,6 +576,38 @@ interface PlanLimits {
   title: string
   brief: string
   allowedAgents?: readonly string[]
+  preVerify?: boolean
+}
+
+export const PREVERIFY_SUBTASK: PlanSubtask = {
+  id: PREVERIFY_SUBTASK_ID,
+  title: "Pre-verify and cover with tests",
+  instructions:
+    "Independently verify the finished implementation before final verification: inspect the actual changes, run the relevant existing checks yourself, add or update unit tests (and e2e coverage where this repository already has that harness) for changed behavior where applicable, fix only small in-scope gaps the checks expose, and return a structured pre-verification pass.",
+  acceptance:
+    "Relevant checks were actually run and pass; tests were added or updated where applicable or an explicit not-applicable reason is recorded; the structured pre-verification report says pass.",
+  files: [],
+  dependsOn: [],
+  agentId: "qa",
+}
+
+export function withPreverifySubtask(plan: TaskPlan): TaskPlan {
+  const remaining = plan.subtasks
+    .filter((item) => item.id !== PREVERIFY_SUBTASK_ID)
+    .map((item) => ({
+      ...item,
+      dependsOn: item.dependsOn.filter((dep) => dep !== PREVERIFY_SUBTASK_ID),
+    }))
+  return {
+    ...plan,
+    subtasks: [
+      ...remaining,
+      {
+        ...PREVERIFY_SUBTASK,
+        dependsOn: remaining.map((item) => item.id),
+      },
+    ],
+  }
 }
 
 function fallbackSubtask(planId: string, title: string, brief: string): PlanSubtask {
@@ -516,12 +623,13 @@ function fallbackSubtask(planId: string, title: string, brief: string): PlanSubt
 }
 
 export function fallbackPlan(limits: PlanLimits): TaskPlan {
-  return {
+  const plan: TaskPlan = {
     task: limits.title,
     context: "",
     subtasks: [fallbackSubtask("s1", limits.title, jobText(limits))],
     verify: null,
   }
+  return limits.preVerify ? withPreverifySubtask(plan) : plan
 }
 
 function dedupeDependencies(subtasks: PlanSubtask[]): void {
@@ -594,12 +702,13 @@ export function parsePlan(raw: string, limits: PlanLimits): TaskPlan {
   }
   if (subtasks.length === 0) return fallbackPlan(limits)
   dedupeDependencies(subtasks)
-  return {
+  const plan: TaskPlan = {
     task: stringValue(record.task, limits.title),
     context: stringValue(record.context ?? record.summary),
     subtasks,
     verify: stringValue(record.verify) || null,
   }
+  return limits.preVerify ? withPreverifySubtask(plan) : plan
 }
 
 export interface VerificationResult {
@@ -628,6 +737,43 @@ export function parseVerification(raw: string): VerificationResult {
       stringValue(record.summary ?? record.result ?? record.report) ||
       (status === "pass" ? "Verification passed." : "Verification finished."),
     issues,
+  }
+}
+
+export interface PreverifyResult extends VerificationResult {
+  tests: string
+}
+
+export function parsePreverify(raw: string): PreverifyResult {
+  const body = sliceBetween(raw, PREVERIFY_START, PREVERIFY_END) ?? raw
+  const parsed = tryParse(body) ?? extractJson(body)
+  if (!parsed || typeof parsed !== "object") {
+    return {
+      passed: false,
+      summary:
+        raw.trim().slice(0, 1200) || "The pre-verifier finished without a structured report.",
+      issues: ["The pre-verifier did not return a structured pass or fail status."],
+      tests: "",
+    }
+  }
+  const record = parsed as Record<string, unknown>
+  const status = stringValue(record.status).toLowerCase()
+  const issues = stringList(record.issues)
+  const tests = stringValue(record.tests ?? record.coverage)
+  const passed = status !== "fail" && status !== "failed" && status !== "blocked"
+  const missingTests = passed && !tests
+  if (missingTests) {
+    issues.push(
+      "The pre-verifier did not report what tests it added or updated, or why none were applicable.",
+    )
+  }
+  return {
+    passed: passed && !missingTests,
+    summary:
+      stringValue(record.summary ?? record.result ?? record.report) ||
+      (status === "pass" ? "Pre-verification passed." : "Pre-verification finished."),
+    issues,
+    tests,
   }
 }
 

@@ -106,6 +106,11 @@ test("a successful verified job merges over a dirty checkout and keeps local wor
           '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"artifact exists","issues":[]}\n<<<END_VERIFY_JSON>>>',
         )
       }
+      if (options.text.includes("<<<PREVERIFY_JSON>>>")) {
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"artifact checked","tests":"added artifact.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
+        )
+      }
       throw new Error(`Unexpected prompt: ${options.text.slice(0, 80)}`)
     },
   } as unknown as Runtime
@@ -122,6 +127,7 @@ test("a successful verified job merges over a dirty checkout and keeps local wor
 
     assert.equal(task.status, "done")
     assert.equal(task.error, null)
+    assert.equal(task.subtasks.find((item) => item.id === "preverify")?.status, "done")
     assert.equal(task.verification.status, "passed")
     assert.equal(task.worktree?.error, null)
     assert.equal(task.worktree?.status, "merged")
@@ -237,6 +243,11 @@ test("a merge conflict fails the job instead of marking it done", async () => {
       if (options.text.includes("<<<VERIFY_JSON>>>")) {
         return result(
           '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"artifact exists","issues":[]}\n<<<END_VERIFY_JSON>>>',
+        )
+      }
+      if (options.text.includes("<<<PREVERIFY_JSON>>>")) {
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"artifact checked","tests":"added artifact.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
         )
       }
       throw new Error(`Unexpected prompt: ${options.text.slice(0, 80)}`)
@@ -392,6 +403,11 @@ test("retry can continue previous sessions or start from scratch", async () => {
       if (options.text.includes("<<<VERIFY_JSON>>>")) {
         return result(
           '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"artifact exists","issues":[]}\n<<<END_VERIFY_JSON>>>',
+        )
+      }
+      if (options.text.includes("<<<PREVERIFY_JSON>>>")) {
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"artifact checked","tests":"added artifact.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
         )
       }
       throw new Error(`Unexpected prompt: ${options.text.slice(0, 80)}`)

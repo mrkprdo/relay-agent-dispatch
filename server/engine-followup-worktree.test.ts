@@ -112,6 +112,11 @@ test("a follow-up can create the missing worktree when the user accepts", async 
           '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"verified","issues":[]}\n<<<END_VERIFY_JSON>>>',
         )
       }
+      if (text.includes("<<<PREVERIFY_JSON>>>")) {
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"promoted work checked","tests":"added verified.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
+        )
+      }
       if (text.includes("direct question for JOB")) {
         return result("The loop is in auth.ts.")
       }
@@ -315,6 +320,12 @@ test("a follow-up can create the missing worktree when the user accepts", async 
     assert.equal(finishedVerified?.verification.status, "passed")
     assert.equal(finishedVerified?.quickShot, false)
     assert.equal(finishedVerified?.worktree?.status, "merged")
+    const followupPreverify = finishedVerified?.subtasks.find(
+      (item) => item.id === "preverify",
+    )
+    assert.ok(followupPreverify)
+    assert.equal(followupPreverify.status, "done")
+    assert.deepEqual(followupPreverify.dependsOn, ["q1"])
     assert.equal(
       (await readFile(join(repoDir, "verified.txt"), "utf8")).trim(),
       "verified",

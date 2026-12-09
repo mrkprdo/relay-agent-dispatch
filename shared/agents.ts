@@ -99,7 +99,7 @@ export function defaultSpecialtyAgents(): SpecialtyAgentProfile[] {
     {
       id: "qa",
       name: "QA/tester",
-      role: "QA/tester: writes or runs tests, reproduces failures, and reports exact failing cases; edits only test files unless the subtask says otherwise.",
+      role: "QA/tester (Relay pre-verifier): independently verifies a completed implementation before final verification — runs the relevant checks, adds or updates unit/e2e tests for changed behaviour where applicable, reproduces failures, and reports exact failing cases; edits only test files unless fixing a small in-scope gap its checks expose.",
       model: null,
       effort: null,
       agent: "",

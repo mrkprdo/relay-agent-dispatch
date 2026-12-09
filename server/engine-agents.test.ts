@@ -193,6 +193,12 @@ function makeRuntime(
           '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"verified","issues":[]}\n<<<END_VERIFY_JSON>>>',
         )
       }
+      if (options.text.includes("<<<PREVERIFY_JSON>>>")) {
+        state.events.push("start:preverify")
+        const text = await onSubtask("preverify", directoryBySession.get(options.sessionID) ?? "")
+        state.events.push("end:preverify")
+        return result(text)
+      }
       const match = options.text.match(/You are subagent (s\d+) for JOB/)
       if (match?.[1]) {
         const id = match[1]
@@ -270,6 +276,10 @@ test("specialty profiles route investigator, coder, qa, unknown, and verifier se
   })
 
   const { runtime, state } = makeRuntime(plan, async (id, directory) => {
+    if (id === "preverify") {
+      assert.ok(directory)
+      return '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"checked","tests":"added shared.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>'
+    }
     if (id === "s1" || id === "s2") {
       gatedStarted += 1
       if (gatedStarted === 2) releaseGate()
@@ -347,6 +357,15 @@ test("specialty profiles route investigator, coder, qa, unknown, and verifier se
     assert.equal(fallback.agent, "build")
     assert.equal(fallback.readOnly, false)
 
+    const preverifySession = sessionByTitle(state, "·preverify ")
+    assert.deepEqual(preverifySession.model, {
+      providerID: "test",
+      id: "worker-model",
+      variant: "medium",
+    })
+    assert.equal(preverifySession.agent, "build")
+    assert.equal(preverifySession.readOnly, false)
+
     const verifier = sessionByTitle(state, "Verify ·")
     assert.deepEqual(verifier.model, {
       providerID: "test",
@@ -360,6 +379,14 @@ test("specialty profiles route investigator, coder, qa, unknown, and verifier se
     assert.equal(task.subtasks.find((item) => item.id === "s2")?.agentId, "coder")
     assert.equal(task.subtasks.find((item) => item.id === "s3")?.agentId, "qa")
     assert.equal(task.subtasks.find((item) => item.id === "s4")?.agentId, null)
+    const preverify = task.subtasks.find((item) => item.id === "preverify")
+    assert.ok(preverify)
+    assert.equal(preverify.agentId, "qa")
+    assert.equal(preverify.status, "done")
+    assert.deepEqual(
+      [...preverify.dependsOn].sort(),
+      ["s1", "s2", "s3", "s4"],
+    )
 
     const startS1 = state.events.indexOf("start:s1")
     const startS2 = state.events.indexOf("start:s2")
@@ -368,6 +395,13 @@ test("specialty profiles route investigator, coder, qa, unknown, and verifier se
     assert.ok(startS1 >= 0 && startS2 >= 0 && endS1 >= 0 && endS2 >= 0)
     assert.ok(startS1 < endS1 && startS1 < endS2)
     assert.ok(startS2 < endS1 && startS2 < endS2)
+    const endS3 = state.events.indexOf("end:s3")
+    const endS4 = state.events.indexOf("end:s4")
+    const startPreverify = state.events.indexOf("start:preverify")
+    const startVerify = state.events.indexOf("start:verify")
+    assert.ok(endS3 >= 0 && endS4 >= 0 && startPreverify >= 0 && startVerify >= 0)
+    assert.ok(startPreverify > endS3 && startPreverify > endS4)
+    assert.ok(startPreverify < startVerify)
 
     const logMessages = task.logs.map((entry) => entry.message)
     assert.ok(logMessages.some((message) => message.startsWith("Planner:")))

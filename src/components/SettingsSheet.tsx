@@ -1360,7 +1360,7 @@ export function SettingsSheet({
               />
               <Switch
                 label="Verify with a fresh session"
-                description="After the subtasks finish, a new agent checks the working tree and fixes small gaps."
+                description="After the subtasks finish, a pre-verification subagent runs the relevant checks and adds or updates tests where applicable and must pass; then a new agent checks the working tree and fixes small gaps."
                 checked={form.verify}
                 onChange={(value) => patch({ verify: value })}
               />

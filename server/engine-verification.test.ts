@@ -77,6 +77,7 @@ test("verification failures fail the job and leave the branch unmerged", async (
 
   let session = 0
   let verifyRuns = 0
+  const events: string[] = []
   const plan = {
     task: "Write the artifact",
     context: "",
@@ -133,11 +134,18 @@ test("verification failures fail the job and leave the branch unmerged", async (
         return result("SUMMARY: wrote the artifact")
       }
       if (options.text.includes("<<<VERIFY_JSON>>>")) {
+        events.push("verify")
         verifyRuns += 1
         return result(
           verifyRuns === 1
             ? '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"artifact exists","issues":[]}\n<<<END_VERIFY_JSON>>>'
             : '<<<VERIFY_JSON>>>\n{"status":"fail","summary":"the artifact does not match","issues":["artifact mismatch"]}\n<<<END_VERIFY_JSON>>>',
+        )
+      }
+      if (options.text.includes("<<<PREVERIFY_JSON>>>")) {
+        events.push("preverify")
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"artifact checked","tests":"added artifact.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
         )
       }
       throw new Error(`Unexpected prompt: ${options.text.slice(0, 80)}`)
@@ -150,6 +158,16 @@ test("verification failures fail the job and leave the branch unmerged", async (
     await waitFor(() => first.status === "done", "First job did not finish")
     assert.equal(first.verification.status, "passed")
     assert.equal(first.worktree?.status, "merged")
+    const preverify = first.subtasks.find((item) => item.id === "preverify")
+    assert.ok(preverify)
+    assert.equal(preverify.status, "done")
+    assert.equal(preverify.agentId, "qa")
+    assert.deepEqual(preverify.dependsOn, ["s1"])
+    assert.ok(
+      events.indexOf("preverify") >= 0 &&
+        events.indexOf("preverify") < events.indexOf("verify"),
+      `expected preverify before verify, events: ${events.join(",")}`,
+    )
 
     await engine.followUpTask(
       first.id,

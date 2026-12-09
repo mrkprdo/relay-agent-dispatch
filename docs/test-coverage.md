@@ -2,6 +2,8 @@
 
 Status: updated 2026-12-08 by s7 on Windows (Node v25.9.0, npm 11.12.1, `make` present at `C:\ProgramData\chocolatey\bin\make.exe`, GNU Make 4.4.1). Inventory snapshot baseline: 51 test files enumerated in `package.json` (`scripts.test`), all present on disk, none unenumerated; full suite 306 tests (s1 result: 305 pass, 1 skipped — the intentional Windows self-skip in `server/store.test.ts` for POSIX file modes). s3–s6 added 15 test files; s7 enumerated all of them, for a total of 66 test files on disk and enumerated exactly once (verified by globbing `**/*.test.*` and diffing against `scripts.test`: none missing, no duplicates, none phantom). s7 verification: `npm run typecheck` pass; full `npm test` 401 tests (400 pass, 1 skipped — the same intentional Windows self-skip — 0 fail); `npm run build` pass; `make -n build` shows `npm test` before `npm run build` (and likewise for `package`); real `make build` pass (tests ran first, then the compile). `make build`/`make package` now run `npm test` before compiling/packaging.
 
+Update (pre-verification gate): when verification is on, the engine appends a canonical `preverify` subtask (QA profile or default subagent) depending on every implementation subtask; it must return a structured pass reporting its tests before the final verifier runs, and follow-ups re-run it. New `server/engine-preverify.test.ts` (enumerated in `package.json`, 68 test files total, verified against disk) covers the pass-with-new-tests merge, structured-failure and unstructured-reply gate failures leaving the branch unmerged, the verification-off opt-out, and the follow-up re-check; `server/prompts.test.ts` covers the prompt, plan appending/replacement, fallback, and `parsePreverify`. Full suite after this change: 422 tests (421 pass, 1 skipped — the same intentional Windows self-skip — 0 fail).
+
 This document defines what "full coverage" means for Relay. It is grounded in a complete inventory of production modules, not a fabricated percentage.
 
 ## How the inventory was built
@@ -62,7 +64,7 @@ Tier key: **T1** unit test required · **T2** SSR/helper test · **T2c** source-
 | Module | Tier | Test / exclusion |
 | --- | --- | --- |
 | `server/attachments.ts` | T1 | `server/attachments.test.ts` (dynamic import; also exercised via `engine-attachments`/`engine-fork`) |
-| `server/engine.ts` | T1 | `server/engine.test.ts`, `engine-agents`, `engine-attachments`, `engine-effort`, `engine-followup-worktree`, `engine-fork`, `engine-merge`, `engine-queue`, `engine-quickshot`, `engine-reattach`, `engine-usage`, `engine-verification` |
+| `server/engine.ts` | T1 | `server/engine.test.ts`, `engine-agents`, `engine-attachments`, `engine-effort`, `engine-followup-worktree`, `engine-fork`, `engine-merge`, `engine-queue`, `engine-quickshot`, `engine-reattach`, `engine-usage`, `engine-verification`, `engine-preverify` (pre-verification gate: appended subtask, structured-pass gate, follow-up re-check) |
 | `server/git.ts` | T1 | `server/git.test.ts` |
 | `server/index.ts` | T3 | No exports; top-level `Store.load()` (line 49) and `app.listen` (line 1052). Substitute (done, s3): subprocess smoke test `server/index.test.ts` (spawns the server with a temp `RELAY_DATA_DIR`, polls `/api/state`, asserts the `AppState` shape, the `{error}` envelope, and the SSE `text/event-stream` headers) + `npm run build` |
 | `server/inquiries.ts` | T1 | `server/inquiries.test.ts` |
