@@ -11,6 +11,7 @@ import { filesFromClipboard } from "../lib/clipboard-files"
 import { formatTokenCount } from "../lib/format"
 import { effortOptions, variantsFor } from "../lib/models"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
+import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
@@ -258,7 +259,10 @@ export function NewTaskSheet({
           />
         </label>
         <label className="field">
-          <span className="field__label">Brief</span>
+          <span className="field__label">
+            Brief
+            <DocsButton docs="new-job" className="mini-button" />
+          </span>
           <span className="field__help">
             {quickShot
               ? "Sent directly as a single prompt. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."

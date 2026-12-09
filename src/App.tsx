@@ -17,7 +17,16 @@ import {
   type ProjectCycleDirection,
 } from "./lib/shortcuts"
 import { useNow } from "./lib/useNow"
+import {
+  browserManualStorage,
+  manualShowOnStartup,
+  markManualSeen,
+  setManualShowOnStartup,
+  shouldAutoShowManual,
+} from "./lib/manual"
+import { manualSectionById } from "./manual/content"
 import { FollowUpSheet } from "./components/FollowUpSheet"
+import { ManualSheet } from "./components/ManualSheet"
 import { NewTaskSheet } from "./components/NewTaskSheet"
 import { ConfirmDialog } from "./components/ConfirmDialog"
 import { ProjectSwitcher } from "./components/ProjectSwitcher"
@@ -46,6 +55,10 @@ function storedTerminalOpen(): boolean {
   }
 }
 
+function validatedManualTopic(topic: unknown): string | null {
+  return typeof topic === "string" && manualSectionById(topic) ? topic : null
+}
+
 function storedTerminalHeight(): number {
   try {
     const value = Number(window.localStorage.getItem("relay-terminal-height"))
@@ -67,6 +80,11 @@ export default function App() {
   const [quickShotPreset, setQuickShotPreset] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
+  const [manualOpen, setManualOpen] = useState(false)
+  const [manualTopic, setManualTopic] = useState<string | null>(null)
+  const [showOnStartup, setShowOnStartup] = useState(() =>
+    manualShowOnStartup(browserManualStorage()),
+  )
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null)
   const [transcript, setTranscript] = useState<{ sessionID: string; title: string } | null>(null)
   const [followUpOpen, setFollowUpOpen] = useState(false)
@@ -76,6 +94,8 @@ export default function App() {
   const [terminalHeight, setTerminalHeight] = useState(storedTerminalHeight)
   const seenWarnings = useRef(new Set<string>())
   const projectCycleRef = useRef<string[] | null>(null)
+  const manualAutoOpenRef = useRef(false)
+  const manualOpenRef = useRef(false)
   const now = useNow(1000)
 
   function notify(kind: ToastItem["kind"], message: string) {
@@ -84,6 +104,17 @@ export default function App() {
     window.setTimeout(() => {
       setToasts((current) => current.filter((toast) => toast.id !== id))
     }, kind === "error" ? 7000 : 4000)
+  }
+
+  function openManual(topic: string | null) {
+    manualOpenRef.current = true
+    setManualTopic(topic)
+    setManualOpen(true)
+  }
+
+  function handleShowOnStartupChange(next: boolean) {
+    setManualShowOnStartup(browserManualStorage(), next)
+    setShowOnStartup(next)
   }
 
   async function load() {
@@ -101,12 +132,34 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    const sheet =
-      new URLSearchParams(window.location.search).get("sheet") ??
-      window.location.hash.replace(/^#/, "")
+    const params = new URLSearchParams(window.location.search)
+    const sheet = params.get("sheet") ?? window.location.hash.replace(/^#/, "")
     if (sheet === "settings") setSettingsOpen(true)
     if (sheet === "projects") setProjectsOpen(true)
     if (sheet === "new") setNewOpen(true)
+    if (sheet === "manual") openManual(validatedManualTopic(params.get("manual")))
+  }, [])
+
+  useEffect(() => {
+    manualOpenRef.current = manualOpen
+  }, [manualOpen])
+
+  useEffect(() => {
+    if (!state || manualAutoOpenRef.current) return
+    manualAutoOpenRef.current = true
+    const storage = browserManualStorage()
+    if (!shouldAutoShowManual(storage)) return
+    markManualSeen(storage)
+    if (!manualOpenRef.current) openManual(null)
+  }, [state])
+
+  useEffect(() => {
+    const onOpenManual = (event: Event) => {
+      const topic = (event as CustomEvent).detail?.topic
+      openManual(validatedManualTopic(topic))
+    }
+    window.addEventListener("relay:open-manual", onOpenManual)
+    return () => window.removeEventListener("relay:open-manual", onOpenManual)
   }, [])
 
   useEffect(() => {
@@ -343,6 +396,7 @@ export default function App() {
         newOpen ||
         settingsOpen ||
         projectsOpen ||
+        manualOpen ||
         transcript !== null ||
         deleteTarget !== null ||
         document.querySelector(".sheet-backdrop") !== null
@@ -381,6 +435,7 @@ export default function App() {
     newOpen,
     settingsOpen,
     projectsOpen,
+    manualOpen,
     transcript,
     deleteTarget,
     toggleTerminal,
@@ -460,6 +515,7 @@ export default function App() {
         onSettings={() => setSettingsOpen(true)}
         onProjects={() => setProjectsOpen(true)}
         onScan={() => void rescan()}
+        onManual={() => openManual(null)}
       />
 
       <main className={`layout${state.tasks.length === 0 ? " layout--empty" : ""}`}>
@@ -646,6 +702,14 @@ export default function App() {
             : undefined
         }
         onClose={() => setTranscript(null)}
+      />
+
+      <ManualSheet
+        open={manualOpen}
+        topic={manualTopic}
+        showOnStartup={showOnStartup}
+        onShowOnStartupChange={handleShowOnStartupChange}
+        onClose={() => setManualOpen(false)}
       />
 
       <UpdatePrompt />

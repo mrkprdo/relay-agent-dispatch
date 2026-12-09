@@ -693,6 +693,8 @@ try {
     { name: "populated-scrolled-1320x880", path: "/", width: 1320, height: 880, scroll: 900 },
     { name: "populated-settings-390x844", path: "/?sheet=settings", width: 390, height: 844 },
     { name: "populated-settings-1240x800", path: "/?sheet=settings", width: 1240, height: 800 },
+    { name: "populated-manual-390x844", path: "/?sheet=manual", width: 390, height: 844 },
+    { name: "populated-manual-1240x800", path: "/?sheet=manual", width: 1240, height: 800 },
   ])
   allCaptures.push(...populatedCaptures)
   await runCaptures(populatedCaptures)

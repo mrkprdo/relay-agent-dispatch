@@ -35,6 +35,26 @@ export function shortcutForKey(event: ShortcutKeyEvent): ShortcutAction | null {
   return null
 }
 
+export interface ShortcutHelpEntry {
+  keys: string
+  label: string
+  action: ShortcutAction | null
+}
+
+export const SHORTCUT_HELP: ShortcutHelpEntry[] = [
+  { keys: "Ctrl+J", label: "Toggle the terminal panel", action: "toggle-terminal" },
+  { keys: "Ctrl+`", label: "Toggle the terminal panel", action: "toggle-terminal" },
+  { keys: "Ctrl+N", label: "New job", action: "new-job" },
+  { keys: "Ctrl+Shift+N", label: "New quick shot", action: "new-quick-shot" },
+  { keys: "Ctrl+Tab", label: "Next project", action: "next-project" },
+  {
+    keys: "Ctrl+Shift+Tab",
+    label: "Previous project",
+    action: "previous-project",
+  },
+  { keys: "n", label: "New job when not typing in a field", action: null },
+]
+
 export type ProjectCycleDirection = 1 | -1
 
 export function cycledProjectPath(

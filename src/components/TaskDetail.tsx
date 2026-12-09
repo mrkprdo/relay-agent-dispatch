@@ -28,6 +28,7 @@ import { tokenUsageTotal } from "../../shared/usage"
 import { collectTaskSessions, taskTranscriptFilename } from "../../shared/transcript"
 import { api } from "../api"
 import { downloadBlob } from "../lib/download"
+import { DocsButton } from "./DocsButton"
 import { Icon, type IconName } from "./Icon"
 import { AttachmentPreview } from "./AttachmentPreview"
 import { ForkSheet } from "./ForkSheet"
@@ -335,6 +336,7 @@ export function TaskDetail({
 
         {showJobActions ? (
           <div className="job-header__actions job-actions">
+            <DocsButton docs="job-detail" />
             {hasTranscriptSessions ? (
               <button
                 className="button button--outlined"
@@ -378,6 +380,7 @@ export function TaskDetail({
                 Cancel job
               </button>
             ) : null}
+            <DocsButton docs="follow-up-retry-fork" />
             {finished && followUpTargets.length > 0 ? (
               <button
                 className="button button--tonal"

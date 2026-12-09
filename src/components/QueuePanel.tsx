@@ -8,6 +8,7 @@ import {
   statusLabel,
 } from "../lib/format"
 import { tokenUsageTotal } from "../../shared/usage"
+import { DocsButton } from "./DocsButton"
 import { Icon, type IconName } from "./Icon"
 
 const ACTIVE: TaskStatus[] = ["queued", "planning", "running", "reviewing"]
@@ -148,6 +149,7 @@ export function QueuePanel({
           >
             <Icon name="plus" size={20} />
           </button>
+          <DocsButton docs="new-job" />
         </div>
       </header>
 
