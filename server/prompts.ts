@@ -760,7 +760,7 @@ export function parsePreverify(raw: string): PreverifyResult {
   const status = stringValue(record.status).toLowerCase()
   const issues = stringList(record.issues)
   const tests = stringValue(record.tests ?? record.coverage)
-  const passed = status !== "fail" && status !== "failed" && status !== "blocked"
+  const passed = status === "pass"
   const missingTests = passed && !tests
   if (missingTests) {
     issues.push(

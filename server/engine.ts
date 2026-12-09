@@ -25,6 +25,7 @@ import { withEffort } from "../shared/effort"
 import {
   agentCatalog,
   resolvePlannerAgent,
+  resolvePreverifyAgent,
   resolveSubagentAgent,
   resolveVerifierAgent,
   subtaskAgentsCollide,
@@ -1657,7 +1658,7 @@ export class Engine {
       return
     }
     const settings = this.store.settings
-    const profile = resolveSubagentAgent(settings, preverify.agentId ?? "qa", task.effort)
+    const profile = resolvePreverifyAgent(settings, preverify.agentId ?? "qa", task.effort)
     const previousError =
       preverify.status === "failed" ? preverify.error ?? undefined : undefined
     preverify.status = "running"
@@ -1928,7 +1929,10 @@ export class Engine {
       return
     }
     const settings = this.store.settings
-    const profile = resolveSubagentAgent(settings, subtask.agentId, task.effort)
+    const profile =
+      subtask.id === PREVERIFY_SUBTASK_ID
+        ? resolvePreverifyAgent(settings, subtask.agentId, task.effort)
+        : resolveSubagentAgent(settings, subtask.agentId, task.effort)
     subtask.status = "running"
     subtask.startedAt = Date.now()
     addLog(task, "info", `Subagent ${subtask.id} started: ${subtask.title} (agent ${profile.label})`)

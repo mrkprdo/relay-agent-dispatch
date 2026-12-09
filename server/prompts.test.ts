@@ -699,6 +699,16 @@ test("parsePreverify passes only a structured pass that reports its tests", () =
   const prose = parsePreverify("Everything looks thoroughly tested to me.")
   assert.equal(prose.passed, false)
   assert.equal(prose.tests, "")
+
+  const unknownStatus = parsePreverify(
+    JSON.stringify({ status: "banana", summary: "All good.", tests: "added src/thing.test.ts" }),
+  )
+  assert.equal(unknownStatus.passed, false)
+
+  const missingStatus = parsePreverify(
+    JSON.stringify({ summary: "All good.", tests: "added src/thing.test.ts" }),
+  )
+  assert.equal(missingStatus.passed, false)
 })
 
 test("fallback plan uses the title when the brief is empty", () => {

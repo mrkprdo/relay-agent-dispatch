@@ -6,6 +6,7 @@ import {
   normalizeAgentID,
   normalizeSpecialtyAgents,
   resolvePlannerAgent,
+  resolvePreverifyAgent,
   resolveSubagentAgent,
   resolveVerifierAgent,
   slugifyAgentID,
@@ -322,6 +323,47 @@ test("resolveSubagentAgent precedence table", () => {
     specialtyAgents: [specialty({ id: "helper", name: "Helper" })],
   })
   assert.equal(resolveSubagentAgent(disabled, "helper").id, "subagent")
+})
+
+test("resolvePreverifyAgent falls back to the default subagent for a read-only qa profile", () => {
+  const readOnlyQa = makeSettings({
+    useSpecialtySubagents: true,
+    specialtyAgents: [
+      specialty({
+        id: "qa",
+        name: "QA/tester",
+        model: { providerID: "test", id: "qa-model" },
+        effort: "high",
+        agent: "qa-agent",
+        readOnly: true,
+      }),
+    ],
+  })
+  const fallback = resolvePreverifyAgent(readOnlyQa, "qa", { subagent: "low" })
+  assert.equal(fallback.id, "subagent")
+  assert.deepEqual(fallback.model, readOnlyQa.subagentModel)
+  assert.equal(fallback.effort, "low")
+  assert.equal(fallback.agent, "build")
+  assert.equal(fallback.readOnly, false)
+
+  const writableQa = makeSettings({
+    useSpecialtySubagents: true,
+    specialtyAgents: [
+      specialty({
+        id: "qa",
+        name: "QA/tester",
+        model: { providerID: "test", id: "qa-model" },
+        effort: "high",
+        agent: "qa-agent",
+        readOnly: false,
+      }),
+    ],
+  })
+  const resolved = resolvePreverifyAgent(writableQa, "qa")
+  assert.equal(resolved.id, "qa")
+  assert.deepEqual(resolved.model, { providerID: "test", id: "qa-model" })
+  assert.equal(resolved.agent, "qa-agent")
+  assert.equal(resolved.readOnly, false)
 })
 
 test("resolveVerifierAgent inherits subagent pair and honors verifier settings", () => {
