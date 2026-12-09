@@ -196,7 +196,7 @@ export function ManualSheet({
       title="Relay manual"
       meta="What Relay is, how jobs run, and every keyboard shortcut."
       variant="dialog"
-      size="lg"
+      size="xl"
       footer={
         <ManualFooter
           showOnStartup={showOnStartup}
