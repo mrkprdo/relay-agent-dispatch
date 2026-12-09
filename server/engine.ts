@@ -74,6 +74,7 @@ import {
   parseReconBrief,
   parseVerification,
   planPrompt,
+  promotedFollowUpPrompt,
   quickFollowUpPrompt,
   quickShotPrompt,
   reconPrompt,
@@ -388,7 +389,7 @@ export class Engine {
       throw new Error("All job slots are busy. Wait for a run to finish.")
     }
     if (!quickShot && !task.worktree) {
-      if (options.createWorktree !== true || task.quickShot) {
+      if (options.createWorktree !== true) {
         throw new Error("This job has no worktree")
       }
       await this.requireFolder()
@@ -407,6 +408,44 @@ export class Engine {
       )
       if (worktree.warning) addLog(task, "warn", worktree.warning)
       this.touch()
+    }
+    if (task.quickShot === true && !quickShot) {
+      if (!task.plan) {
+        const priorFollowUps = (task.followUps ?? []).filter(
+          (item) => item.status === "done",
+        )
+        const contextParts = [
+          "Promoted from a quick shot to a full worktree follow-up.",
+          `Original quick-shot question: ${task.brief}`,
+          subtask.result?.trim()
+            ? `Quick-shot answer: ${summarize(subtask.result, 4000)}`
+            : "Quick-shot answer: no answer recorded.",
+          ...priorFollowUps.map(
+            (item) =>
+              `Prior follow-up: ${summarize(item.text, 4000)}${item.result?.trim() ? `\nResult: ${summarize(item.result, 4000)}` : ""}`,
+          ),
+        ]
+        task.plan = {
+          task: task.title,
+          context: contextParts.join("\n\n"),
+          subtasks: [
+            {
+              id: "q1",
+              title: "Quick shot",
+              instructions: task.brief,
+              acceptance: text,
+              files: [],
+              dependsOn: [],
+            },
+          ],
+          verify: text,
+        }
+      }
+      addLog(
+        task,
+        "info",
+        "Promoting quick-shot job to a full worktree follow-up in a fresh session",
+      )
     }
     await saveAttachments(task.id, prepared)
     this.cancelled.delete(task.id)
@@ -629,7 +668,25 @@ export class Engine {
     }
     try {
       const settings = this.store.settings
+      const isPromotion = task.quickShot === true
       const workspacePath = await this.taskWorkspace(task)
+      if (isPromotion) {
+        const session = await this.runtime.createSession({
+          title: `Follow-up · #${task.seq} ${task.title}`.slice(0, 120),
+          directory: workspacePath,
+          model: withEffort(
+            settings.subagentModel,
+            effectiveEffort(task.effort.subagent, settings.subagentEffort),
+          ),
+          agent: settings.subagentAgent,
+          autoApprove: settings.autoApprove,
+          allowQuestions: settings.allowQuestions,
+        })
+        subtask.sessionID = session.id
+        followUp.sessionID = session.id
+        addLog(task, "info", "Follow-up session opened for promoted quick-shot job", session.id)
+        this.touch()
+      }
       const usage = this.liveUsage((cost, tokens) => {
         followUp.cost += cost
         addTokenUsage(followUp.tokens, tokens)
@@ -638,15 +695,29 @@ export class Engine {
         task.cost += cost
         addTokenUsage(task.tokens, tokens)
       })
+      const priorFollowUps = isPromotion
+        ? (task.followUps ?? []).filter(
+            (item) => item.id !== followUp.id && item.status === "done",
+          )
+        : []
       const run = await this.runtime.runPrompt({
         sessionID: followUp.sessionID,
-        text: followUpPrompt(
-          task,
-          subtask,
-          followUp.text,
-          settings.allowQuestions,
-          followUp.attachments,
-        ),
+        text: isPromotion
+          ? promotedFollowUpPrompt(
+              task,
+              subtask,
+              followUp.text,
+              settings.allowQuestions,
+              followUp.attachments,
+              priorFollowUps,
+            )
+          : followUpPrompt(
+              task,
+              subtask,
+              followUp.text,
+              settings.allowQuestions,
+              followUp.attachments,
+            ),
         files: files.length > 0 ? files : undefined,
         signal,
         onPermissions: (requests) => this.handlePermissions(task, requests),
@@ -692,7 +763,24 @@ export class Engine {
         followUp.sessionID,
       )
 
-      const project = this.record.project
+      let project = this.record.project
+      let promotionScanFailed = false
+      if (isPromotion && settings.verify && task.plan) {
+        try {
+          project = await this.ensureProject(task, this.record.path, signal)
+        } catch (error) {
+          if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+            throw error
+          }
+          promotionScanFailed = true
+          project = null
+          addLog(
+            task,
+            "warn",
+            `Could not scan the project for verification after the promoted follow-up: ${formatError(error)}`,
+          )
+        }
+      }
       if (this.store.settings.verify && task.plan && project?.brief) {
         task.verification = {
           status: "running",
@@ -750,7 +838,7 @@ export class Engine {
           startedAt: null,
           finishedAt: null,
         }
-        if (this.store.settings.verify) {
+        if (this.store.settings.verify && !promotionScanFailed) {
           addLog(
             task,
             "warn",
@@ -807,6 +895,9 @@ export class Engine {
         task.status = "failed"
         task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
         addLog(task, "error", task.error)
+      }
+      if (isPromotion && task.status === "done") {
+        task.quickShot = false
       }
       task.finishedAt = Date.now()
     } catch (error) {

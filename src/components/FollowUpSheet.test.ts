@@ -62,8 +62,16 @@ test("a quick-shot follow-up never needs a worktree", () => {
   assert.equal(followUpNeedsWorktree(makeTask(), true), false)
 })
 
-test("a quick-shot job never needs a worktree", () => {
-  assert.equal(followUpNeedsWorktree(makeTask({ quickShot: true }), false), false)
+test("a quick-shot job needs a worktree for a full follow-up", () => {
+  assert.equal(followUpNeedsWorktree(makeTask({ quickShot: true }), false), true)
+})
+
+test("a quick-shot follow-up on a quick-shot job needs no worktree", () => {
+  assert.equal(followUpNeedsWorktree(makeTask({ quickShot: true }), true), false)
+})
+
+test("a quick-shot job with a worktree needs no new worktree", () => {
+  assert.equal(followUpNeedsWorktree(makeTask({ quickShot: true, worktree }), false), false)
 })
 
 test("no selected job needs no worktree", () => {

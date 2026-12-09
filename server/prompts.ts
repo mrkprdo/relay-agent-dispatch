@@ -1,4 +1,5 @@
 import type {
+  FollowUp,
   PlanSubtask,
   ProjectContext,
   Subtask,
@@ -274,6 +275,58 @@ export function followUpPrompt(
     "You still have this session's full history and this job's worktree.",
     "Apply the change directly. Do not redo work that is already complete and do not revert other agents' changes.",
     "Do not create worktrees, switch branches, rewrite git history, or push. Relay commits the worktree after the follow-up and merges the branch into the base branch when the follow-up succeeds; pushing is a manual action in the app.",
+    questionRule(allowQuestions),
+    "- Run the most relevant checks before finishing.",
+    "",
+    "When finished, reply with the same short report shape used before:",
+    "SUMMARY: what you changed",
+    "CHANGED: comma-separated paths",
+    "VERIFY: commands or checks run and their result",
+    "OPEN: anything unfinished or risky, or 'none'",
+  ].join("\n")
+}
+
+export function promotedFollowUpPrompt(
+  task: Pick<Task, "seq" | "title" | "brief">,
+  subtask: Pick<Subtask, "id" | "title" | "result">,
+  text: string,
+  allowQuestions = false,
+  attachments?: TaskAttachment[],
+  priorFollowUps: Pick<FollowUp, "text" | "result">[] = [],
+): string {
+  return [
+    `This is a follow-up on JOB #${task.seq}: ${task.title}, subtask ${subtask.id} — ${subtask.title}.`,
+    "This job was promoted from a read-only quick shot to a full worktree follow-up.",
+    "This is a fresh session continuing a read-only quick-shot conversation whose Q&A is included below because the original session cannot edit files.",
+    "",
+    "Original quick-shot question:",
+    task.brief,
+    "",
+    "Quick-shot answer:",
+    subtask.result?.trim() ? summarize(subtask.result, 4000) : "No answer was recorded.",
+    ...(priorFollowUps.length > 0
+      ? [
+          "",
+          "Prior follow-up(s) on this job:",
+          ...priorFollowUps.flatMap((item, index) => [
+            `Follow-up ${index + 1}: ${summarize(item.text, 4000)}`,
+            item.result?.trim()
+              ? `Result: ${summarize(item.result, 4000)}`
+              : "Result: no result recorded.",
+          ]),
+        ]
+      : []),
+    "",
+    "New instruction:",
+    "",
+    ...attachmentLines(attachments),
+    text,
+    "",
+    "Operating rules:",
+    "- Work in this worktree. Other jobs have their own worktrees and must not be touched.",
+    "- Touch only what your subtask needs. Do not reset, clean, checkout, or revert other work.",
+    "- Do not create worktrees, switch branches, rewrite git history, or push.",
+    "Relay commits the worktree after the follow-up and merges the branch into the base branch when the follow-up succeeds; pushing is a manual action in the app.",
     questionRule(allowQuestions),
     "- Run the most relevant checks before finishing.",
     "",
