@@ -24,6 +24,7 @@ import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
 import { TelegramBot } from "./telegram"
 import { isTelegramToken } from "../shared/telegram"
 import { MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES } from "../shared/types"
+import { normalizeSpecialtyAgents } from "../shared/agents"
 import { normalizeEffort } from "../shared/effort"
 import { canForkTask } from "../shared/fork"
 import {
@@ -195,6 +196,70 @@ function validateSettings(input: UpdateSettingsInput): void {
       fail("Update feed URL must start with http:// or https://")
     }
   }
+  if (
+    input.useSpecialtySubagents !== undefined &&
+    typeof input.useSpecialtySubagents !== "boolean"
+  ) {
+    fail("Use specialty subagents must be true or false")
+  }
+  if (input.verifierAgent !== undefined && typeof input.verifierAgent !== "string") {
+    fail("Verifier agent must be a string")
+  }
+  if (
+    input.verifierEffort !== undefined &&
+    input.verifierEffort !== null &&
+    typeof input.verifierEffort !== "string"
+  ) {
+    fail("Verifier effort must be a string")
+  }
+  if (input.specialtyAgents !== undefined) {
+    if (!Array.isArray(input.specialtyAgents)) {
+      fail("Specialty agents must be an array")
+    }
+    if (input.specialtyAgents.length > 12) {
+      fail("Specialty agents must contain at most 12 agents")
+    }
+    for (const [index, entry] of input.specialtyAgents.entries()) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        fail(`Specialty agent ${index + 1} must be an object`)
+      }
+      const profile = entry as unknown as Record<string, unknown>
+      if (profile.name !== undefined && typeof profile.name !== "string") {
+        fail(`Specialty agent ${index + 1} name must be a string`)
+      }
+      if (profile.role !== undefined && typeof profile.role !== "string") {
+        fail(`Specialty agent ${index + 1} role must be a string`)
+      }
+      if (profile.agent !== undefined && typeof profile.agent !== "string") {
+        fail(`Specialty agent ${index + 1} agent must be a string`)
+      }
+      if (
+        profile.effort !== undefined &&
+        profile.effort !== null &&
+        typeof profile.effort !== "string"
+      ) {
+        fail(`Specialty agent ${index + 1} effort must be a string`)
+      }
+      if (profile.model !== undefined && profile.model !== null) {
+        const model = profile.model
+        const record =
+          model && typeof model === "object" && !Array.isArray(model)
+            ? (model as Record<string, unknown>)
+            : null
+        if (
+          !record ||
+          typeof record.providerID !== "string" ||
+          !record.providerID ||
+          typeof record.id !== "string" ||
+          !record.id ||
+          (record.variant !== undefined && typeof record.variant !== "string") ||
+          (record.label !== undefined && typeof record.label !== "string")
+        ) {
+          fail(`Specialty agent ${index + 1} model must have a providerID and id`)
+        }
+      }
+    }
+  }
 }
 
 async function applySettings(input: UpdateSettingsInput): Promise<void> {
@@ -254,6 +319,10 @@ async function applySettings(input: UpdateSettingsInput): Promise<void> {
       settings.subagentModel = input.subagentModel
       if (input.subagentEffort === undefined) settings.subagentEffort = null
     }
+    if (input.verifierModel !== undefined) {
+      settings.verifierModel = input.verifierModel
+      if (input.verifierEffort === undefined) settings.verifierEffort = null
+    }
     if (input.harnessEffort !== undefined) {
       settings.harnessEffort = settings.harnessModel
         ? text(input.harnessEffort, 40) || null
@@ -264,11 +333,25 @@ async function applySettings(input: UpdateSettingsInput): Promise<void> {
         ? text(input.subagentEffort, 40) || null
         : null
     }
+    if (input.verifierEffort !== undefined) {
+      settings.verifierEffort = settings.verifierModel
+        ? text(input.verifierEffort, 40) || null
+        : null
+    }
     if (input.harnessAgent !== undefined) {
       settings.harnessAgent = text(input.harnessAgent, 80)
     }
     if (input.subagentAgent !== undefined) {
       settings.subagentAgent = text(input.subagentAgent, 80)
+    }
+    if (input.verifierAgent !== undefined) {
+      settings.verifierAgent = text(input.verifierAgent, 80)
+    }
+    if (input.useSpecialtySubagents !== undefined) {
+      settings.useSpecialtySubagents = input.useSpecialtySubagents === true
+    }
+    if (input.specialtyAgents !== undefined) {
+      settings.specialtyAgents = normalizeSpecialtyAgents(input.specialtyAgents)
     }
     if (input.autoApprove !== undefined) settings.autoApprove = input.autoApprove === true
     if (input.autoRun !== undefined) settings.autoRun = input.autoRun === true

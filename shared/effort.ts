@@ -1,6 +1,6 @@
 import type { ModelChoice, TaskEffort } from "./types"
 
-const EFFORT_ROLES = ["harness", "subagent"] as const
+const EFFORT_ROLES = ["harness", "subagent", "verifier"] as const
 
 export function normalizeEffort(input: unknown): TaskEffort {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {}

@@ -21,7 +21,14 @@ import type {
   TokenUsage,
   WorktreeMode,
 } from "../shared/types"
-import { effectiveEffort, withEffort } from "../shared/effort"
+import { withEffort } from "../shared/effort"
+import {
+  agentCatalog,
+  resolvePlannerAgent,
+  resolveSubagentAgent,
+  resolveVerifierAgent,
+  subtaskAgentsCollide,
+} from "../shared/agents"
 import { buildForkDraft, canForkTask, FORK_TITLE_LIMIT } from "../shared/fork"
 import {
   addTokenUsage,
@@ -671,14 +678,12 @@ export class Engine {
       const isPromotion = task.quickShot === true
       const workspacePath = await this.taskWorkspace(task)
       if (isPromotion) {
+        const profile = resolveSubagentAgent(settings, subtask.agentId, task.effort)
         const session = await this.runtime.createSession({
           title: `Follow-up · #${task.seq} ${task.title}`.slice(0, 120),
           directory: workspacePath,
-          model: withEffort(
-            settings.subagentModel,
-            effectiveEffort(task.effort.subagent, settings.subagentEffort),
-          ),
-          agent: settings.subagentAgent,
+          model: withEffort(profile.model, profile.effort),
+          agent: profile.agent,
           autoApprove: settings.autoApprove,
           allowQuestions: settings.allowQuestions,
         })
@@ -1025,7 +1030,7 @@ export class Engine {
 
   private async executeQuickTask(task: Task, signal: AbortSignal): Promise<void> {
     const settings = this.store.settings
-    const subagentEffort = effectiveEffort(task.effort.subagent, settings.subagentEffort)
+    const profile = resolveSubagentAgent(settings, null, task.effort)
     const projectPath = await assertDirectory(this.record.path)
 
     task.status = "running"
@@ -1056,7 +1061,7 @@ export class Engine {
     addLog(
       task,
       "info",
-      `Direct prompt to ${describeChoice(settings.subagentModel, subagentEffort)} — no scan, plan, verify, or worktree`,
+      `Direct prompt to ${describeChoice(profile.model, profile.effort)} — no scan, plan, verify, or worktree`,
     )
     this.touch()
 
@@ -1097,8 +1102,8 @@ export class Engine {
       const session = await this.runtime.createSession({
         title: `Quick shot · #${task.seq} ${task.title}`.slice(0, 120),
         directory: projectPath,
-        model: withEffort(settings.subagentModel, subagentEffort),
-        agent: settings.subagentAgent,
+        model: withEffort(profile.model, profile.effort),
+        agent: profile.agent,
         autoApprove: settings.autoApprove,
         readOnly: true,
       })
@@ -1167,8 +1172,10 @@ export class Engine {
       return
     }
     const settings = this.store.settings
-    const harnessEffort = effectiveEffort(task.effort.harness, settings.harnessEffort)
-    const subagentEffort = effectiveEffort(task.effort.subagent, settings.subagentEffort)
+    const plannerProfile = resolvePlannerAgent(settings, task.effort)
+    const defaultSubagentProfile = resolveSubagentAgent(settings, null, task.effort)
+    const verifierProfile = resolveVerifierAgent(settings, task.effort)
+    const catalog = agentCatalog(settings)
     const projectPath = await assertDirectory(this.record.path)
 
     const resume =
@@ -1208,8 +1215,20 @@ export class Engine {
     const worktreeMode = task.worktreeMode ?? "new"
     task.worktreeMode = undefined
     addLog(task, "info", `Job started in ${projectPath}`)
-    addLog(task, "info", `Harness: ${describeChoice(settings.harnessModel, harnessEffort)}`)
-    addLog(task, "info", `Subagents: ${describeChoice(settings.subagentModel, subagentEffort)}`)
+    addLog(task, "info", `Planner: ${describeChoice(plannerProfile.model, plannerProfile.effort)}`)
+    addLog(
+      task,
+      "info",
+      `Default Subagents: ${describeChoice(defaultSubagentProfile.model, defaultSubagentProfile.effort)}`,
+    )
+    addLog(task, "info", `Verifier: ${describeChoice(verifierProfile.model, verifierProfile.effort)}`)
+    addLog(
+      task,
+      "info",
+      settings.useSpecialtySubagents
+        ? `Specialty subagents: on (${catalog.length - 1} profiles)`
+        : "Specialty subagents: off",
+    )
     this.touch()
 
     const repo = await this.detectRepo()
@@ -1265,10 +1284,10 @@ export class Engine {
       const planSession = await this.runtime.createSession({
         title: `Harness · #${task.seq} ${task.title}`.slice(0, 120),
         directory: workspacePath,
-        model: withEffort(settings.harnessModel, harnessEffort),
-        agent: settings.harnessAgent,
+        model: withEffort(plannerProfile.model, plannerProfile.effort),
+        agent: plannerProfile.agent,
         autoApprove: settings.autoApprove,
-        readOnly: true,
+        readOnly: plannerProfile.readOnly,
       })
       task.harnessSessionID = planSession.id
       addLog(task, "info", "Harness session opened", planSession.id)
@@ -1283,7 +1302,7 @@ export class Engine {
       })
       const planRun = await this.runtime.runPrompt({
         sessionID: planSession.id,
-        text: planPrompt(task, project, settings.maxSubtasks, workspacePath),
+        text: planPrompt(task, project, settings.maxSubtasks, workspacePath, catalog),
         files: files.length > 0 ? files : undefined,
         signal,
         onPermissions: (requests) => this.handlePermissions(task, requests),
@@ -1298,6 +1317,7 @@ export class Engine {
         maxSubtasks: settings.maxSubtasks,
         title: task.title,
         brief: task.brief,
+        allowedAgents: catalog.map((entry) => entry.id),
       })
       const plan = parsedPlan.subtasks.length > 0 ? parsedPlan : fallbackPlan({
         maxSubtasks: settings.maxSubtasks,
@@ -1467,18 +1487,14 @@ export class Engine {
       }
     })
     try {
+      const plannerProfile = resolvePlannerAgent(settings, task?.effort)
       const session = await this.runtime.createSession({
         title: `Recon · ${projectPath.split(/[\\/]/).filter(Boolean).at(-1) ?? "project"}`,
         directory: projectPath,
-        model: withEffort(
-          settings.harnessModel,
-          task
-            ? effectiveEffort(task.effort.harness, settings.harnessEffort)
-            : settings.harnessEffort,
-        ),
-        agent: settings.harnessAgent,
+        model: withEffort(plannerProfile.model, plannerProfile.effort),
+        agent: plannerProfile.agent,
         autoApprove: settings.autoApprove,
-        readOnly: true,
+        readOnly: plannerProfile.readOnly,
       })
       this.touch(() => {
         if (this.record.project) this.record.project.reconSessionID = session.id
@@ -1552,14 +1568,12 @@ export class Engine {
       task.verification.status = "skipped"
       return { passed: true, summary: "Nothing to verify.", issues: [] }
     }
+    const verifierProfile = resolveVerifierAgent(settings, task.effort)
     const session: SessionInfo = await this.runtime.createSession({
       title: `Verify · #${task.seq} ${task.title}`.slice(0, 120),
       directory: workspacePath,
-      model: withEffort(
-        settings.subagentModel,
-        effectiveEffort(task.effort.subagent, settings.subagentEffort),
-      ),
-      agent: settings.subagentAgent,
+      model: withEffort(verifierProfile.model, verifierProfile.effort),
+      agent: verifierProfile.agent,
       autoApprove: settings.autoApprove,
       allowQuestions: settings.allowQuestions,
     })
@@ -1610,18 +1624,40 @@ export class Engine {
     let active = 0
     const running = new Set<Promise<void>>()
 
+    const isReady = (candidate: Subtask): boolean => {
+      if (candidate.status !== "pending") return false
+      if (
+        !candidate.dependsOn.every(
+          (dep) => task.subtasks.find((item) => item.id === dep)?.status === "done",
+        )
+      ) {
+        return false
+      }
+      const candidateProfile = resolveSubagentAgent(
+        this.store.settings,
+        candidate.agentId,
+        task.effort,
+      )
+      return !task.subtasks
+        .filter((item) => item.status === "running")
+        .some((item) =>
+          subtaskAgentsCollide(
+            { files: candidate.files, readOnly: candidateProfile.readOnly },
+            {
+              files: item.files,
+              readOnly: resolveSubagentAgent(this.store.settings, item.agentId, task.effort)
+                .readOnly,
+            },
+          ),
+        )
+    }
+
     for (;;) {
       if (signal.aborted || this.cancelled.has(task.id)) break
       this.markBlocked(task)
       const cap = Math.max(1, this.store.settings.maxParallel)
       while (active < cap) {
-        const next = task.subtasks.find(
-          (subtask) =>
-            subtask.status === "pending" &&
-            subtask.dependsOn.every(
-              (dep) => task.subtasks.find((item) => item.id === dep)?.status === "done",
-            ),
-        )
+        const next = task.subtasks.find((subtask) => isReady(subtask))
         if (!next) break
         active += 1
         const promise = this.runSubtask(task, project, next, workspacePath, signal, files).finally(() => {
@@ -1636,13 +1672,7 @@ export class Engine {
       )
       if (!pending && active === 0) break
       if (active === 0) {
-        const ready = task.subtasks.some(
-          (subtask) =>
-            subtask.status === "pending" &&
-            subtask.dependsOn.every(
-              (dep) => task.subtasks.find((item) => item.id === dep)?.status === "done",
-            ),
-        )
+        const ready = task.subtasks.some((subtask) => isReady(subtask))
         if (!ready) {
           for (const subtask of task.subtasks) {
             if (subtask.status === "pending") {
@@ -1698,26 +1728,25 @@ export class Engine {
       this.touch()
       return
     }
+    const settings = this.store.settings
+    const profile = resolveSubagentAgent(settings, subtask.agentId, task.effort)
     subtask.status = "running"
     subtask.startedAt = Date.now()
-    addLog(task, "info", `Subagent ${subtask.id} started: ${subtask.title}`)
+    addLog(task, "info", `Subagent ${subtask.id} started: ${subtask.title} (agent ${profile.label})`)
     this.touch()
 
     try {
-      const settings = this.store.settings
       const resumedSessionID = subtask.sessionID
       const session = resumedSessionID
         ? { id: resumedSessionID }
         : await this.runtime.createSession({
             title: `#${task.seq}·${subtask.id} ${subtask.title}`.slice(0, 120),
             directory: workspacePath,
-            model: withEffort(
-              settings.subagentModel,
-              effectiveEffort(task.effort.subagent, settings.subagentEffort),
-            ),
-            agent: settings.subagentAgent,
+            model: withEffort(profile.model, profile.effort),
+            agent: profile.agent,
             autoApprove: settings.autoApprove,
             allowQuestions: settings.allowQuestions,
+            readOnly: profile.readOnly,
           })
       subtask.sessionID = session.id
       addLog(
@@ -1734,7 +1763,7 @@ export class Engine {
         .map((dep) => task.subtasks.find((item) => item.id === dep))
         .filter((item): item is Subtask => Boolean(item))
       const text = resumedSessionID
-        ? retrySubtaskPrompt(task, subtask, settings.allowQuestions)
+        ? retrySubtaskPrompt(task, subtask, settings.allowQuestions, profile)
         : subtaskPrompt(
             task,
             project,
@@ -1743,6 +1772,7 @@ export class Engine {
             upstream,
             settings.allowQuestions,
             workspacePath,
+            profile,
           )
       if (resumedSessionID) subtask.error = null
       const usage = this.liveUsage((cost, tokens) => {

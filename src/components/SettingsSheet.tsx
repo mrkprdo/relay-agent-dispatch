@@ -17,6 +17,7 @@ import {
   parseModelKey,
   variantsFor,
 } from "../lib/models"
+import { defaultSpecialtyAgents, slugifyAgentID } from "../../shared/agents"
 import { isTelegramToken } from "../../shared/telegram"
 import { shortHash, type UpdateHashPayload } from "../../shared/updates"
 import { useRelayUpdates } from "../lib/useRelayUpdates"
@@ -48,6 +49,16 @@ type UpdateCheckState =
   | { kind: "available"; version: string }
   | { kind: "error"; message: string }
 
+interface SpecialtyFormState {
+  id: string
+  name: string
+  role: string
+  model: string
+  effort: string
+  agent: string
+  readOnly: boolean
+}
+
 interface FormState {
   updateFeedType: UpdateFeedType
   updateFeedDir: string
@@ -64,6 +75,11 @@ interface FormState {
   subagentEffort: string
   harnessAgent: string
   subagentAgent: string
+  verifierModel: string
+  verifierEffort: string
+  verifierAgent: string
+  useSpecialtySubagents: boolean
+  specialtyAgents: SpecialtyFormState[]
   autoApprove: boolean
   autoRun: boolean
   allowQuestions: boolean
@@ -93,6 +109,19 @@ function fromState(state: AppState): FormState {
     subagentEffort: settings.subagentEffort ?? settings.subagentModel?.variant ?? "",
     harnessAgent: settings.harnessAgent,
     subagentAgent: settings.subagentAgent,
+    verifierModel: modelKey(settings.verifierModel ?? null),
+    verifierEffort: settings.verifierEffort ?? settings.verifierModel?.variant ?? "",
+    verifierAgent: settings.verifierAgent ?? "",
+    useSpecialtySubagents: settings.useSpecialtySubagents ?? false,
+    specialtyAgents: (settings.specialtyAgents ?? defaultSpecialtyAgents()).map((profile) => ({
+      id: profile.id ?? "",
+      name: profile.name ?? "",
+      role: profile.role ?? "",
+      model: modelKey(profile.model ?? null),
+      effort: profile.effort ?? profile.model?.variant ?? "",
+      agent: profile.agent ?? "",
+      readOnly: profile.readOnly ?? false,
+    })),
     autoApprove: settings.autoApprove,
     autoRun: settings.autoRun,
     allowQuestions: settings.allowQuestions,
@@ -239,6 +268,35 @@ export function SettingsSheet({
     setForm((current) => ({ ...current, ...next }))
   }
 
+  function patchSpecialty(index: number, next: Partial<SpecialtyFormState>) {
+    setForm((current) => ({
+      ...current,
+      specialtyAgents: current.specialtyAgents.map((profile, i) =>
+        i === index ? { ...profile, ...next } : profile,
+      ),
+    }))
+  }
+
+  function addSpecialtyAgent() {
+    patch({
+      specialtyAgents: [
+        ...form.specialtyAgents,
+        {
+          id: slugifyAgentID(
+            "specialty",
+            form.specialtyAgents.map((profile) => profile.id),
+          ),
+          name: "",
+          role: "",
+          model: "",
+          effort: "",
+          agent: "",
+          readOnly: false,
+        },
+      ],
+    })
+  }
+
   async function testConnection() {
     setTesting(true)
     setTestResult(null)
@@ -291,6 +349,22 @@ export function SettingsSheet({
       setFormError("Update feed URL must start with http:// or https://.")
       return
     }
+    if (form.useSpecialtySubagents) {
+      const seenIDs = new Set<string>()
+      for (const profile of form.specialtyAgents) {
+        if (!profile.name.trim() || !profile.role.trim()) {
+          setFormError(
+            "Every specialty agent needs a name and a role. Fill both fields or remove the agent.",
+          )
+          return
+        }
+        if (seenIDs.has(profile.id)) {
+          setFormError(`Specialty agent id "${profile.id}" is used more than once.`)
+          return
+        }
+        seenIDs.add(profile.id)
+      }
+    }
     setSaving(true)
     setFormError(null)
     const url = form.serverUrl.trim()
@@ -305,6 +379,19 @@ export function SettingsSheet({
       subagentEffort: form.subagentModel ? form.subagentEffort || null : null,
       harnessAgent: form.harnessAgent.trim(),
       subagentAgent: form.subagentAgent.trim(),
+      verifierModel: parseModelKey(form.verifierModel),
+      verifierEffort: form.verifierModel ? form.verifierEffort || null : null,
+      verifierAgent: form.verifierAgent.trim(),
+      useSpecialtySubagents: form.useSpecialtySubagents,
+      specialtyAgents: form.specialtyAgents.map((profile) => ({
+        id: profile.id,
+        name: profile.name.trim(),
+        role: profile.role.trim(),
+        model: parseModelKey(profile.model),
+        effort: profile.model ? profile.effort || null : null,
+        agent: profile.agent.trim(),
+        readOnly: profile.readOnly,
+      })),
       autoApprove: form.autoApprove,
       autoRun: form.autoRun,
       allowQuestions: form.allowQuestions,
@@ -436,18 +523,33 @@ export function SettingsSheet({
 
   const selectedHarness = parseModelKey(form.harnessModel)
   const selectedSubagent = parseModelKey(form.subagentModel)
+  const selectedVerifier = parseModelKey(form.verifierModel)
   const harnessVariants = variantsFor(models, selectedHarness)
   const subagentVariants = variantsFor(models, selectedSubagent)
+  const verifierVariants = variantsFor(models, selectedVerifier)
   const harnessEffortDisabled =
     !selectedHarness || (harnessVariants.length === 0 && !form.harnessEffort)
   const subagentEffortDisabled =
     !selectedSubagent || (subagentVariants.length === 0 && !form.subagentEffort)
-  const harnessKnown = models.some(
-    (model) => model.providerID === selectedHarness?.providerID && model.id === selectedHarness?.id,
-  )
-  const subagentKnown = models.some(
-    (model) => model.providerID === selectedSubagent?.providerID && model.id === selectedSubagent?.id,
-  )
+  const verifierEffortDisabled =
+    !selectedVerifier || (verifierVariants.length === 0 && !form.verifierEffort)
+
+  function effortHint(
+    selected: ModelChoice | null,
+    variants: string[],
+    effort: string,
+    chooseText: string,
+    activeText: string,
+  ): string {
+    if (!selected) return chooseText
+    if (catalogLoading) return "Loading effort levels…"
+    if (variants.length === 0) {
+      return effort
+        ? "This model did not report effort levels. The saved value may fail."
+        : "This model does not expose effort levels."
+    }
+    return activeText
+  }
   const projectScanned =
     state.project && state.project.path === form.projectPath && state.project.brief
       ? state.project
@@ -914,124 +1016,78 @@ export function SettingsSheet({
               </div>
             ) : null}
             <div className="grid grid--2">
+              <ModelField
+                label="Planner model"
+                value={form.harnessModel}
+                onChange={(value) => patch({ harnessModel: value, harnessEffort: "" })}
+                grouped={grouped}
+                models={models}
+                selected={selectedHarness}
+                hint="Plans the job, read-only recommended."
+              />
+              <EffortField
+                label="Planner effort"
+                value={form.harnessEffort}
+                onChange={(value) => patch({ harnessEffort: value })}
+                variants={harnessVariants}
+                disabled={harnessEffortDisabled}
+                hint={effortHint(
+                  selectedHarness,
+                  harnessVariants,
+                  form.harnessEffort,
+                  "Choose a planner model to use effort levels.",
+                  "Reasoning effort for recon and planning.",
+                )}
+              />
+              <ModelField
+                label="Subagent model"
+                value={form.subagentModel}
+                onChange={(value) => patch({ subagentModel: value, subagentEffort: "" })}
+                grouped={grouped}
+                models={models}
+                selected={selectedSubagent}
+                hint="Default for all subtasks and quick shots."
+              />
+              <EffortField
+                label="Subagent effort"
+                value={form.subagentEffort}
+                onChange={(value) => patch({ subagentEffort: value })}
+                variants={subagentVariants}
+                disabled={subagentEffortDisabled}
+                hint={effortHint(
+                  selectedSubagent,
+                  subagentVariants,
+                  form.subagentEffort,
+                  "Choose a subagent model to use effort levels.",
+                  "Reasoning effort for subtasks and quick shots.",
+                )}
+              />
+              <ModelField
+                label="Verifier model"
+                value={form.verifierModel}
+                onChange={(value) => patch({ verifierModel: value, verifierEffort: "" })}
+                grouped={grouped}
+                models={models}
+                selected={selectedVerifier}
+                emptyLabel="Same as subagent model"
+                hint="Checks the finished work. Empty uses the subagent model."
+              />
+              <EffortField
+                label="Verifier effort"
+                value={form.verifierEffort}
+                onChange={(value) => patch({ verifierEffort: value })}
+                variants={verifierVariants}
+                disabled={verifierEffortDisabled}
+                hint={effortHint(
+                  selectedVerifier,
+                  verifierVariants,
+                  form.verifierEffort,
+                  "Choose a verifier model, or leave empty to use the subagent effort.",
+                  "Reasoning effort for verification.",
+                )}
+              />
               <label className="field">
-                <span className="field__label">Harness model</span>
-                <select
-                  className="select"
-                  value={form.harnessModel}
-                  onChange={(event) =>
-                    patch({ harnessModel: event.target.value, harnessEffort: "" })
-                  }
-                >
-                  <option value="">Server default</option>
-                  {selectedHarness && !harnessKnown ? (
-                    <option value={form.harnessModel}>
-                      {selectedHarness.providerID} / {selectedHarness.id} (saved)
-                    </option>
-                  ) : null}
-                  {grouped.map(([provider, list]) => (
-                    <optgroup key={provider} label={provider}>
-                      {list.map((model) => (
-                        <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
-                          {model.name}
-                          {model.free ? " · free" : ""}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <span className="field__hint">
-                  {describeModel(models, selectedHarness) ?? "Plans the job. A read-only agent is recommended."}
-                </span>
-              </label>
-              <label className="field">
-                <span className="field__label">Harness effort</span>
-                <select
-                  className="select"
-                  value={form.harnessEffort}
-                  onChange={(event) => patch({ harnessEffort: event.target.value })}
-                  disabled={harnessEffortDisabled}
-                >
-                  <option value="">Model default</option>
-                  {effortOptions(harnessVariants, form.harnessEffort).map((variant) => (
-                    <option key={variant} value={variant}>
-                      {variant}
-                      {!harnessVariants.includes(variant) ? " (saved)" : ""}
-                    </option>
-                  ))}
-                </select>
-                <span className="field__hint">
-                  {!selectedHarness
-                    ? "Choose a harness model to use effort levels."
-                    : catalogLoading
-                      ? "Loading effort levels…"
-                      : harnessVariants.length === 0
-                        ? form.harnessEffort
-                          ? "This model did not report effort levels. The saved value may fail."
-                          : "This model does not expose effort levels."
-                        : "Reasoning effort for recon and planning."}
-                </span>
-              </label>
-              <label className="field">
-                <span className="field__label">Subagent model</span>
-                <select
-                  className="select"
-                  value={form.subagentModel}
-                  onChange={(event) =>
-                    patch({ subagentModel: event.target.value, subagentEffort: "" })
-                  }
-                >
-                  <option value="">Server default</option>
-                  {selectedSubagent && !subagentKnown ? (
-                    <option value={form.subagentModel}>
-                      {selectedSubagent.providerID} / {selectedSubagent.id} (saved)
-                    </option>
-                  ) : null}
-                  {grouped.map(([provider, list]) => (
-                    <optgroup key={provider} label={provider}>
-                      {list.map((model) => (
-                        <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
-                          {model.name}
-                          {model.free ? " · free" : ""}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
-                <span className="field__hint">
-                  {describeModel(models, selectedSubagent) ?? "Runs the subtasks and the verifier."}
-                </span>
-              </label>
-              <label className="field">
-                <span className="field__label">Subagent effort</span>
-                <select
-                  className="select"
-                  value={form.subagentEffort}
-                  onChange={(event) => patch({ subagentEffort: event.target.value })}
-                  disabled={subagentEffortDisabled}
-                >
-                  <option value="">Model default</option>
-                  {effortOptions(subagentVariants, form.subagentEffort).map((variant) => (
-                    <option key={variant} value={variant}>
-                      {variant}
-                      {!subagentVariants.includes(variant) ? " (saved)" : ""}
-                    </option>
-                  ))}
-                </select>
-                <span className="field__hint">
-                  {!selectedSubagent
-                    ? "Choose a subagent model to use effort levels."
-                    : catalogLoading
-                      ? "Loading effort levels…"
-                      : subagentVariants.length === 0
-                        ? form.subagentEffort
-                          ? "This model did not report effort levels. The saved value may fail."
-                          : "This model does not expose effort levels."
-                        : "Reasoning effort for subtasks and the verifier."}
-                </span>
-              </label>
-              <label className="field">
-                <span className="field__label">Harness agent</span>
+                <span className="field__label">Planner agent</span>
                 <input
                   className="input"
                   value={form.harnessAgent}
@@ -1054,6 +1110,18 @@ export function SettingsSheet({
                 />
                 <span className="field__hint">Build has edit and shell access; permissions still apply.</span>
               </label>
+              <label className="field">
+                <span className="field__label">Verifier agent</span>
+                <input
+                  className="input"
+                  value={form.verifierAgent}
+                  onChange={(event) => patch({ verifierAgent: event.target.value })}
+                  list="agent-options"
+                  placeholder="Same as subagent agent"
+                  spellCheck={false}
+                />
+                <span className="field__hint">Leave empty to use the subagent agent.</span>
+              </label>
             </div>
             <datalist id="agent-options">
               {agents.map((agent) => (
@@ -1062,6 +1130,141 @@ export function SettingsSheet({
                 </option>
               ))}
             </datalist>
+            <div className="switch-list switch-list--spaced">
+              <Switch
+                label="Specialty subagents"
+                description="When on, the planner can assign a specialty agent (investigator, coder, QA, or your own) to each subtask. When off, every subtask uses the default subagent above."
+                checked={form.useSpecialtySubagents}
+                onChange={(value) => patch({ useSpecialtySubagents: value })}
+              />
+            </div>
+            {form.useSpecialtySubagents ? (
+              <div className="agent-profiles">
+                {form.specialtyAgents.map((profile, index) => {
+                  const selectedProfileModel = parseModelKey(profile.model)
+                  const profileVariants = variantsFor(models, selectedProfileModel)
+                  const profileEffortDisabled =
+                    !selectedProfileModel ||
+                    (profileVariants.length === 0 && !profile.effort)
+                  return (
+                    <div className="agent-profile" key={`${profile.id}-${index}`}>
+                      <div className="agent-profile__head">
+                        <label className="field agent-profile__name">
+                          <span className="field__label">Name</span>
+                          <input
+                            className="input"
+                            value={profile.name}
+                            onChange={(event) =>
+                              patchSpecialty(index, { name: event.target.value })
+                            }
+                            placeholder="e.g. Investigator"
+                            spellCheck={false}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          className="agent-profile__remove"
+                          onClick={() =>
+                            patch({
+                              specialtyAgents: form.specialtyAgents.filter(
+                                (_, i) => i !== index,
+                              ),
+                            })
+                          }
+                          aria-label={`Remove ${profile.name.trim() || "specialty agent"}`}
+                          title="Remove specialty agent"
+                        >
+                          <Icon name="trash" size={15} />
+                        </button>
+                      </div>
+                      <span className="mono-note agent-profile__id">
+                        Planner id: {profile.id}
+                      </span>
+                      <label className="field">
+                        <span className="field__label">Role</span>
+                        <textarea
+                          className="textarea agent-profile__role"
+                          rows={3}
+                          value={profile.role}
+                          onChange={(event) =>
+                            patchSpecialty(index, { role: event.target.value })
+                          }
+                          placeholder="Describe verbosely what this agent is for, when the planner should assign it, and what it must not do…"
+                        />
+                      </label>
+                      <div className="grid grid--2 agent-profile__grid">
+                        <ModelField
+                          label="Model"
+                          value={profile.model}
+                          onChange={(value) =>
+                            patchSpecialty(index, { model: value, effort: "" })
+                          }
+                          grouped={grouped}
+                          models={models}
+                          selected={selectedProfileModel}
+                          emptyLabel="Inherit subagent model"
+                          hint="Uses the subagent model when empty."
+                        />
+                        <EffortField
+                          label="Effort"
+                          value={profile.effort}
+                          onChange={(value) =>
+                            patchSpecialty(index, { effort: value })
+                          }
+                          variants={profileVariants}
+                          disabled={profileEffortDisabled}
+                          hint={
+                            !selectedProfileModel
+                              ? "Inherits the subagent effort"
+                              : effortHint(
+                                  selectedProfileModel,
+                                  profileVariants,
+                                  profile.effort,
+                                  "Inherits the subagent effort",
+                                  "Reasoning effort for this specialty agent.",
+                                )
+                          }
+                        />
+                        <label className="field">
+                          <span className="field__label">Agent</span>
+                          <input
+                            className="input"
+                            value={profile.agent}
+                            onChange={(event) =>
+                              patchSpecialty(index, { agent: event.target.value })
+                            }
+                            list="agent-options"
+                            placeholder={
+                              profile.readOnly
+                                ? "Inherit planner agent (read-only)"
+                                : "Inherit subagent agent"
+                            }
+                            spellCheck={false}
+                          />
+                        </label>
+                        <Switch
+                          label="Read-only (cannot edit files)"
+                          checked={profile.readOnly}
+                          onChange={(value) =>
+                            patchSpecialty(index, { readOnly: value })
+                          }
+                        />
+                      </div>
+                    </div>
+                  )
+                })}
+                <div className="agent-profile__add">
+                  <button
+                    type="button"
+                    className="button button--ghost button--small"
+                    onClick={addSpecialtyAgent}
+                  >
+                    <Icon name="plus" size={13} />
+                    Add specialty agent
+                  </button>
+                </div>
+              </div>
+            ) : null}
             {agents.length === 0 && !catalogError ? (
               <p className="section-note">
                 No agents were returned for this project. Relay falls back to the server default if a
@@ -1336,6 +1539,104 @@ export function SettingsSheet({
         onConfirm={() => void confirmCleanupAttachments()}
       />
     </>
+  )
+}
+
+interface ModelFieldProps {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  grouped: [string, ServerModel[]][]
+  models: ServerModel[]
+  selected: ModelChoice | null
+  emptyLabel?: string
+  hint?: string
+  disabled?: boolean
+}
+
+function ModelField({
+  label,
+  value,
+  onChange,
+  grouped,
+  models,
+  selected,
+  emptyLabel = "Server default",
+  hint,
+  disabled,
+}: ModelFieldProps) {
+  const known = models.some(
+    (model) => model.providerID === selected?.providerID && model.id === selected?.id,
+  )
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <select
+        className="select"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+      >
+        <option value="">{emptyLabel}</option>
+        {selected && !known ? (
+          <option value={value}>
+            {selected.providerID} / {selected.id} (saved)
+          </option>
+        ) : null}
+        {grouped.map(([provider, list]) => (
+          <optgroup key={provider} label={provider}>
+            {list.map((model) => (
+              <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
+                {model.name}
+                {model.free ? " · free" : ""}
+              </option>
+            ))}
+          </optgroup>
+        ))}
+      </select>
+      <span className="field__hint">{describeModel(models, selected) ?? hint}</span>
+    </label>
+  )
+}
+
+interface EffortFieldProps {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  variants: string[]
+  disabled?: boolean
+  hint?: string
+  emptyLabel?: string
+}
+
+function EffortField({
+  label,
+  value,
+  onChange,
+  variants,
+  disabled,
+  hint,
+  emptyLabel = "Model default",
+}: EffortFieldProps) {
+  return (
+    <label className="field">
+      <span className="field__label">{label}</span>
+      <select
+        className="select"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        disabled={disabled}
+      >
+        <option value="">{emptyLabel}</option>
+        {effortOptions(variants, value).map((variant) => (
+          <option key={variant} value={variant}>
+            {variant}
+            {!variants.includes(variant) ? " (saved)" : ""}
+          </option>
+        ))}
+      </select>
+      <span className="field__hint">{hint}</span>
+    </label>
   )
 }
 

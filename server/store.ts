@@ -22,6 +22,7 @@ import type {
   TelegramResumeState,
   TelegramStatus,
 } from "../shared/types"
+import { defaultSpecialtyAgents, normalizeAgentID, normalizeSpecialtyAgents } from "../shared/agents"
 import { normalizeEffort } from "../shared/effort"
 import {
   normalizeSessionUsage,
@@ -132,6 +133,11 @@ export const DEFAULT_SETTINGS: Settings = {
   subagentEffort: null,
   harnessAgent: "plan",
   subagentAgent: "build",
+  verifierModel: null,
+  verifierEffort: null,
+  verifierAgent: "",
+  useSpecialtySubagents: false,
+  specialtyAgents: defaultSpecialtyAgents(),
   autoApprove: true,
   autoRun: true,
   allowQuestions: false,
@@ -358,6 +364,10 @@ function normalizeSettings(raw: Partial<Settings> | undefined): Settings {
     typeof base.subagentEffort === "string" && base.subagentEffort.trim()
       ? base.subagentEffort.trim().slice(0, 40)
       : (base.subagentModel?.variant ?? null)
+  const verifierEffort =
+    typeof base.verifierEffort === "string" && base.verifierEffort.trim()
+      ? base.verifierEffort.trim().slice(0, 40)
+      : (base.verifierModel?.variant ?? null)
   return {
     ...base,
     updateFeedType: base.updateFeedType === "remote" ? "remote" : "local",
@@ -389,6 +399,11 @@ function normalizeSettings(raw: Partial<Settings> | undefined): Settings {
     subagentModel: base.subagentModel ?? null,
     harnessEffort: base.harnessModel ? harnessEffort : null,
     subagentEffort: base.subagentModel ? subagentEffort : null,
+    verifierModel: base.verifierModel ?? null,
+    verifierEffort: base.verifierModel ? verifierEffort : null,
+    verifierAgent: String(base.verifierAgent ?? ""),
+    useSpecialtySubagents: base.useSpecialtySubagents === true,
+    specialtyAgents: normalizeSpecialtyAgents(base.specialtyAgents),
     telegramToken: base.telegramToken ? String(base.telegramToken).trim() || null : null,
     telegramChatIDs: Array.isArray(base.telegramChatIDs)
       ? [
@@ -458,6 +473,14 @@ function recoverTasks(tasks: Task[]): {
     }
     for (const subtask of task.subtasks ?? []) {
       subtask.tokens = normalizeTokenUsage(subtask.tokens)
+      const agentId = normalizeAgentID(subtask.agentId)
+      if (agentId) subtask.agentId = agentId
+      else delete subtask.agentId
+    }
+    for (const subtask of task.plan?.subtasks ?? []) {
+      const agentId = normalizeAgentID(subtask.agentId)
+      if (agentId) subtask.agentId = agentId
+      else delete subtask.agentId
     }
     for (const followUp of task.followUps) {
       followUp.attachments = normalizeAttachments(followUp.attachments)

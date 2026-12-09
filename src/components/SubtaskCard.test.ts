@@ -24,13 +24,14 @@ const quickShot: Subtask = {
 
 const openAttribute = /\sopen(?:="")?(?=[\s>])/
 
-function render(defaultReportOpen?: boolean): string {
+function render(defaultReportOpen?: boolean, agentLabel?: string | null): string {
   return renderToStaticMarkup(
     createElement(SubtaskCard, {
       subtask: quickShot,
       now: 2000,
       onTranscript: () => {},
       ...(defaultReportOpen === undefined ? {} : { defaultReportOpen }),
+      ...(agentLabel === undefined ? {} : { agentLabel }),
     }),
   )
 }
@@ -56,4 +57,22 @@ test("report stays collapsed without defaultReportOpen", () => {
 test("report stays collapsed when defaultReportOpen is false", () => {
   const tag = reportTag(render(false))
   assert.doesNotMatch(tag, openAttribute, "defaultReportOpen={false} must not open the report")
+})
+
+test("agent chip appears when agentLabel is provided", () => {
+  const html = render(undefined, "Investigator")
+  assert.ok(
+    html.includes("Agent · Investigator"),
+    "the agent chip must show the assigned agent label",
+  )
+  assert.match(html, /class="dep-chip"[^>]*>Agent · Investigator/)
+})
+
+test("agent chip is absent by default", () => {
+  assert.equal(render().includes("Agent ·"), false, "no agent chip without an agentLabel")
+  assert.equal(
+    render(undefined, null).includes("Agent ·"),
+    false,
+    "no agent chip when agentLabel is null",
+  )
 })

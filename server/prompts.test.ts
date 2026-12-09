@@ -12,6 +12,7 @@ import {
   quickFollowUpPrompt,
   quickShotPrompt,
   questionRule,
+  retrySubtaskPrompt,
   subtaskPrompt,
   verifyPrompt,
   type VerificationResult,
@@ -293,4 +294,157 @@ test("promoted follow-up prompt carries the quick-shot Q&A and prior follow-ups"
   assert.match(prompt, /CHANGED: comma-separated paths/)
   assert.match(prompt, /VERIFY: commands or checks run and their result/)
   assert.match(prompt, /OPEN: anything unfinished or risky/)
+})
+
+test("plan prompt lists the available subagents catalog when provided", () => {
+  const project = {
+    path: "C:/repo",
+    brief: "A tiny repo.",
+    scannedAt: 1,
+    reconSessionID: null,
+    scanning: false,
+    error: null,
+  } satisfies ProjectContext
+  const task = { seq: 11, title: "Use agents", brief: "Do it." } as Task
+  const prompt = planPrompt(task, project, 3, "C:/tmp/relay/tsk_11", [
+    {
+      id: "subagent",
+      name: "Subagent (default)",
+      role: "General-purpose coding subagent.",
+      readOnly: false,
+    },
+    {
+      id: "investigator",
+      name: "Investigator",
+      role: "Read-only investigator: search and read code.",
+      readOnly: true,
+    },
+  ])
+  assert.match(prompt, /Available subagents:/)
+  assert.match(
+    prompt,
+    /- investigator: Investigator — Read-only investigator: search and read code\. \(read-only, cannot edit files\)/,
+  )
+  assert.match(
+    prompt,
+    /- subagent: Subagent \(default\) — General-purpose coding subagent\. \(can edit files\)/,
+  )
+  assert.match(prompt, /exactly one listed id/)
+  assert.match(prompt, /Use 'subagent' when unsure or when the catalog has only the default/)
+  assert.match(prompt, /Assign investigator for read-only fact-finding/)
+  assert.match(prompt, /dependent coder subtask when it needs the findings, otherwise in parallel/)
+  assert.match(prompt, /Assign coder for implementation/)
+  assert.match(prompt, /Assign qa for test-only work/)
+  assert.match(prompt, /custom profiles strictly by their role text/)
+  assert.match(
+    prompt,
+    /Only leave subtasks independent \(no dependsOn\) when their owned files are disjoint/,
+  )
+  assert.match(prompt, /"agent": "subagent"/)
+})
+
+test("plan prompt keeps the old text when no catalog is provided", () => {
+  const project = {
+    path: "C:/repo",
+    brief: "A tiny repo.",
+    scannedAt: 1,
+    reconSessionID: null,
+    scanning: false,
+    error: null,
+  } satisfies ProjectContext
+  const task = { seq: 12, title: "Plain plan", brief: "Do it." } as Task
+  const prompt = planPrompt(task, project, 3, "C:/tmp/relay/tsk_12")
+  assert.doesNotMatch(prompt, /Available subagents:/)
+  assert.doesNotMatch(prompt, /"agent": "subagent"/)
+})
+
+test("parsePlan keeps allowed agents and maps unknown or missing agents to null", () => {
+  const plan = parsePlan(
+    planBody([
+      { id: "s1", title: "Investigate", instructions: "Look first", agent: "investigator" },
+      { id: "s2", title: "Mystery", instructions: "Unknown agent", agent: "unknown-agent" },
+      { id: "s3", title: "Plain", instructions: "No agent field" },
+    ]),
+    { ...limits, allowedAgents: ["subagent", "investigator", "coder", "qa"] },
+  )
+  assert.equal(plan.subtasks[0]?.agentId, "investigator")
+  assert.equal(plan.subtasks[1]?.agentId, null)
+  assert.equal(plan.subtasks[2]?.agentId, null)
+})
+
+test("parsePlan accepts the agentId alias and normalizes it", () => {
+  const plan = parsePlan(
+    planBody([
+      { id: "s1", title: "Test", instructions: "Run tests", agentId: "QA" },
+      { id: "s2", title: "Code", instructions: "Implement", agent: "Coder" },
+    ]),
+    { ...limits, allowedAgents: ["subagent", "qa", "coder"] },
+  )
+  assert.equal(plan.subtasks[0]?.agentId, "qa")
+  assert.equal(plan.subtasks[1]?.agentId, "coder")
+  const unrestricted = parsePlan(
+    planBody([{ id: "s1", title: "Custom", instructions: "Do it", agent: "custom-one" }]),
+    limits,
+  )
+  assert.equal(unrestricted.subtasks[0]?.agentId, "custom-one")
+  const fallback = parsePlan("no plan here", limits)
+  assert.equal(fallback.subtasks[0]?.agentId, null)
+})
+
+test("subtask and retry prompts carry the resolved agent profile", () => {
+  const project = {
+    path: "C:/repo",
+    brief: "A tiny repo.",
+    scannedAt: 1,
+    reconSessionID: null,
+    scanning: false,
+    error: null,
+  } satisfies ProjectContext
+  const task = { seq: 13, title: "Investigate first", brief: "Do it." } as Task
+  const plan = {
+    task: "Investigate first",
+    context: "",
+    subtasks: [
+      {
+        id: "s1",
+        title: "Investigate",
+        instructions: "Look around.",
+        acceptance: "Findings reported.",
+        files: ["src/a.ts"],
+        dependsOn: [],
+        agentId: "investigator",
+      },
+    ],
+    verify: null,
+  } satisfies TaskPlan
+  const subtask = {
+    ...plan.subtasks[0],
+    status: "running",
+    sessionID: null,
+    result: null,
+    error: null,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    startedAt: null,
+    finishedAt: null,
+  } as Subtask
+
+  const prompt = subtaskPrompt(task, project, plan, subtask, [], false, "C:/tmp/relay/tsk_13", {
+    id: "investigator",
+    label: "Investigator",
+    role: "Read-only investigator: search and read code.",
+    readOnly: true,
+  })
+  assert.match(prompt, /Agent: Investigator \(investigator\) — Read-only investigator: search and read code\./)
+  assert.match(prompt, /Read-only: report findings only; do not edit files or run mutating commands\./)
+  assert.match(prompt, /\[agent: Investigator \(investigator\)\]/)
+
+  const retry = retrySubtaskPrompt(task, subtask, false, {
+    id: "coder",
+    label: "Coder",
+    role: "Coder: implements the subtask.",
+    readOnly: false,
+  })
+  assert.match(retry, /Agent: Coder \(coder\) — Coder: implements the subtask\./)
+  assert.match(retry, /You may edit files and run commands for this subtask\./)
 })
