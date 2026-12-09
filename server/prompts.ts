@@ -14,6 +14,28 @@ import { formatBytes } from "./attachments"
 
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
+export const PROJECT_BRIEF_MAX_CHARS = 1200
+export const PLAN_CONTEXT_MAX_CHARS = 600
+export const SUBTASK_TITLE_MAX_CHARS = 100
+export const SUBTASK_INSTRUCTIONS_MAX_CHARS = 800
+export const SUBTASK_ACCEPTANCE_MAX_CHARS = 200
+export const PLAN_VERIFY_MAX_CHARS = 240
+export const VERIFY_SUMMARY_MAX_CHARS = 600
+export const ISSUE_MAX_CHARS = 240
+export const UPSTREAM_RESULT_MAX_CHARS = 1600
+export const RESULT_MAX_CHARS = 6000
+const REPORT_MAX_CHARS = 500
+
+export const STE100_STYLE_BLOCK = [
+  "ASD-STE100 style: one fact or one step per sentence.",
+  "Step sentences: 20 words or less. Description sentences: 25 words or less.",
+  "Use active voice. Start step sentences with an imperative verb.",
+  "Repeat the noun. Do not use a pronoun if the noun is not clear.",
+  "Do not use contractions. Do not use -ing verb forms as nouns.",
+  "Use simple verbs only: add, change, check, do, give, make, remove, run, show.",
+  "Obey the character limit for each field.",
+].join("\n")
+
 export function jobText(task: Pick<Task, "title" | "brief">): string {
   return task.brief.trim() ? task.brief : task.title
 }
@@ -28,21 +50,50 @@ function agentPromptLines(agent: SubtaskAgentInfo | undefined): string[] {
   ]
 }
 
+function cappedResultText(item: Pick<Subtask, "result" | "error">): string {
+  const raw = item.result?.trim() || item.error?.trim() || "No result text."
+  return summarize(raw, UPSTREAM_RESULT_MAX_CHARS)
+}
+
+function formatResultBlock(item: Subtask, includeAcceptance = false): string {
+  return [
+    `### ${item.id} — ${item.title}`,
+    ...(includeAcceptance
+      ? [
+          `Acceptance: ${summarize(item.acceptance || "none stated", SUBTASK_ACCEPTANCE_MAX_CHARS)}`,
+        ]
+      : []),
+    `Status: ${item.status}`,
+    cappedResultText(item),
+  ].join("\n")
+}
+
+function reportLines(lead = "When finished, reply with a short report in this shape:"): string[] {
+  return [
+    lead,
+    `Keep the report at ${REPORT_MAX_CHARS} characters or less.`,
+    "Give one short sentence for each line.",
+    "SUMMARY: what you changed",
+    "CHANGED: comma-separated paths",
+    "VERIFY: commands or checks run and their result",
+    "OPEN: anything unfinished or risky, or 'none'",
+  ]
+}
+
 function availableSubagentsLines(catalog: AgentCatalogEntry[]): string[] {
   return [
     "",
     "Available subagents:",
     ...catalog.map(
       (entry) =>
-        `- ${entry.id}: ${entry.name} — ${entry.role} (${entry.readOnly ? "read-only, cannot edit files" : "can edit files"})`,
+        `- ${entry.id}: ${entry.name} — ${entry.role} (${entry.readOnly ? "read-only" : "can edit"})`,
     ),
-    "- Set each subtask's agent to exactly one listed id.",
-    "- Use 'subagent' when unsure or when the catalog has only the default.",
-    "- Assign investigator for read-only fact-finding: before a dependent coder subtask when it needs the findings, otherwise in parallel.",
-    "- Assign coder for implementation.",
-    "- Assign qa only for standalone test work the plan itself needs; Relay appends its own qa pre-verification subtask last (see below).",
-    "- Assign custom profiles strictly by their role text.",
-    "- Only leave subtasks independent (no dependsOn) when their owned files are disjoint; otherwise add a dependency.",
+    "- Set agent to one listed id.",
+    "- Use subagent if unsure.",
+    "- Use investigator for read-only checks.",
+    "- Use coder to implement.",
+    "- Use qa only for test work in this plan.",
+    "- Use custom profiles by role text only.",
   ]
 }
 
@@ -89,13 +140,15 @@ export function reconPrompt(projectPath: string): string {
     HARNESS_SYSTEM_NOTE,
     "",
     `Inspect the repository at ${projectPath}.`,
-    "Build a compact project brief that will be attached verbatim to every coding subagent and planner.",
-    "Read the README, package/build manifests, config, entry points, and enough source to understand the architecture and conventions. Check for tests and the real commands used to run them.",
-    "Do not modify any file and do not run commands that change state.",
-    "Do not ask questions. Record assumptions in the brief instead.",
+    "Do not modify files. Do not run mutating commands.",
+    "Do not ask questions. Record assumptions in the brief.",
+    STE100_STYLE_BLOCK,
     "",
-    "Cover: stack and runtime, architecture and key directories, coding conventions, install/build/test/lint commands, dangerous or surprising areas, and anything a fresh agent must know before editing.",
-    "Keep it under 1800 characters. No marketing language.",
+    "Write a short project brief for later prompts.",
+    "Read the README, manifests, config, entry points, and source files.",
+    "Check tests. Give the real test commands.",
+    "Cover in one line each: stack, main paths, conventions, install/build/test commands, risk areas.",
+    `Keep the brief at ${PROJECT_BRIEF_MAX_CHARS} characters or less. Use no marketing language.`,
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     RECON_START,
@@ -113,57 +166,58 @@ export function planPrompt(
 ): string {
   return [
     HARNESS_SYSTEM_NOTE,
+    STE100_STYLE_BLOCK,
     "",
     `Repository: ${workspacePath}`,
-    "This job runs in an isolated git worktree. Relay commits the worktree, verifies it, then merges the branch into the project's checked-out base branch when the job succeeds; failed work stays on the branch for review. Relay does not push; do not plan a base-branch push or a pull request for publication. If the brief requires remote publication or CI, record it as an OPEN blocker.",
+    "This job runs in an isolated git worktree.",
+    "Relay commits the worktree after verification.",
+    "Relay merges the branch into the base branch on success.",
+    "Failed work stays on the branch for review.",
+    "Relay does not push. Do not plan a push or a pull request.",
+    "If the brief requires remote publication or CI, record an OPEN blocker.",
     "",
-    "Cached project brief:",
-    project.brief,
+    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
+    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
     "",
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
     jobText(task),
     "",
     ...attachmentLines(task.attachments),
-    "Turn this job into an executable plan for fresh coding subagents.",
-    "You may read and search the repository to ground the plan. Do not edit files and do not try to complete the job yourself.",
+    "Turn this job into a plan for fresh coding subagents.",
+    "Read and search the repository. Do not edit files. Do not complete the job.",
     "",
-    `Rules:`,
-    `- Return between 1 and ${maxSubtasks} subtasks. Fewer, larger subtasks are better than artificial slicing.`,
-    "- Each subtask runs in its own fresh session against this job's isolated worktree.",
-    "- Subtasks without a dependency may run in parallel. Use dependsOn only for real ordering needs.",
-    "- Never schedule two parallel subtasks that must edit the same files.",
-    "- Give each subtask concrete instructions, the files it owns, and an objective acceptance check.",
-    "- Include investigation, implementation, tests, and cleanup where they are genuinely needed.",
-    "- Implementation subtasks must add or update tests for the behavior they change when the repository has a test harness; do not leave testing to a later subtask.",
-    "- When verification is on, Relay appends a pre-verification subtask (id preverify, qa agent) after your subtasks, depending on all of them. Do not plan a final QA, review, or pre-verification subtask yourself; Relay replaces it with its canonical one. The pre-verifier independently runs the relevant checks, adds or updates tests where applicable, and must return a structured pass before the final verifier runs.",
-    "- A final verification step is run separately after pre-verification; do not add a pure review subtask unless it changes files.",
-    "- Use ids s1, s2, ... and reference them in dependsOn.",
-    "- Do not ask questions. Plan from the brief and make assumptions explicit.",
+    "Rules:",
+    `- Return 1 to ${maxSubtasks} subtasks. Prefer fewer, larger subtasks.`,
+    "- Each subtask runs in a fresh session in this worktree.",
+    "- Run subtasks without a dependency in parallel. Use dependsOn only for real order.",
+    "- Keep parallel subtasks on disjoint files. Do not edit the same files in parallel.",
+    "- Give each subtask clear instructions, owned files, and an objective acceptance check.",
+    "- Add investigation, implementation, tests, and cleanup only when needed.",
+    "- Implementation subtasks must add or update tests for changed behavior if the repository has tests. Do not defer tests.",
+    "- Relay adds preverify after your subtasks; do not plan a QA or review subtask.",
+    "- Use ids s1, s2, ... in dependsOn.",
+    "- Do not ask questions. Plan from the brief. State assumptions.",
     ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     PLAN_START,
-    JSON.stringify(
-      {
-        task: "restated goal",
-        context: "the repo-specific context every subagent needs",
-        subtasks: [
-          {
-            id: "s1",
-            title: "short imperative title",
-            instructions: "exactly what to do, including constraints and pitfalls",
-            files: ["relative/path"],
-            acceptance: "how to prove this is done",
-            dependsOn: [],
-            ...(catalog ? { agent: "subagent" } : {}),
-          },
-        ],
-        verify: "what the verifier should check, or null",
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({
+      task: "restated goal",
+      context: `repo context every subagent needs (${PLAN_CONTEXT_MAX_CHARS} chars max)`,
+      subtasks: [
+        {
+          id: "s1",
+          title: `short imperative title (${SUBTASK_TITLE_MAX_CHARS} chars max)`,
+          instructions: `what to do, with constraints (${SUBTASK_INSTRUCTIONS_MAX_CHARS} chars max)`,
+          files: ["relative/path"],
+          acceptance: `how to prove done (${SUBTASK_ACCEPTANCE_MAX_CHARS} chars max)`,
+          dependsOn: [],
+          ...(catalog ? { agent: "subagent" } : {}),
+        },
+      ],
+      verify: `what the verifier checks (${PLAN_VERIFY_MAX_CHARS} chars max), or null`,
+    }),
     PLAN_END,
   ].join("\n")
 }
@@ -195,28 +249,27 @@ export function subtaskPrompt(
 
   const upstreamText =
     upstream.length === 0
-      ? "None. You are starting from the current working tree."
-      : upstream
-          .map(
-            (item) =>
-              `### ${item.id} — ${item.title}\nStatus: ${item.status}\n${item.result?.trim() || item.error?.trim() || "No result text."}`,
-          )
-          .join("\n\n")
+      ? "None. Start from the current working tree."
+      : upstream.map((item) => formatResultBlock(item)).join("\n\n")
 
   return [
     `You are subagent ${subtask.id} for JOB #${task.seq}: ${task.title}.`,
+    STE100_STYLE_BLOCK,
     `Repository: ${workspacePath}`,
-    "This is the job's isolated git worktree. Relay commits it and, when the job succeeds, merges the branch into the base branch without pushing it.",
+    "This is the job's isolated git worktree.",
+    "Relay commits the worktree after this subtask.",
+    "Relay merges the branch into the base branch on success.",
+    "Relay does not push the branch.",
     "",
     "Overall job brief:",
     jobText(task),
     "",
     ...attachmentLines(task.attachments),
-    "Cached project brief:",
-    project.brief,
+    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
+    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
     "",
-    "Plan context:",
-    plan.context || "No extra context provided.",
+    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
+    summarize(plan.context || "No extra context provided.", PLAN_CONTEXT_MAX_CHARS),
     "",
     "Plan:",
     planLines.join("\n"),
@@ -233,17 +286,13 @@ export function subtaskPrompt(
     upstreamText,
     "",
     "Operating rules:",
-    "- Work directly in this job's worktree. Other jobs have their own worktrees and must not be touched.",
-    "- Touch only what your subtask needs. Do not reset, clean, checkout, or revert other work.",
+    "- Work directly in this job's worktree. Do not touch other worktrees.",
+    "- Touch only files for this subtask. Do not reset other changes. Do not clean other changes. Do not revert other changes.",
     "- Do not create worktrees, switch branches, run destructive commands, rewrite git history, or push.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before finishing.",
+    "- Run the most relevant checks before you finish.",
     "",
-    "When finished, reply with a short report in this shape:",
-    "SUMMARY: what you changed",
-    "CHANGED: comma-separated paths",
-    "VERIFY: commands or checks run and their result",
-    "OPEN: anything unfinished or risky, or 'none'",
+    ...reportLines(),
   ].join("\n")
 }
 
@@ -255,10 +304,13 @@ export function retrySubtaskPrompt(
 ): string {
   return [
     `This is a retry of subtask ${subtask.id} — ${subtask.title} for JOB #${task.seq}: ${task.title}.`,
-    "Your previous attempt at this subtask did not complete:",
-    subtask.error?.trim() || "No error was recorded.",
+    STE100_STYLE_BLOCK,
+    "Your last attempt did not complete:",
+    summarize(subtask.error?.trim() || "No error was recorded.", UPSTREAM_RESULT_MAX_CHARS),
     "",
-    "You still have this session's full history. Pick up where you left off: fix whatever went wrong and finish the subtask. Do not redo work that is already complete and do not revert other agents' changes.",
+    "You still have this session's full history.",
+    "Continue from the current work. Fix the error. Finish the subtask.",
+    "Do not redo complete work. Do not revert changes from other agents.",
     "",
     "Overall job brief:",
     jobText(task),
@@ -273,13 +325,9 @@ export function retrySubtaskPrompt(
     "",
     "Do not create worktrees, switch branches, rewrite git history, or push.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before finishing.",
+    "- Run the most relevant checks before you finish.",
     "",
-    "When finished, reply with a short report in this shape:",
-    "SUMMARY: what you changed",
-    "CHANGED: comma-separated paths",
-    "VERIFY: commands or checks run and their result",
-    "OPEN: anything unfinished or risky, or 'none'",
+    ...reportLines(),
   ].join("\n")
 }
 
@@ -290,8 +338,11 @@ export function quickShotPrompt(
   return [
     `You are answering a direct question for JOB #${task.seq}: ${task.title}.`,
     ...(workspacePath ? [`Repository: ${workspacePath}`] : []),
-    "Answer directly and concisely, in a single response. You may read files in the repository to ground your answer, but do not edit files, run commands, or change anything.",
-    "Do not ask questions. Do not produce a work report; just give the answer.",
+    STE100_STYLE_BLOCK,
+    "Give a direct answer in one response.",
+    "Read files in the repository if the answer needs facts.",
+    "Do not edit files. Do not run commands. Do not change anything.",
+    "Do not ask questions. Give the answer only. Do not give a work report.",
     "",
     ...attachmentLines(task.attachments),
     "Question:",
@@ -304,8 +355,12 @@ export function quickFollowUpPrompt(
   attachments?: TaskAttachment[],
 ): string {
   return [
-    "This is a quick follow-up. Answer directly and concisely in a single response, using this session's existing context when it helps.",
-    "Do not edit files or run shell commands. Do not ask questions. Do not produce a work report; just give the answer.",
+    "This is a quick follow-up.",
+    STE100_STYLE_BLOCK,
+    "Give a direct answer in one response.",
+    "Use the context of this session if the context helps.",
+    "Do not edit files. Do not run shell commands. Do not ask questions.",
+    "Give the answer only. Do not give a work report.",
     "",
     ...attachmentLines(attachments),
     text,
@@ -321,22 +376,24 @@ export function followUpPrompt(
 ): string {
   return [
     `This is a follow-up on JOB #${task.seq}: ${task.title}, subtask ${subtask.id} — ${subtask.title}.`,
-    "The job has finished. The user reviewed the result and wants this change:",
+    STE100_STYLE_BLOCK,
+    "The job is finished. The user checked the result.",
+    "The user asks for this change:",
     "",
     ...attachmentLines(attachments),
     text,
     "",
     "You still have this session's full history and this job's worktree.",
-    "Apply the change directly. Do not redo work that is already complete and do not revert other agents' changes.",
-    "Do not create worktrees, switch branches, rewrite git history, or push. Relay commits the worktree after the follow-up and merges the branch into the base branch when the follow-up succeeds; pushing is a manual action in the app.",
+    "Apply the change now. Do not redo complete work.",
+    "Do not revert changes from other agents.",
+    "Do not create worktrees. Do not switch branches. Do not rewrite git history. Do not push.",
+    "Relay commits the worktree after the follow-up.",
+    "Relay merges the branch into the base branch when the follow-up succeeds.",
+    "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before finishing.",
+    "- Run the most relevant checks before you finish.",
     "",
-    "When finished, reply with the same short report shape used before:",
-    "SUMMARY: what you changed",
-    "CHANGED: comma-separated paths",
-    "VERIFY: commands or checks run and their result",
-    "OPEN: anything unfinished or risky, or 'none'",
+    ...reportLines("When finished, reply with the same short report shape:"),
   ].join("\n")
 }
 
@@ -350,6 +407,7 @@ export function promotedFollowUpPrompt(
 ): string {
   return [
     `This is a follow-up on JOB #${task.seq}: ${task.title}, subtask ${subtask.id} — ${subtask.title}.`,
+    STE100_STYLE_BLOCK,
     "This job was promoted from a read-only quick shot to a full worktree follow-up.",
     "This is a fresh session continuing a read-only quick-shot conversation whose Q&A is included below because the original session cannot edit files.",
     "",
@@ -357,15 +415,15 @@ export function promotedFollowUpPrompt(
     jobText(task),
     "",
     "Quick-shot answer:",
-    subtask.result?.trim() ? summarize(subtask.result, 4000) : "No answer was recorded.",
+    subtask.result?.trim() ? summarize(subtask.result, UPSTREAM_RESULT_MAX_CHARS) : "No answer was recorded.",
     ...(priorFollowUps.length > 0
       ? [
           "",
           "Prior follow-up(s) on this job:",
           ...priorFollowUps.flatMap((item, index) => [
-            `Follow-up ${index + 1}: ${summarize(item.text, 4000)}`,
+            `Follow-up ${index + 1}: ${summarize(item.text, UPSTREAM_RESULT_MAX_CHARS)}`,
             item.result?.trim()
-              ? `Result: ${summarize(item.result, 4000)}`
+              ? `Result: ${summarize(item.result, UPSTREAM_RESULT_MAX_CHARS)}`
               : "Result: no result recorded.",
           ]),
         ]
@@ -377,18 +435,16 @@ export function promotedFollowUpPrompt(
     text,
     "",
     "Operating rules:",
-    "- Work in this worktree. Other jobs have their own worktrees and must not be touched.",
-    "- Touch only what your subtask needs. Do not reset, clean, checkout, or revert other work.",
+    "- Work in this worktree. Do not touch other worktrees.",
+    "- Touch only files for this subtask. Do not reset other changes. Do not clean other changes. Do not revert other changes.",
     "- Do not create worktrees, switch branches, rewrite git history, or push.",
-    "Relay commits the worktree after the follow-up and merges the branch into the base branch when the follow-up succeeds; pushing is a manual action in the app.",
+    "Relay commits the worktree after the follow-up.",
+    "Relay merges the branch into the base branch when the follow-up succeeds.",
+    "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before finishing.",
+    "- Run the most relevant checks before you finish.",
     "",
-    "When finished, reply with the same short report shape used before:",
-    "SUMMARY: what you changed",
-    "CHANGED: comma-separated paths",
-    "VERIFY: commands or checks run and their result",
-    "OPEN: anything unfinished or risky, or 'none'",
+    ...reportLines("When finished, reply with the same short report shape:"),
   ].join("\n")
 }
 
@@ -401,24 +457,25 @@ export function preverifyPrompt(
   workspacePath = project.path,
   previousError?: string,
 ): string {
-  const results = subtasks
-    .map(
-      (item) =>
-        `### ${item.id} — ${item.title}\nAcceptance: ${item.acceptance || "none stated"}\nStatus: ${item.status}\n${item.result?.trim() || item.error?.trim() || "No result text."}`,
-    )
-    .join("\n\n")
+  const results = subtasks.map((item) => formatResultBlock(item, true)).join("\n\n")
 
   return [
     `You are subagent ${PREVERIFY_SUBTASK_ID} for JOB #${task.seq}: ${task.title}.`,
-    "You are Relay's pre-verification pass. The implementation subtasks have finished; before the final verifier runs, independently prove the result works and close the test gaps.",
+    STE100_STYLE_BLOCK,
+    "You are the pre-verification pass for Relay.",
+    "Implementation subtasks are finished. Prove the result works.",
+    "Close test gaps before the final verifier runs.",
     `Repository: ${workspacePath}`,
-    "This is the job's isolated git worktree. Relay commits it only after pre-verification and the final verifier pass, then merges the branch into the base branch without pushing it.",
+    "This is the job's isolated git worktree.",
+    "Relay commits the worktree only after pre-verification passes.",
+    "Relay commits the worktree only after the final verifier passes.",
+    "Relay merges the branch into the base branch without pushing it.",
     "",
     ...(previousError
       ? [
           "A previous pre-verification attempt did not complete:",
-          previousError,
-          "Pick up from the current working tree; do not redo work that is already complete.",
+          summarize(previousError, UPSTREAM_RESULT_MAX_CHARS),
+          "Continue from the current working tree. Do not redo complete work.",
           "",
         ]
       : []),
@@ -427,37 +484,55 @@ export function preverifyPrompt(
     jobText(task),
     "",
     ...attachmentLines(task.attachments),
-    "Cached project brief:",
-    project.brief,
+    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
+    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
     "",
-    `Plan verification focus: ${plan.verify || "Check the job brief against the actual working tree."}`,
+    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
+    summarize(plan.context || "No extra context provided.", PLAN_CONTEXT_MAX_CHARS),
+    "",
+    `Plan verification focus: ${summarize(plan.verify || "Check the job brief against the actual working tree.", PLAN_VERIFY_MAX_CHARS)}`,
     "",
     "Implementation subagent reports:",
     results || "No implementation subtask reports.",
     "",
     "Do this work, in order:",
-    "1. Inspect the actual changes in this worktree (for example git status and git diff) and check them against the brief and each acceptance criterion above. Do not trust the subagent reports alone.",
-    "2. Run the relevant existing checks yourself: the unit tests covering the changed areas, plus typecheck, lint, build, or e2e/visual checks where this repository defines them. A check you did not run does not count.",
-    "3. If a test case is applicable, implement it: add or update colocated unit tests for new or changed behavior, including edge, error, and regression cases; add e2e or visual coverage only where this repository already has such a harness and the behavior crosses a user or API boundary. Follow the repository's existing test style and fixtures, and register new test files wherever this repository registers tests so they actually run in the suite.",
-    "4. If no test case is applicable, state exactly why in the tests field (for example docs-only change, generated output, or already covered by a named existing test you ran). Vague claims do not count.",
-    "5. Fix only small, clearly in-scope gaps your checks expose, including a bug a new test reveals in the changed code. Do not undo completed work or start unrelated refactors.",
-    "Never weaken, skip, delete, or loosen an existing test or assertion to make it pass, and never claim a check or coverage you did not actually run. If a relevant check fails and you cannot fix it in scope, report pre-verification as failed with the exact failing command and case in issues.",
+    "1. Inspect the real changes in this worktree. Run git status. Run git diff.",
+    "Check each change against the brief. Check each change against each acceptance criterion.",
+    "Do not trust subagent reports alone.",
+    "2. Run the relevant existing checks yourself. Run unit tests for changed areas.",
+    "Run typecheck if the repository defines typecheck. Run lint if the repository defines lint.",
+    "Run build if the repository defines build. Run e2e or visual checks if the repository defines the checks.",
+    "A check counts only if you run the check.",
+    "3. If a test case applies, you must add or update colocated unit tests for new behavior.",
+    "Add tests for edge cases. Add tests for error cases. Add tests for old bugs.",
+    "Add e2e or visual coverage only where this repository already has such a harness.",
+    "Add coverage only for behavior that crosses a user boundary or an API boundary.",
+    "Use the test style of this repository. Use the test fixtures of this repository.",
+    "You must register new test files wherever this repository registers tests.",
+    "New tests must run in the test suite.",
+    "4. If no test case applies, you must state exactly why in the tests field.",
+    "Give a clear reason. Do not give a vague reason.",
+    "Examples: docs-only change, generated output, or coverage from a named existing test that you ran.",
+    "5. Fix only small in-scope gaps. Fix a bug in the changed code if a new test exposes the bug.",
+    "Do not undo complete work. Do not start unrelated refactors.",
+    "Never weaken, skip, delete, or loosen an existing test. Never loosen an existing assertion.",
+    "Never claim a check that you did not run. Never claim coverage that you did not run.",
+    "If a relevant check fails and the fix is in scope, fix the failure.",
+    "If the fix is not in scope, report pre-verification as failed.",
+    "Give the exact failing command and case in issues.",
     "Take enough steps to be confident.",
+    "Return a structured pass only if the checks pass.",
     handoffRule(),
     questionRule(allowQuestions),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     PREVERIFY_START,
-    JSON.stringify(
-      {
-        status: "pass",
-        summary: "one paragraph on what you actually ran and what is true now",
-        tests: "tests added or updated (paths), or none applicable: why",
-        issues: ["remaining issue, or omit"],
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({
+      status: "pass",
+      summary: `short summary (${VERIFY_SUMMARY_MAX_CHARS} chars max)`,
+      tests: "tests added or updated (paths), or none applicable: why",
+      issues: [`short issue (${ISSUE_MAX_CHARS} chars max)`],
+    }),
     PREVERIFY_END,
   ].join("\n")
 }
@@ -470,47 +545,47 @@ export function verifyPrompt(
   allowQuestions = false,
   workspacePath = project.path,
 ): string {
-  const results = subtasks
-    .map(
-      (item) =>
-        `### ${item.id} — ${item.title}\nStatus: ${item.status}\n${item.result?.trim() || item.error?.trim() || "No result text."}`,
-    )
-    .join("\n\n")
+  const results = subtasks.map((item) => formatResultBlock(item)).join("\n\n")
 
   return [
     "You are the fresh verification pass for a completed relay job.",
+    STE100_STYLE_BLOCK,
     `Repository: ${workspacePath}`,
-    "This is the job's isolated git worktree. Relay commits it and merges the branch into the base branch after verification. Relay does not push; pushing is a manual action in the app after the job finishes.",
+    "This is the job's isolated git worktree.",
+    "Relay commits the worktree after verification.",
+    "Relay merges the branch into the base branch after verification.",
+    "Relay does not push. Push is a manual action in the app after the job finishes.",
     "",
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
     jobText(task),
     "",
     ...attachmentLines(task.attachments),
-    "Cached project brief:",
-    project.brief,
+    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
+    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
     "",
-    `Verification focus: ${plan.verify || "Check the job brief against the actual working tree."}`,
+    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
+    summarize(plan.context || "No extra context provided.", PLAN_CONTEXT_MAX_CHARS),
+    "",
+    `Verification focus: ${summarize(plan.verify || "Check the job brief against the actual working tree.", PLAN_VERIFY_MAX_CHARS)}`,
     "",
     "Subagent reports:",
     results,
     "",
-    "Inspect the working tree and run the relevant checks. Fix only small, clearly in-scope gaps you find; do not undo completed work or start unrelated refactors.",
+    "Inspect the working tree. Run the relevant checks.",
+    "Fix only small in-scope gaps that you find.",
+    "Do not undo complete work. Do not start unrelated refactors.",
     "Take enough steps to be confident.",
     handoffRule(),
     questionRule(allowQuestions),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     VERIFY_START,
-    JSON.stringify(
-      {
-        status: "pass",
-        summary: "one paragraph on what is actually true now",
-        issues: ["remaining issue, or omit"],
-      },
-      null,
-      2,
-    ),
+    JSON.stringify({
+      status: "pass",
+      summary: `short summary (${VERIFY_SUMMARY_MAX_CHARS} chars max)`,
+      issues: [`short issue (${ISSUE_MAX_CHARS} chars max)`],
+    }),
     VERIFY_END,
   ].join("\n")
 }
@@ -568,7 +643,7 @@ export function parseReconBrief(raw: string): string | null {
   if (!parsed || typeof parsed !== "object") return null
   const record = parsed as Record<string, unknown>
   const brief = stringValue(record.brief ?? record.project ?? record.summary)
-  return brief || null
+  return brief ? summarize(brief, PROJECT_BRIEF_MAX_CHARS) : null
 }
 
 interface PlanLimits {
@@ -583,9 +658,9 @@ export const PREVERIFY_SUBTASK: PlanSubtask = {
   id: PREVERIFY_SUBTASK_ID,
   title: "Pre-verify and cover with tests",
   instructions:
-    "Independently verify the finished implementation before final verification: inspect the actual changes, run the relevant existing checks yourself, add or update unit tests (and e2e coverage where this repository already has that harness) for changed behavior where applicable, fix only small in-scope gaps the checks expose, and return a structured pre-verification pass.",
+    "Verify the finished implementation before final verification. Inspect the real changes. Run the relevant checks yourself. Add or update tests for changed behavior if a test case applies. Add e2e coverage only where this repository already has an e2e harness. Fix only small in-scope gaps that checks expose. Return a structured pre-verification pass.",
   acceptance:
-    "Relevant checks were actually run and pass; tests were added or updated where applicable or an explicit not-applicable reason is recorded; the structured pre-verification report says pass.",
+    "Checks actually run and pass. Tests added or updated, or a clear reason why no test applies. Structured report says pass.",
   files: [],
   dependsOn: [],
   agentId: "qa",
@@ -613,9 +688,12 @@ export function withPreverifySubtask(plan: TaskPlan): TaskPlan {
 function fallbackSubtask(planId: string, title: string, brief: string): PlanSubtask {
   return {
     id: planId,
-    title: title || "Complete the job",
-    instructions: brief,
-    acceptance: "The job brief is satisfied and the project's checks pass.",
+    title: summarize(title || "Complete the job", SUBTASK_TITLE_MAX_CHARS),
+    instructions: summarize(brief, SUBTASK_INSTRUCTIONS_MAX_CHARS),
+    acceptance: summarize(
+      "The job brief is satisfied and the project's checks pass.",
+      SUBTASK_ACCEPTANCE_MAX_CHARS,
+    ),
     files: [],
     dependsOn: [],
     agentId: null,
@@ -690,11 +768,16 @@ export function parsePlan(raw: string, limits: PlanLimits): TaskPlan {
         : null
     subtasks.push({
       id,
-      title: stringValue(item.title, `Step ${index + 1}`),
-      instructions:
+      title: summarize(stringValue(item.title, `Step ${index + 1}`), SUBTASK_TITLE_MAX_CHARS),
+      instructions: summarize(
         stringValue(item.instructions ?? item.description ?? item.prompt) ||
-        stringValue(item.title, "Complete this step."),
-      acceptance: stringValue(item.acceptance ?? item.done ?? item.criteria),
+          stringValue(item.title, "Complete this step."),
+        SUBTASK_INSTRUCTIONS_MAX_CHARS,
+      ),
+      acceptance: summarize(
+        stringValue(item.acceptance ?? item.done ?? item.criteria),
+        SUBTASK_ACCEPTANCE_MAX_CHARS,
+      ),
       files: stringList(item.files ?? item.paths),
       dependsOn: stringList(item.dependsOn ?? item.depends ?? item.after),
       agentId,
@@ -704,9 +787,14 @@ export function parsePlan(raw: string, limits: PlanLimits): TaskPlan {
   dedupeDependencies(subtasks)
   const plan: TaskPlan = {
     task: stringValue(record.task, limits.title),
-    context: stringValue(record.context ?? record.summary),
+    context: summarize(
+      stringValue(record.context ?? record.summary),
+      PLAN_CONTEXT_MAX_CHARS,
+    ),
     subtasks,
-    verify: stringValue(record.verify) || null,
+    verify: stringValue(record.verify)
+      ? summarize(stringValue(record.verify), PLAN_VERIFY_MAX_CHARS)
+      : null,
   }
   return limits.preVerify ? withPreverifySubtask(plan) : plan
 }
@@ -723,19 +811,23 @@ export function parseVerification(raw: string): VerificationResult {
   if (!parsed || typeof parsed !== "object") {
     return {
       passed: false,
-      summary:
-        raw.trim().slice(0, 1200) || "The verifier finished without a structured report.",
+      summary: summarize(
+        raw.trim() || "The verifier finished without a structured report.",
+        VERIFY_SUMMARY_MAX_CHARS,
+      ),
       issues: ["The verifier did not return a structured pass or fail status."],
     }
   }
   const record = parsed as Record<string, unknown>
   const status = stringValue(record.status).toLowerCase()
-  const issues = stringList(record.issues)
+  const issues = stringList(record.issues).map((issue) => summarize(issue, ISSUE_MAX_CHARS))
   return {
     passed: status !== "fail" && status !== "failed" && status !== "blocked",
-    summary:
+    summary: summarize(
       stringValue(record.summary ?? record.result ?? record.report) ||
-      (status === "pass" ? "Verification passed." : "Verification finished."),
+        (status === "pass" ? "Verification passed." : "Verification finished."),
+      VERIFY_SUMMARY_MAX_CHARS,
+    ),
     issues,
   }
 }
@@ -750,15 +842,17 @@ export function parsePreverify(raw: string): PreverifyResult {
   if (!parsed || typeof parsed !== "object") {
     return {
       passed: false,
-      summary:
-        raw.trim().slice(0, 1200) || "The pre-verifier finished without a structured report.",
+      summary: summarize(
+        raw.trim() || "The pre-verifier finished without a structured report.",
+        VERIFY_SUMMARY_MAX_CHARS,
+      ),
       issues: ["The pre-verifier did not return a structured pass or fail status."],
       tests: "",
     }
   }
   const record = parsed as Record<string, unknown>
   const status = stringValue(record.status).toLowerCase()
-  const issues = stringList(record.issues)
+  const issues = stringList(record.issues).map((issue) => summarize(issue, ISSUE_MAX_CHARS))
   const tests = stringValue(record.tests ?? record.coverage)
   const passed = status === "pass"
   const missingTests = passed && !tests
@@ -769,9 +863,11 @@ export function parsePreverify(raw: string): PreverifyResult {
   }
   return {
     passed: passed && !missingTests,
-    summary:
+    summary: summarize(
       stringValue(record.summary ?? record.result ?? record.report) ||
-      (status === "pass" ? "Pre-verification passed." : "Pre-verification finished."),
+        (status === "pass" ? "Pre-verification passed." : "Pre-verification finished."),
+      VERIFY_SUMMARY_MAX_CHARS,
+    ),
     issues,
     tests,
   }
