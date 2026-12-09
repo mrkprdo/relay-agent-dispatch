@@ -3,6 +3,7 @@ import type {
   PendingPermission,
   Task,
   TaskStatus,
+  TelegramChatSession,
   TelegramResumeAction,
   TelegramResumeState,
   TelegramStatus,
@@ -14,6 +15,7 @@ import { addLog, Store } from "./store"
 import { isTelegramToken } from "../shared/telegram"
 import {
   escapeHtml,
+  formatChatSnapshot,
   formatHelp,
   formatInquiry,
   formatInquiryLine,
@@ -25,6 +27,7 @@ import {
   formatProjects,
   formatStatus,
   isTerminal,
+  parseChatAction,
   parseCommand,
   parseInquiryAnswer,
   parseNewJobArgs,
@@ -203,6 +206,7 @@ class TelegramApi {
         { command: "deny", description: "Reject a permission" },
         { command: "rescan", description: "Rescan the project" },
         { command: "notify", description: "Toggle job notifications" },
+        { command: "chat", description: "Start a fresh chat conversation" },
         { command: "id", description: "Show this chat id" },
         { command: "help", description: "Command reference" },
       ],
@@ -229,6 +233,7 @@ export class TelegramBot {
   private inquiryByCode = new Map<string, PendingInquiry>()
   private inquiryCounter = 0
   private inquiryMessages = new Map<string, string>()
+  private chatSessions = new Map<string, TelegramChatSession>()
   private lastError: string | null = null
 
   constructor(
@@ -261,6 +266,14 @@ export class TelegramBot {
         ],
       ),
     )
+    this.chatSessions = new Map(
+      (resume?.chats ?? []).map(
+        (entry): [string, TelegramChatSession] => [
+          entry.chatID,
+          { chatID: entry.chatID, sessionID: entry.sessionID, projectPath: entry.projectPath },
+        ],
+      ),
+    )
   }
 
   private persistResume(): void {
@@ -273,7 +286,13 @@ export class TelegramBot {
         ...(action.taskID !== undefined ? { taskID: action.taskID ?? null } : {}),
       }),
     )
+    const chats: TelegramChatSession[] = [...this.chatSessions.values()].map((session) => ({
+      chatID: session.chatID,
+      sessionID: session.sessionID,
+      projectPath: session.projectPath,
+    }))
     const current = this.store.state.telegramResume
+    const currentChats = current.chats ?? []
     if (
       current.offset === this.offset &&
       current.actionCounter === this.actionCounter &&
@@ -288,6 +307,16 @@ export class TelegramBot {
           (entry.sessionID ?? null) === (next.sessionID ?? null) &&
           (entry.taskID ?? null) === (next.taskID ?? null)
         )
+      }) &&
+      currentChats.length === chats.length &&
+      currentChats.every((entry, index) => {
+        const next = chats[index]
+        return (
+          next !== undefined &&
+          entry.chatID === next.chatID &&
+          entry.sessionID === next.sessionID &&
+          entry.projectPath === next.projectPath
+        )
       })
     ) {
       return
@@ -296,6 +325,7 @@ export class TelegramBot {
       offset: this.offset,
       actionCounter: this.actionCounter,
       actions,
+      chats,
     }
     this.store.update((state) => {
       state.telegramResume = next
@@ -628,7 +658,7 @@ export class TelegramBot {
       return
     }
     if (message.chat.type === "private") {
-      await this.send(chatID, "Use /new to queue a job, or /help for commands.")
+      await this.handleChatMessage(chatID, message.text)
     }
   }
 
@@ -643,6 +673,50 @@ export class TelegramBot {
   private async dispatch(chatID: string, parsed: ParsedCommand): Promise<void> {
     try {
       await this.runCommand(chatID, parsed)
+    } catch (error) {
+      await this.send(chatID, `⚠️ ${escapeHtml(truncate(formatError(error), 1_000))}`)
+    }
+  }
+
+  private async handleChatMessage(chatID: string, text: string): Promise<void> {
+    try {
+      const snapshot = formatChatSnapshot(this.store.toPublic())
+      const projectPath = this.store.settings.projectPath
+      const stored = this.chatSessions.get(chatID)
+      const sessionID =
+        stored && stored.projectPath === projectPath ? stored.sessionID : null
+      const turn = await this.engines
+        .requireActive()
+        .telegramChatTurn({ sessionID, chatID, text, snapshot })
+      this.chatSessions.set(chatID, {
+        chatID,
+        sessionID: turn.sessionID,
+        projectPath,
+      })
+      this.persistResume()
+      const { action, reply } = parseChatAction(turn.text)
+      if (action) {
+        if (action.type === "job") {
+          await this.createJob(
+            chatID,
+            `${action.startNow ? "now " : "queue "}${action.title}${
+              action.brief !== action.title ? `\n${action.brief}` : ""
+            }`,
+          )
+          this.persistResume()
+        } else if (action.type === "cancel") {
+          await this.confirmCancel(chatID, String(action.seq))
+        } else if (action.type === "retry") {
+          await this.confirmRetry(chatID, String(action.seq))
+        } else if (action.type === "delete") {
+          await this.confirmDelete(chatID, String(action.seq))
+        } else if (action.type === "followup") {
+          await this.followUp(chatID, `${action.seq} ${action.text}`)
+        }
+      }
+      if (reply) {
+        await this.send(chatID, escapeHtml(reply))
+      }
     } catch (error) {
       await this.send(chatID, `⚠️ ${escapeHtml(truncate(formatError(error), 1_000))}`)
     }
@@ -740,6 +814,19 @@ export class TelegramBot {
     }
     if (command === "notify") {
       await this.setNotify(chatID, args)
+      return
+    }
+    if (command === "chat") {
+      if (args.trim().toLowerCase() !== "reset") {
+        await this.send(chatID, "Usage: /chat reset — start a fresh chat conversation.")
+        return
+      }
+      this.chatSessions.delete(chatID)
+      this.persistResume()
+      await this.send(
+        chatID,
+        "Chat reset. The next plain message starts a fresh conversation.",
+      )
       return
     }
     await this.send(chatID, "Unknown command. /help has the list.")

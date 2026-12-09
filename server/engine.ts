@@ -96,6 +96,7 @@ import {
   retrySubtaskPrompt,
   summarize,
   subtaskPrompt,
+  telegramChatPrompt,
   verifyPrompt,
   withPreverifySubtask,
   type VerificationResult,
@@ -1210,6 +1211,69 @@ export class Engine {
         this.clearInquiriesForSession(subtask.sessionID)
       }
       this.touch()
+    }
+  }
+
+  async telegramChatTurn(options: {
+    sessionID?: string | null
+    chatID: string | number
+    text: string
+    snapshot: string
+  }): Promise<{ sessionID: string; text: string }> {
+    const settings = this.store.settings
+    const projectPath = await assertDirectory(this.record.path)
+
+    const health = await this.runtime.health()
+    this.store.update((state) => {
+      state.connection = {
+        ok: health.ok,
+        url: health.url,
+        version: health.version,
+        source: health.source,
+        error: health.error,
+        checkedAt: Date.now(),
+      }
+    })
+    if (!health.ok) throw new Error(health.error ?? "OpenCode service is not reachable")
+
+    const profile = resolveSubagentAgent(settings, null, {})
+    const prompt = telegramChatPrompt(options.text, options.snapshot, projectPath)
+
+    const openSession = async (): Promise<string> => {
+      const session = await this.runtime.createSession({
+        title: `Telegram chat · ${options.chatID}`.slice(0, 120),
+        directory: projectPath,
+        model: withEffort(profile.model, profile.effort),
+        agent: profile.agent,
+        autoApprove: settings.autoApprove,
+        readOnly: true,
+      })
+      return session.id
+    }
+
+    const attempt = async (sessionID: string): Promise<string> => {
+      const run = await this.runtime.runPrompt({
+        sessionID,
+        text: prompt,
+        onPermissions: (requests) => this.handlePermissions(null, requests),
+      })
+      if (run.outcome !== "succeeded") throw new Error(run.error ?? run.outcome)
+      return run.lastText || run.text
+    }
+
+    const passedID = options.sessionID || null
+    if (!passedID) {
+      const sessionID = await openSession()
+      const text = await attempt(sessionID)
+      return { sessionID, text }
+    }
+    try {
+      const text = await attempt(passedID)
+      return { sessionID: passedID, text }
+    } catch {
+      const sessionID = await openSession()
+      const text = await attempt(sessionID)
+      return { sessionID, text }
     }
   }
 

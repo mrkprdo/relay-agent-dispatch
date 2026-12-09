@@ -27,12 +27,14 @@ import {
   SUBTASK_INSTRUCTIONS_MAX_CHARS,
   SUBTASK_TITLE_MAX_CHARS,
   subtaskPrompt,
+  telegramChatPrompt,
   UPSTREAM_RESULT_MAX_CHARS,
   VERIFY_SUMMARY_MAX_CHARS,
   verifyPrompt,
   withPreverifySubtask,
   type VerificationResult,
 } from "./prompts"
+import { CHAT_ACTION_END, CHAT_ACTION_START } from "./telegram-format"
 
 const limits = { maxSubtasks: 3, title: "Example job", brief: "Do the thing." }
 
@@ -227,6 +229,47 @@ test("quick follow-up prompt is answer-only and keeps the user's text", () => {
   assert.match(prompt, /And why does the cookie expire\?/)
   assert.match(prompt, /Do not edit files/)
   assert.doesNotMatch(prompt, /SUMMARY:/)
+})
+
+test("telegram chat prompt is read-only prose with snapshot, user text, and one action schema", () => {
+  const snapshot = "Relay snapshot\nProject: repo (C:/repo)\nRunner: idle\n#12 running Fix login"
+  const userText = "Please fix the login redirect bug and check job 12."
+  const prompt = telegramChatPrompt(userText, snapshot, "C:/repo")
+  assert.ok(prompt.includes(STE100_STYLE_BLOCK))
+  assert.match(prompt, /Relay Telegram assistant/)
+  assert.match(prompt, /conversational partner/)
+  assert.match(prompt, /C:\/repo/)
+  assert.ok(prompt.includes(snapshot))
+  assert.ok(prompt.includes(userText))
+  assert.match(prompt, /read-only/i)
+  assert.match(prompt, /Do not edit files/)
+  assert.match(prompt, /Never edit files/)
+  assert.match(prompt, /Do not run commands/)
+  assert.match(prompt, /Never run commands/)
+  assert.match(prompt, /may read files in the repository/i)
+  assert.match(prompt, /Answer directly in concise prose/)
+  assert.match(prompt, /Relay state ONLY from the snapshot/)
+  assert.match(prompt, /Never invent a job seq, status, or count/)
+  assert.match(prompt, /\/jobs/)
+  assert.match(prompt, /\/job <seq>/)
+  assert.match(prompt, /do not claim the work is done/i)
+  assert.match(prompt, /exactly one action block/)
+  assert.match(prompt, /bot confirms cancel, retry, and delete/)
+  assert.match(prompt, /Pure questions and status reads need no block/)
+  assert.ok(prompt.includes(CHAT_ACTION_START))
+  assert.ok(prompt.includes(CHAT_ACTION_END))
+  assert.equal(CHAT_ACTION_START, "<<<RELAY_ACTION_JSON>>>")
+  assert.equal(CHAT_ACTION_END, "<<<END_RELAY_ACTION_JSON>>>")
+  assert.match(prompt, /"type":"job","title":"\.\.\.","brief":"\.\.\.","startNow":true/)
+  assert.match(prompt, /"type":"cancel","seq":0/)
+  assert.match(prompt, /"type":"retry","seq":0/)
+  assert.match(prompt, /"type":"delete","seq":0/)
+  assert.match(prompt, /"type":"followup","seq":0,"text":"\.\.\."/)
+  assert.match(prompt, /startNow:true unless/)
+  assert.match(prompt, /queue/)
+  assert.match(prompt, /later/)
+  assert.doesNotMatch(prompt, /SUMMARY:/)
+  assert.doesNotMatch(prompt, /CHANGED:/)
 })
 
 test("agent prompt question policy follows the setting", () => {

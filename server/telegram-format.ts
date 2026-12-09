@@ -61,6 +61,98 @@ export function parseNewJobArgs(value: string): NewJobArgs {
   }
 }
 
+export const CHAT_ACTION_START = "<<<RELAY_ACTION_JSON>>>"
+export const CHAT_ACTION_END = "<<<END_RELAY_ACTION_JSON>>>"
+
+export type ChatAction =
+  | { type: "job"; title: string; brief: string; startNow: boolean }
+  | { type: "cancel"; seq: number }
+  | { type: "retry"; seq: number }
+  | { type: "delete"; seq: number }
+  | { type: "followup"; seq: number; text: string }
+
+export interface ParsedChatAction {
+  action: ChatAction | null
+  reply: string
+}
+
+function chatActionText(value: unknown, max: number): string | null {
+  if (typeof value !== "string") return null
+  const text = value.trim()
+  return text.length > 0 && text.length <= max ? text : null
+}
+
+function chatActionSeq(value: unknown): number | null {
+  return typeof value === "number" && Number.isInteger(value) && value > 0 ? value : null
+}
+
+function toChatAction(value: unknown): ChatAction | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const kind =
+    typeof record.type === "string"
+      ? record.type
+      : typeof record.action === "string"
+        ? record.action
+        : typeof record.kind === "string"
+          ? record.kind
+          : null
+  if (kind === "job") {
+    const title = chatActionText(record.title, 120)
+    const brief = chatActionText(record.brief, 4000)
+    if (!title || !brief) return null
+    return { type: "job", title, brief, startNow: record.startNow === true }
+  }
+  if (kind === "cancel" || kind === "retry" || kind === "delete") {
+    const seq = chatActionSeq(record.seq)
+    return seq === null ? null : { type: kind, seq }
+  }
+  if (kind === "followup") {
+    const seq = chatActionSeq(record.seq)
+    const text = chatActionText(record.text ?? record.message, 4000)
+    if (seq === null || !text) return null
+    return { type: "followup", seq, text }
+  }
+  return null
+}
+
+function stripChatActionBlocks(value: string): string {
+  let stripped = ""
+  let cursor = 0
+  for (;;) {
+    const start = value.indexOf(CHAT_ACTION_START, cursor)
+    if (start === -1) {
+      stripped += value.slice(cursor)
+      break
+    }
+    stripped += value.slice(cursor, start)
+    const end = value.indexOf(CHAT_ACTION_END, start + CHAT_ACTION_START.length)
+    if (end === -1) break
+    cursor = end + CHAT_ACTION_END.length
+  }
+  return stripped
+    .split(CHAT_ACTION_END)
+    .join("")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+export function parseChatAction(raw: string): ParsedChatAction {
+  const reply = stripChatActionBlocks(raw)
+  const start = raw.indexOf(CHAT_ACTION_START)
+  if (start === -1) return { action: null, reply }
+  const contentStart = start + CHAT_ACTION_START.length
+  const end = raw.indexOf(CHAT_ACTION_END, contentStart)
+  if (end === -1) return { action: null, reply }
+  let value: unknown
+  try {
+    value = JSON.parse(raw.slice(contentStart, end).trim())
+  } catch {
+    return { action: null, reply }
+  }
+  return { action: toChatAction(value), reply }
+}
+
 export function isTerminal(status: TaskStatus): boolean {
   return TERMINAL.includes(status)
 }
@@ -145,6 +237,34 @@ export function formatStatus(state: AppState): string {
     summarizeCounts(state.projects),
   ]
   return lines.join("\n")
+}
+
+export function formatChatSnapshot(state: AppState): string {
+  const active = state.projects.find((project) => project.isActive) ?? null
+  const projectPath = active?.path ?? state.project?.path ?? null
+  const runnerState = state.runner.running ? "running" : state.runner.paused ? "paused" : "idle"
+  const lines = [
+    "Relay snapshot",
+    projectPath
+      ? `Project: ${projectName(projectPath)} (${projectPath})`
+      : "Project: none selected",
+    `Runner: ${runnerState}`,
+  ]
+  if (active) lines.push(`Queue: ${active.queued} queued · ${active.active} active`)
+  lines.push(
+    `Pending: ${state.pendingPermissions.length} approval(s) · ${state.pendingInquiries.length} question(s)`,
+  )
+  const recent = [...state.tasks].sort((a, b) => b.seq - a.seq).slice(0, 10)
+  lines.push("Recent jobs:")
+  if (recent.length === 0) {
+    lines.push("(none)")
+  } else {
+    for (const task of recent) {
+      const title = truncate(task.title.replace(/\s+/g, " "), 120)
+      lines.push(title ? `#${task.seq} ${task.status} ${title}` : `#${task.seq} ${task.status}`)
+    }
+  }
+  return truncate(lines.join("\n"), 3000)
 }
 
 export function formatProjects(projects: ProjectSummary[]): string {
@@ -352,6 +472,7 @@ export function formatInquiryLine(
 export function formatHelp(): string {
   return [
     "<b>Relay remote control</b>",
+    "Plain text — chat with the agent: ask a question, check status, or describe work to start a job",
     "/status — queue, connection, and project summary",
     "/jobs [n] — recent jobs in the active project",
     "/job &lt;n&gt; — job details",
@@ -368,6 +489,7 @@ export function formatHelp(): string {
     "/answer &lt;code&gt; … — answer an agent question",
     "/projects · /project &lt;n&gt; — list and switch projects",
     "/notify on|off — toggle job start/finish messages",
+    "/chat reset — start a fresh chat conversation",
     "/id — show this chat's id",
   ].join("\n")
 }

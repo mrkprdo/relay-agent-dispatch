@@ -3,9 +3,10 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { once } from "node:events"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import type { RunResult } from "./opencode"
 
 const TOKEN = "123456789:AAHfakefakefakefakefakefakefakefake"
 const CHAT_ID = 123
@@ -446,5 +447,319 @@ test("skips stale redelivered updates without duplicate replies", async () => {
   } finally {
     server.closeAllConnections()
     server.close()
+  }
+})
+
+type SentTelegramMessage = {
+  chat_id?: string | number
+  text?: string
+  reply_markup?: { inline_keyboard?: unknown }
+}
+
+type ChatHarness = {
+  store: Awaited<ReturnType<typeof Store.load>>
+  engines: InstanceType<typeof Engines>
+  bot: InstanceType<typeof TelegramBot>
+  projectDir: string
+  sent: SentTelegramMessage[]
+  sessions: Array<{ title: string; directory: string; readOnly?: boolean }>
+  prompts: Array<{ sessionID: string; text: string }>
+  deliver: (text: string, chatType?: string) => void
+  close: () => Promise<void>
+}
+
+function chatRunResult(text: string): RunResult {
+  return {
+    outcome: "succeeded",
+    error: null,
+    text,
+    lastText: text,
+    cost: 0,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+  }
+}
+
+async function startChatHarness(respond: (prompt: string) => string): Promise<ChatHarness> {
+  resetState()
+  const projectDir = join(dataDir, "chat-project")
+  mkdirSync(projectDir, { recursive: true })
+  const sent: SentTelegramMessage[] = []
+  const sessions: ChatHarness["sessions"] = []
+  const prompts: ChatHarness["prompts"] = []
+  const pending: unknown[] = []
+  let nextUpdateID = 1
+  let sessionCount = 0
+  const runtime = {
+    health: async () => ({
+      ok: true,
+      url: "http://127.0.0.1:1",
+      version: "2.4.5",
+      source: "manual",
+      error: null,
+    }),
+    interrupt: async () => undefined,
+    createSession: async (options: {
+      title: string
+      directory: string
+      readOnly?: boolean
+    }) => {
+      sessions.push(options)
+      sessionCount += 1
+      return { id: `ses_telegram_chat_${sessionCount}` }
+    },
+    runPrompt: async (options: { sessionID: string; text: string }) => {
+      prompts.push(options)
+      return chatRunResult(respond(options.text))
+    },
+  } as unknown as InstanceType<typeof Runtime>
+
+  const server = createServer((request, response) => {
+    const method = request.url?.split("/").at(-1) ?? ""
+    if (method === "getMe") {
+      reply(response, { id: 1, username: "relay_test_bot" })
+      return
+    }
+    if (method === "deleteWebhook" || method === "setMyCommands") {
+      reply(response, true)
+      return
+    }
+    if (method === "getUpdates") {
+      void readBody(request).then(() => {
+        if (pending.length > 0) {
+          reply(response, pending.splice(0))
+          return
+        }
+        setTimeout(() => reply(response, []), 40)
+      })
+      return
+    }
+    if (method === "sendMessage") {
+      void readBody(request).then((body) => {
+        const payload = JSON.parse(body) as SentTelegramMessage
+        sent.push(payload)
+        reply(response, {
+          message_id: sent.length,
+          chat: { id: CHAT_ID, type: "private" },
+          date: 1,
+        })
+      })
+      return
+    }
+    reply(response, true)
+  })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const port = (server.address() as AddressInfo).port
+
+  const store = await Store.load()
+  store.activateProject(projectDir)
+  store.update((state) => {
+    state.settings.telegramToken = TOKEN
+    state.settings.telegramChatIDs = [String(CHAT_ID)]
+    state.settings.autoRun = false
+    state.settings.telegramNotify = false
+  })
+  const engines = new Engines(store, runtime)
+  const bot = new TelegramBot(store, engines, `http://127.0.0.1:${port}`)
+  bot.start()
+
+  const deliver = (text: string, chatType = "private") => {
+    const updateID = nextUpdateID
+    nextUpdateID += 1
+    pending.push({
+      update_id: updateID,
+      message: {
+        message_id: updateID,
+        chat: { id: CHAT_ID, type: chatType },
+        date: 1,
+        text,
+      },
+    })
+  }
+
+  const close = async () => {
+    bot.shutdown()
+    await engines.shutdown()
+    await store.flush()
+    server.closeAllConnections()
+    server.close()
+  }
+
+  return { store, engines, bot, projectDir, sent, sessions, prompts, deliver, close }
+}
+
+test("plain telegram messages reuse one chat session and snapshot jobs on later turns", async () => {
+  const harness = await startChatHarness((prompt) => {
+    if (prompt.includes("hello from telegram one")) return "First reply."
+    if (prompt.includes("hello from telegram two")) return "Second reply."
+    throw new Error(`Unexpected chat prompt: ${prompt.slice(0, 120)}`)
+  })
+  try {
+    harness.deliver("hello from telegram one")
+    await waitFor(
+      "the first chat reply",
+      () => harness.sent.some((message) => message.text === "First reply."),
+      5_000,
+    )
+    const probe = await harness.engines
+      .requireActive()
+      .createQueuedTask("Snapshot probe job", "Probe the snapshot.")
+    assert.equal(probe.status, "queued")
+    harness.deliver("hello from telegram two")
+    await waitFor(
+      "the second chat reply",
+      () => harness.sent.some((message) => message.text === "Second reply."),
+      5_000,
+    )
+    assert.equal(harness.sessions.length, 1)
+    assert.equal(harness.sessions[0]?.readOnly, true)
+    assert.equal(harness.sessions[0]?.directory, harness.projectDir)
+    assert.equal(harness.prompts.length, 2)
+    assert.equal(harness.prompts[1]?.sessionID, harness.prompts[0]?.sessionID)
+    assert.match(harness.prompts[1]?.text ?? "", /#1 queued Snapshot probe job/)
+    assert.deepEqual(
+      harness.sent.map((message) => message.text),
+      ["First reply.", "Second reply."],
+    )
+  } finally {
+    await harness.close()
+  }
+})
+
+test("telegram chat job action queues a task and sends the queued notice plus prose", async () => {
+  const harness = await startChatHarness((prompt) => {
+    if (!prompt.includes("queue the login fix please")) {
+      throw new Error(`Unexpected chat prompt: ${prompt.slice(0, 120)}`)
+    }
+    const action = JSON.stringify({
+      type: "job",
+      title: "Fix the login bug",
+      brief: "The login page loops on redirect.",
+      startNow: false,
+    })
+    return `I will queue that for you.\n<<<RELAY_ACTION_JSON>>>\n${action}\n<<<END_RELAY_ACTION_JSON>>>`
+  })
+  try {
+    harness.deliver("queue the login fix please")
+    await waitFor(
+      "the queued notice and the chat prose",
+      () => harness.sent.length >= 2,
+      5_000,
+    )
+    assert.match(harness.sent[0]?.text ?? "", /Queued <b>#1<\/b> · Fix the login bug/)
+    assert.equal(harness.sent[1]?.text, "I will queue that for you.")
+    const tasks = harness.engines.requireActive().tasks
+    assert.equal(tasks.length, 1)
+    assert.equal(tasks[0]?.status, "queued")
+    assert.equal(tasks[0]?.title, "Fix the login bug")
+    assert.equal(tasks[0]?.brief, "Fix the login bug\nThe login page loops on redirect.")
+    assert.equal(harness.sessions.length, 1)
+  } finally {
+    await harness.close()
+  }
+})
+
+test("telegram chat cancel action asks for confirmation with a ca keyboard", async () => {
+  const harness = await startChatHarness((prompt) => {
+    if (!prompt.includes("cancel job one please")) {
+      throw new Error(`Unexpected chat prompt: ${prompt.slice(0, 120)}`)
+    }
+    const action = JSON.stringify({ type: "cancel", seq: 1 })
+    return `Asking before I cancel that.\n<<<RELAY_ACTION_JSON>>>\n${action}\n<<<END_RELAY_ACTION_JSON>>>`
+  })
+  try {
+    await harness.engines
+      .requireActive()
+      .createQueuedTask("Cancellable job", "Cancel me.")
+    harness.deliver("cancel job one please")
+    await waitFor(
+      "the cancel confirmation and the chat prose",
+      () => harness.sent.length >= 2,
+      5_000,
+    )
+    const confirm = harness.sent.find(
+      (message) =>
+        (message.text ?? "").includes("Cancel") &&
+        JSON.stringify(message.reply_markup ?? "").includes("ca:"),
+    )
+    assert.ok(confirm, "cancel action must send a message carrying a ca: confirm keyboard")
+    assert.match(confirm.text ?? "", /Cancel <b>#1<\/b>/)
+    assert.ok(JSON.stringify(confirm.reply_markup).includes("ca:"))
+    assert.ok(harness.sent.some((message) => message.text === "Asking before I cancel that."))
+    assert.equal(harness.engines.requireActive().tasks[0]?.status, "queued")
+  } finally {
+    await harness.close()
+  }
+})
+
+test("group telegram plain text makes no agent call and sends no reply", async () => {
+  const harness = await startChatHarness((prompt) => {
+    throw new Error(`Unexpected chat prompt: ${prompt.slice(0, 120)}`)
+  })
+  try {
+    harness.deliver("group hello", "group")
+    await waitFor(
+      "the bot to consume the group update",
+      () => internals(harness.bot).offset >= 2,
+      5_000,
+    )
+    await new Promise((done) => setTimeout(done, 300))
+    assert.equal(harness.sessions.length, 0)
+    assert.equal(harness.prompts.length, 0)
+    assert.equal(harness.sent.length, 0)
+  } finally {
+    await harness.close()
+  }
+})
+
+test("/chat reset makes the next plain telegram message start a new session", async () => {
+  const harness = await startChatHarness((prompt) => {
+    if (prompt.includes("before reset hello")) return "Before reset reply."
+    if (prompt.includes("after reset hello")) return "After reset reply."
+    throw new Error(`Unexpected chat prompt: ${prompt.slice(0, 120)}`)
+  })
+  try {
+    harness.deliver("before reset hello")
+    await waitFor(
+      "the pre-reset chat reply",
+      () => harness.sent.some((message) => message.text === "Before reset reply."),
+      5_000,
+    )
+    harness.deliver("/chat reset")
+    await waitFor(
+      "the chat reset confirmation",
+      () =>
+        harness.sent.some((message) => (message.text ?? "").includes("Chat reset.")),
+      5_000,
+    )
+    assert.equal(harness.sessions.length, 1)
+    harness.deliver("after reset hello")
+    await waitFor(
+      "the post-reset chat reply",
+      () => harness.sent.some((message) => message.text === "After reset reply."),
+      5_000,
+    )
+    assert.equal(harness.sessions.length, 2)
+    assert.equal(harness.prompts.length, 2)
+    assert.notEqual(harness.prompts[1]?.sessionID, harness.prompts[0]?.sessionID)
+  } finally {
+    await harness.close()
+  }
+})
+
+test("telegram chat replies escape HTML tags before sending", async () => {
+  const harness = await startChatHarness((prompt) => {
+    if (!prompt.includes("show me a tag")) {
+      throw new Error(`Unexpected chat prompt: ${prompt.slice(0, 120)}`)
+    }
+    return "The value is <tag> & more."
+  })
+  try {
+    harness.deliver("show me a tag")
+    await waitFor("the escaped chat reply", () => harness.sent.length >= 1, 5_000)
+    assert.equal(harness.sent[0]?.text, "The value is &lt;tag&gt; &amp; more.")
+    assert.ok(!(harness.sent[0]?.text ?? "").includes("<tag>"))
+  } finally {
+    await harness.close()
   }
 })

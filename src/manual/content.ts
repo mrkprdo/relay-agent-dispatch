@@ -189,9 +189,15 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     paragraphs: [
       "Relay can run as a Telegram bot over long polling, so no public URL, webhook, or open port is needed. Create a bot with BotFather, paste its token into Settings under Telegram remote control, then message the bot /id and add the returned chat ID to Allowed chat IDs.",
       "Only listed chats can do anything. With no chat IDs configured the bot just replies with its own ID, and there are no per-user roles.",
+      "You can also just chat normally. In a private chat whose ID is allowed, plain text with no slash goes to the agent. Each allowed chat keeps one read-only agent session for the currently active project, and the session ID is saved with the bot resume state, so the conversation survives restarts. Switching the active project starts a fresh session for that project.",
+      "Every chat turn is prompted with a fresh snapshot of Relay state, so the agent answers status and job questions from current state, pointing you to /status, /jobs, or /job with a seq when the snapshot lacks a detail, and answers code questions by reading files in the repository. The chat session itself cannot edit files or run commands.",
+      "If you ask the chat agent to fix or change something, it starts a real job through the normal pipeline instead, starting now unless you ask to queue it. Requests to cancel, retry, delete, or follow up a job go through the existing bot flows, and cancel, retry, and delete still ask you to confirm with buttons before anything runs.",
+      "Use /chat reset to forget the session, so your next plain message starts a fresh conversation. Slash commands are unchanged and still take precedence over plain text, and replying to an agent question still answers that question instead of starting a chat turn. Plain messages in group chats are ignored.",
       "Treat the token like a password, because anyone who can use the bot or read data/state.json can add jobs, approve permissions, and answer questions.",
     ],
     bullets: [
+      "Plain text in an allowed private chat: ask a question, check status, or describe work to start a job.",
+      "/chat reset: forget the chat session and start a fresh conversation.",
       "From an allowed chat: check /status and /jobs, add jobs with /new now or queue followed by the brief, run or pause the queue, switch projects, retry, cancel, delete, follow up, and rescan.",
       "Answer permission requests and agent questions with buttons or /allow, /always, /deny, and /answer.",
       "Test bot in Settings shows the exact API error when the bot is silent.",

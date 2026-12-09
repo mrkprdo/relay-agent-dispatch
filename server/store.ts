@@ -18,6 +18,7 @@ import type {
   TaskEffort,
   TaskFork,
   TaskWorktree,
+  TelegramChatSession,
   TelegramResumeAction,
   TelegramResumeState,
   TelegramStatus,
@@ -63,7 +64,7 @@ function newTelegramStatus(): TelegramStatus {
 }
 
 function newTelegramResume(): TelegramResumeState {
-  return { offset: 0, actionCounter: 0, actions: [] }
+  return { offset: 0, actionCounter: 0, actions: [], chats: [] }
 }
 
 const TELEGRAM_RESUME_ACTION_KINDS: ReadonlySet<string> = new Set([
@@ -114,7 +115,26 @@ function normalizeTelegramResume(value: unknown): TelegramResumeState {
       if (actions.length >= 500) break
     }
   }
-  return { offset, actionCounter, actions }
+  const chatsByID = new Map<string, TelegramChatSession>()
+  if (Array.isArray(resume.chats)) {
+    for (const entry of resume.chats) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
+      const candidate = entry as Partial<TelegramChatSession>
+      if (typeof candidate.chatID !== "string" || !candidate.chatID.trim()) continue
+      if (typeof candidate.sessionID !== "string" || !candidate.sessionID.trim()) continue
+      if (typeof candidate.projectPath !== "string" || !candidate.projectPath.trim()) {
+        continue
+      }
+      const chatID = candidate.chatID.slice(0, 64)
+      chatsByID.set(chatID, {
+        chatID,
+        sessionID: candidate.sessionID.slice(0, 160),
+        projectPath: candidate.projectPath.slice(0, 1000),
+      })
+    }
+  }
+  const chats = [...chatsByID.values()].slice(0, 20)
+  return { offset, actionCounter, actions, chats }
 }
 
 export const DEFAULT_SETTINGS: Settings = {
