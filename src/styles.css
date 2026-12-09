@@ -3376,6 +3376,10 @@ button.runner__now:hover {
   width: min(640px, calc(100vw - 32px));
 }
 
+.sheet--dialog.sheet--xl {
+  width: min(max(60vw, 640px), calc(100vw - 32px));
+}
+
 .sheet__head {
   display: flex;
   align-items: flex-start;
@@ -5518,7 +5522,8 @@ button.runner__now:hover {
   }
 
   .sheet--dialog,
-  .sheet--dialog.sheet--lg {
+  .sheet--dialog.sheet--lg,
+  .sheet--dialog.sheet--xl {
     width: 100%;
     max-height: 100vh;
     max-height: 100dvh;

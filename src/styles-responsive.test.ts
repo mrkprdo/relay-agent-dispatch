@@ -811,3 +811,26 @@ test("D9: delete icon-button aligns right when header actions wrap at 1680px and
     "delete button must keep start alignment at 560px",
   )
 })
+
+test("manual dialog is 60vw wide on desktop, floored at 640px, and full-width at 860px", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const xl = ruleBodies([base], ".sheet--dialog.sheet--xl")
+  assert.ok(
+    xl.some((body) => hasDecl(body, "width", "min(max(60vw, 640px), calc(100vw - 32px))")),
+    "base xl dialog must be 60vw with a 640px floor capped at the viewport gutter",
+  )
+  const lg = ruleBodies([base], ".sheet--dialog.sheet--lg")
+  assert.ok(
+    lg.some((body) => hasDecl(body, "width", "min(640px, calc(100vw - 32px))")),
+    "base lg dialog must keep its 640px width for other dialogs",
+  )
+  const mobile = mediaBlocks(860)
+  const mobileXl = ruleBodies(mobile, ".sheet--dialog.sheet--xl")
+  assert.ok(
+    mobileXl.some((body) => hasDecl(body, "width", "100%")),
+    "860px xl dialog must take full width like lg",
+  )
+  const manual = readFileSync(new URL("./components/ManualSheet.tsx", import.meta.url), "utf8")
+  assert.ok(manual.includes('size="xl"'), "manual must use the xl sheet size")
+})

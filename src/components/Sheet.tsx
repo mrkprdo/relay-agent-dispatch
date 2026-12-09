@@ -9,7 +9,7 @@ interface SheetProps {
   meta?: string
   children: ReactNode
   footer?: ReactNode
-  size?: "md" | "lg"
+  size?: "md" | "lg" | "xl"
   variant?: "side" | "dialog"
   disableEscape?: boolean
 }
