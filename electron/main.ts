@@ -10,8 +10,8 @@ import {
 import { spawn, type ChildProcess } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { get } from "node:http"
-import { createServer } from "node:net"
 import { join } from "node:path"
+import { selectServerPort } from "./server-port"
 import { autoUpdater } from "electron-updater"
 import { WINDOW_CONTROL_CHANNELS } from "../shared/window-controls"
 import {
@@ -34,21 +34,6 @@ const APP_ROOT = app.getAppPath()
 const SERVER_ENTRY = join(APP_ROOT, "dist-electron", "server.mjs")
 const PRELOAD_ENTRY = join(APP_ROOT, "dist-electron", "preload.cjs")
 const CLIENT_DIR = join(APP_ROOT, "dist", "client")
-
-function freePort(): Promise<number> {
-  return new Promise((resolvePromise, reject) => {
-    const probe = createServer()
-    probe.on("error", reject)
-    probe.listen(0, "127.0.0.1", () => {
-      const address = probe.address()
-      probe.close(() =>
-        typeof address === "object" && address !== null
-          ? resolvePromise(address.port)
-          : reject(new Error("Could not find a free port")),
-      )
-    })
-  })
-}
 
 function probeOK(url: string): Promise<boolean> {
   return new Promise((resolvePromise) => {
@@ -103,7 +88,7 @@ async function startServer(): Promise<string> {
   if (serverStarting) return serverStarting
   const task = (async (): Promise<string> => {
     serverFailure = null
-    const port = await freePort()
+    const port = await selectServerPort()
     serverPort = port
     const env: NodeJS.ProcessEnv = {
       ...process.env,
