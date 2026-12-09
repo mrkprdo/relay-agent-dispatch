@@ -273,14 +273,6 @@ export function NewTaskSheet({
             Brief (optional)
             <DocsButton docs="new-job" className="mini-button" />
           </span>
-          <span className="field__help">
-            {quickShot
-              ? "Sent directly as a single prompt — the prompt above, or this brief if you add one, is the question. Leave the brief empty to ask the prompt alone. The model's answer is the job result — no files are changed. Paste a screenshot with Ctrl+V to attach it."
-              : "Optional — leave it empty to run the prompt alone."}
-            {estimate !== null ? (
-              <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
-            ) : null}
-          </span>
           <textarea
             className="textarea"
             value={brief}
