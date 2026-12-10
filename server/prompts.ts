@@ -465,8 +465,20 @@ export function followUpPrompt(
     "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
     "- Run the most relevant checks before you finish.",
-    "",
-    ...reportLines("When finished, reply with the same short report shape:"),
+    ...(subtask.id === PREVERIFY_SUBTASK_ID
+      ? [
+          "",
+          "Return only this delimited JSON, with no prose outside the delimiters:",
+          PREVERIFY_START,
+          JSON.stringify({
+            status: "pass",
+            summary: `short summary (${VERIFY_SUMMARY_MAX_CHARS} chars max)`,
+            tests: "tests added or updated (paths), or none applicable: why",
+            issues: [`short issue (${ISSUE_MAX_CHARS} chars max)`],
+          }),
+          PREVERIFY_END,
+        ]
+      : ["", ...reportLines("When finished, reply with the same short report shape:")]),
   ].join("\n")
 }
 
@@ -598,6 +610,26 @@ export function preverifyPrompt(
     handoffRule(),
     questionRule(allowQuestions),
     "",
+    "Return only this delimited JSON, with no prose outside the delimiters:",
+    PREVERIFY_START,
+    JSON.stringify({
+      status: "pass",
+      summary: `short summary (${VERIFY_SUMMARY_MAX_CHARS} chars max)`,
+      tests: "tests added or updated (paths), or none applicable: why",
+      issues: [`short issue (${ISSUE_MAX_CHARS} chars max)`],
+    }),
+    PREVERIFY_END,
+  ].join("\n")
+}
+
+export function preverifyCorrectivePrompt(): string {
+  return [
+    "Give the structured pre-verification report now.",
+    "This corrective prompt asks for the report only.",
+    "Do not edit files. Do not run new checks.",
+    "Do not add tests. Do not change code.",
+    "Give the status, summary, tests, and issues fields from the prior result in this session.",
+    "Return only the PREVERIFY_JSON block. Give no prose outside the PREVERIFY_JSON block.",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     PREVERIFY_START,
     JSON.stringify({
@@ -907,12 +939,55 @@ export function parseVerification(raw: string): VerificationResult {
 
 export interface PreverifyResult extends VerificationResult {
   tests: string
+  structured: boolean
 }
 
+function delimitedBodies(
+  text: string,
+  start: string,
+  end: string,
+): Array<{ index: number; body: string }> {
+  const blocks: Array<{ index: number; body: string }> = []
+  let from = 0
+  for (;;) {
+    const at = text.indexOf(start, from)
+    if (at === -1) break
+    const bodyEnd = text.indexOf(end, at + start.length)
+    if (bodyEnd === -1) break
+    blocks.push({ index: at, body: text.slice(at + start.length, bodyEnd).trim() })
+    from = bodyEnd + end.length
+  }
+  return blocks
+}
+
+function lastDelimitedJson(text: string): Record<string, unknown> | null {
+  const blocks = [
+    ...delimitedBodies(text, PREVERIFY_START, PREVERIFY_END),
+    ...delimitedBodies(text, VERIFY_START, VERIFY_END),
+  ].sort((a, b) => a.index - b.index)
+  for (let i = blocks.length - 1; i >= 0; i -= 1) {
+    const body = blocks[i]?.body
+    if (!body) continue
+    const parsed = tryParse(body) ?? extractJson(body)
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  }
+  return null
+}
+
+function testsText(value: unknown): string {
+  if (Array.isArray(value)) return stringList(value).join(", ")
+  return stringValue(value)
+}
+
+const PREVERIFY_PASS_STATUSES = new Set(["pass", "passed", "ok", "success"])
+const PREVERIFY_FAIL_STATUSES = new Set(["fail", "failed", "blocked"])
+
 export function parsePreverify(raw: string): PreverifyResult {
-  const body = sliceBetween(raw, PREVERIFY_START, PREVERIFY_END) ?? raw
-  const parsed = tryParse(body) ?? extractJson(body)
-  if (!parsed || typeof parsed !== "object") {
+  const parsed =
+    lastDelimitedJson(raw) ?? tryParse(raw.trim()) ?? extractJson(raw)
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return {
       passed: false,
       summary: summarize(
@@ -921,13 +996,21 @@ export function parsePreverify(raw: string): PreverifyResult {
       ),
       issues: ["The pre-verifier did not return a structured pass or fail status."],
       tests: "",
+      structured: false,
     }
   }
   const record = parsed as Record<string, unknown>
   const status = stringValue(record.status).toLowerCase()
   const issues = stringList(record.issues).map((issue) => summarize(issue, ISSUE_MAX_CHARS))
-  const tests = stringValue(record.tests ?? record.coverage)
-  const passed = status === "pass"
+  const tests = testsText(record.tests) || testsText(record.coverage)
+  const passed =
+    !PREVERIFY_FAIL_STATUSES.has(status) &&
+    record.passed !== false &&
+    (PREVERIFY_PASS_STATUSES.has(status) || (record.passed === true && !status))
+  const structured = status.length > 0 || typeof record.passed === "boolean"
+  if (!structured) {
+    issues.push("The pre-verifier did not return a structured pass or fail status.")
+  }
   const missingTests = passed && !tests
   if (missingTests) {
     issues.push(
@@ -938,11 +1021,12 @@ export function parsePreverify(raw: string): PreverifyResult {
     passed: passed && !missingTests,
     summary: summarize(
       stringValue(record.summary ?? record.result ?? record.report) ||
-        (status === "pass" ? "Pre-verification passed." : "Pre-verification finished."),
+        (passed ? "Pre-verification passed." : "Pre-verification finished."),
       VERIFY_SUMMARY_MAX_CHARS,
     ),
     issues,
     tests,
+    structured,
   }
 }
 
