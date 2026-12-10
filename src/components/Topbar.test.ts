@@ -63,6 +63,41 @@ test("App gives AnalyticsSheet the open, tasks and onClose props", () => {
   )
 })
 
+test("App holds jobSearchOpen state and gives search props to QueuePanel", () => {
+  assert.ok(
+    app.includes("const [jobSearchOpen, setJobSearchOpen] = useState(false)"),
+    "App must hold jobSearchOpen state",
+  )
+  const start = app.indexOf("<QueuePanel")
+  assert.ok(start !== -1, "App must render QueuePanel")
+  const block = app.slice(start, app.indexOf("/>", start))
+  assert.ok(block.includes("searchOpen={jobSearchOpen}"), "QueuePanel must carry the searchOpen prop")
+  assert.ok(
+    block.includes("onSearchOpenChange={setJobSearchOpen}"),
+    "QueuePanel must carry the onSearchOpenChange prop",
+  )
+})
+
+test("App search-jobs branch sets jobSearchOpen after the modalOpen guard", () => {
+  const guardAt = app.indexOf("if (modalOpen) return")
+  assert.ok(guardAt !== -1, "App must carry the modalOpen guard")
+  const branchAt = app.indexOf('if (action === "search-jobs")', guardAt)
+  assert.ok(branchAt !== -1, "App must carry the search-jobs branch after the modalOpen guard")
+  const body = app.slice(branchAt, branchAt + 200)
+  assert.ok(body.includes("event.preventDefault()"), "search-jobs branch must prevent default")
+  assert.ok(body.includes("setJobSearchOpen(true)"), "search-jobs branch must set jobSearchOpen true")
+  assert.ok(
+    body.indexOf("event.preventDefault()") < body.indexOf("setJobSearchOpen(true)"),
+    "search-jobs branch must prevent default before setJobSearchOpen(true)",
+  )
+  const typingAt = app.indexOf("const typing =", branchAt)
+  assert.ok(typingAt !== -1, "App must carry the typing guard after shortcut actions")
+  assert.ok(
+    branchAt < typingAt,
+    "search-jobs branch must run before the typing guard so Ctrl+F works in text fields",
+  )
+})
+
 test("App guards shortcuts and deep links for AnalyticsSheet", () => {
   assert.ok(
     app.includes("const [analyticsOpen, setAnalyticsOpen] = useState(false)"),

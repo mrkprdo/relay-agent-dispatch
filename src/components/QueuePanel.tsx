@@ -87,6 +87,8 @@ interface QueuePanelProps {
   autoRun: boolean
   pendingPermissions: number
   pendingInquiries: number
+  searchOpen: boolean
+  onSearchOpenChange: (open: boolean) => void
   now: number
   onSelect: (id: string) => void
   onNew: () => void
@@ -106,6 +108,8 @@ export function QueuePanel({
   autoRun,
   pendingPermissions,
   pendingInquiries,
+  searchOpen,
+  onSearchOpenChange,
   now,
   onSelect,
   onNew,
@@ -116,7 +120,6 @@ export function QueuePanel({
   onReviewInquiries,
 }: QueuePanelProps) {
   const [tab, setTab] = useState<"active" | "history">("active")
-  const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState("")
   const [appliedQuery, setAppliedQuery] = useState("")
   const scrollTargetIDRef = useRef<string | null>(null)
@@ -165,7 +168,7 @@ export function QueuePanel({
   function closeSearch() {
     setQuery("")
     setAppliedQuery("")
-    setSearchOpen(false)
+    onSearchOpenChange(false)
   }
 
   const jobCardSelectionActions: JobCardSelectionActions = {
@@ -342,10 +345,10 @@ export function QueuePanel({
         </div>
         <button
           className="icon-button"
-          onClick={() => setSearchOpen(true)}
+          onClick={() => onSearchOpenChange(true)}
           aria-label="Search"
           aria-expanded={searchOpen}
-          title="Search jobs"
+          title="Search jobs (Ctrl+F)"
         >
           <Icon name="search" size={20} />
         </button>

@@ -128,7 +128,7 @@ Everything in the Settings sheet applies immediately and is saved in `data/state
 | Verify with a fresh session | Append the pre-verification subagent (runs the checks, adds or updates tests where applicable, must return a structured pass) and run a separate verifier after dispatch. Skipped if any subtask, including pre-verification, failed. |
 | Stop queue on failure | Pause the project's queue after a failed or cancelled job. |
 
-Shortcuts: `Ctrl+J` / `` Ctrl+` `` toggles the terminal panel, `Ctrl+N` opens the new-job sheet, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles projects. In the terminal, `Tab` completes commands and file paths (resolved against the project folder), `Ctrl+C` interrupts the running command (interrupting a shell builtin loop may still need the terminal's restart button), `Ctrl+L` clears output, and `Ctrl+A`/`E`/`K`/`U`/`W` edit the command line. In a browser, Chrome may reserve some of these (such as `Ctrl+N`); they work reliably in the desktop app.
+Shortcuts: `Ctrl+J` / `` Ctrl+` `` toggles the terminal panel, `Ctrl+F` searches jobs, `Ctrl+N` opens the new-job sheet, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles projects. In the terminal, `Tab` completes commands and file paths (resolved against the project folder), `Ctrl+C` interrupts the running command (interrupting a shell builtin loop may still need the terminal's restart button), `Ctrl+L` clears output, and `Ctrl+A`/`E`/`K`/`U`/`W` edit the command line. In a browser, Chrome may reserve some of these (such as `Ctrl+N`); they work reliably in the desktop app.
 
 ## Telegram
 

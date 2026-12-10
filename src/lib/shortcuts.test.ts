@@ -72,6 +72,40 @@ test("maps Ctrl+N to a new job", () => {
   )
 })
 
+test("maps Ctrl+F to search-jobs", () => {
+  assert.equal(
+    shortcutForKey(keyEvent({ ctrlKey: true, key: "f", code: "KeyF" })),
+    "search-jobs",
+  )
+  assert.equal(shortcutForKey(keyEvent({ key: "f", code: "KeyF" })), null)
+  assert.equal(
+    shortcutForKey(keyEvent({ ctrlKey: true, key: "", code: "KeyF" })),
+    "search-jobs",
+  )
+  assert.equal(
+    shortcutForKey(keyEvent({ ctrlKey: true, key: "f", code: "" })),
+    "search-jobs",
+  )
+  assert.equal(
+    shortcutForKey(keyEvent({ ctrlKey: true, key: "F", code: "" })),
+    "search-jobs",
+  )
+  assert.equal(
+    shortcutForKey(
+      keyEvent({ ctrlKey: true, shiftKey: true, key: "F", code: "KeyF" }),
+    ),
+    null,
+  )
+  assert.equal(
+    shortcutForKey(keyEvent({ ctrlKey: true, altKey: true, key: "f", code: "KeyF" })),
+    null,
+  )
+  assert.equal(
+    shortcutForKey(keyEvent({ metaKey: true, key: "f", code: "KeyF" })),
+    null,
+  )
+})
+
 test("maps Ctrl+Tab and Ctrl+Shift+Tab to project cycling", () => {
   assert.equal(
     shortcutForKey(keyEvent({ ctrlKey: true, key: "Tab", code: "Tab" })),
@@ -123,6 +157,7 @@ test("documents every shortcut action in SHORTCUT_HELP", () => {
     "new-quick-shot",
     "next-project",
     "previous-project",
+    "search-jobs",
   ]
   const documented = new Set(
     SHORTCUT_HELP.map((entry) => entry.action).filter(
@@ -140,6 +175,7 @@ test("documents every shortcut action in SHORTCUT_HELP", () => {
 
 test("documents both terminal toggles and the plain n shortcut", () => {
   const keys = SHORTCUT_HELP.map((entry) => entry.keys)
+  assert.ok(keys.includes("Ctrl+F"))
   assert.ok(keys.includes("Ctrl+J"))
   assert.ok(keys.includes("Ctrl+`"))
   assert.ok(keys.includes("Ctrl+N"))

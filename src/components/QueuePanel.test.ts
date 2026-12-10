@@ -53,7 +53,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
   }
 }
 
-function render(live: boolean, autoRun: boolean, tasks: Task[] = []): string {
+function render(live: boolean, autoRun: boolean, tasks: Task[] = [], searchOpen = false): string {
   const props: QueuePanelProps = {
     tasks,
     selectedID: null,
@@ -63,6 +63,8 @@ function render(live: boolean, autoRun: boolean, tasks: Task[] = []): string {
     autoRun,
     pendingPermissions: 0,
     pendingInquiries: 0,
+    searchOpen,
+    onSearchOpenChange: noop,
     now: 0,
     onSelect: noop,
     onNew: noop,
@@ -228,15 +230,54 @@ const queuePanelSource = readFileSync(new URL("./QueuePanel.tsx", import.meta.ur
 const queueStyles = readFileSync(new URL("../styles.css", import.meta.url), "utf8")
 
 test("search button click opens the search input", () => {
-  assert.ok(queuePanelSource.includes("onClick={() => setSearchOpen(true)}"), "search button must open search")
+  assert.ok(queuePanelSource.includes("onClick={() => onSearchOpenChange(true)}"), "search button must open search")
   assert.ok(queuePanelSource.includes('className="queue__search-row"'), "search row must render when open")
   assert.ok(queuePanelSource.includes('placeholder="Search jobs"'), "search input must render when open")
+})
+
+test("searchOpen true renders the search input and expanded button", () => {
+  const html = render(true, false, [makeTask()], true)
+  assert.ok(html.includes("queue__search-row"), "search row must render when searchOpen is true")
+  assert.ok(html.includes("queue__search-input"), "search input must render when searchOpen is true")
+  assert.ok(html.includes('placeholder="Search jobs"'), "search placeholder must render when searchOpen is true")
+  assert.ok(html.includes('aria-expanded="true"'), "search button must start expanded when searchOpen is true")
+  assert.ok(html.includes('title="Search jobs (Ctrl+F)"'), "search button must show the Ctrl+F title")
+})
+
+test("searchOpen prop change focuses the search input", () => {
+  const focusAt = queuePanelSource.indexOf("inputRef.current?.focus()")
+  assert.ok(focusAt !== -1, "QueuePanel must focus the search input through inputRef")
+  const effect = queuePanelSource.slice(Math.max(0, focusAt - 120), focusAt + 120)
+  assert.ok(effect.includes("if (searchOpen)"), "focus effect must run when searchOpen is true")
+  assert.ok(effect.includes("}, [searchOpen])"), "focus effect must depend on searchOpen")
+  assert.ok(queuePanelSource.includes("ref={inputRef}"), "search input must carry inputRef")
+})
+
+test("search button title shows Search jobs (Ctrl+F)", () => {
+  const html = render(true, false, [makeTask()])
+  assert.ok(html.includes('title="Search jobs (Ctrl+F)"'), "search button must show the Ctrl+F title")
+  assert.ok(queuePanelSource.includes('title="Search jobs (Ctrl+F)"'), "search button source must show the Ctrl+F title")
+})
+
+test("QueuePanel takes searchOpen and onSearchOpenChange props", () => {
+  assert.ok(queuePanelSource.includes("searchOpen: boolean"), "QueuePanel props must carry searchOpen")
+  assert.ok(
+    queuePanelSource.includes("onSearchOpenChange: (open: boolean) => void"),
+    "QueuePanel props must carry onSearchOpenChange",
+  )
+  assert.equal(
+    queuePanelSource.includes("const [searchOpen, setSearchOpen]"),
+    false,
+    "QueuePanel must not hold internal searchOpen state",
+  )
+  assert.ok(queuePanelSource.includes("onSearchOpenChange(false)"), "closeSearch must call onSearchOpenChange(false)")
+  assert.ok(queuePanelSource.includes("onSearchOpenChange(true)"), "search button must call onSearchOpenChange(true)")
 })
 
 test("blur closes the search input and clears the query", () => {
   assert.ok(queuePanelSource.includes("onBlur={closeSearch}"), "search input must close on blur")
   assert.ok(queuePanelSource.includes("function closeSearch()"), "closeSearch helper must exist")
-  assert.ok(queuePanelSource.includes("setSearchOpen(false)"), "closeSearch must hide the search input")
+  assert.ok(queuePanelSource.includes("onSearchOpenChange(false)"), "closeSearch must hide the search input")
   assert.ok(queuePanelSource.includes('setQuery("")'), "closeSearch must clear the query")
 })
 
@@ -312,7 +353,7 @@ test("closeSearch clears query and appliedQuery and hides search row", () => {
   const body = queuePanelSource.slice(start, end)
   assert.ok(body.includes('setQuery("")'), "closeSearch must clear query")
   assert.ok(body.includes('setAppliedQuery("")'), "closeSearch must clear appliedQuery")
-  assert.ok(body.includes("setSearchOpen(false)"), "closeSearch must hide search row")
+  assert.ok(body.includes("onSearchOpenChange(false)"), "closeSearch must hide search row")
 })
 
 test("search change sets query and appliedQuery", () => {
