@@ -168,7 +168,7 @@ export function NewTaskSheet({
       onClose={onClose}
       title={task ? "Edit job" : "New job"}
       meta={task ? `Job ${String(task.seq).padStart(2, "0")}` : "Dispatch now or add to the queue"}
-      size="lg"
+      size="xl"
       variant="dialog"
       footer={
         <>
@@ -228,164 +228,168 @@ export function NewTaskSheet({
       }
     >
       <form className="form" onSubmit={(event) => void submit(false, event)}>
-        <label className="field">
-          <span className="field__label">Prompt</span>
-          <input
-            className="input"
-            value={title}
-            onChange={(event) => setTitle(event.target.value)}
-            placeholder="Fix the auth redirect loop"
-            autoFocus
-            maxLength={120}
-          />
-        </label>
-        <label className="field">
-          <span className="field__label">
-            Brief (optional)
-            <DocsButton docs="new-job" className="mini-button" />
-          </span>
-          <textarea
-            className="textarea"
-            value={brief}
-            onChange={(event) => setBrief(event.target.value)}
-            onPaste={(event) => {
-              const files = filesFromClipboard(event.clipboardData)
-              if (files.length === 0) return
-              event.preventDefault()
-              void attachmentInputRef.current?.addFiles(files)
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                event.preventDefault()
-                void submit(false)
-              }
-            }}
-            placeholder={
-              quickShot
-                ? "Example: Why does a fresh login bounce between /login and /dashboard? Point to the exact code path."
-                : "Example: Users are bounced between /login and /dashboard after signing in.\n\n- Reproduce the loop\n- Fix the cookie/session handling\n- Add a regression test\n\nDone when a fresh login reaches the dashboard and the suite passes."
-            }
-            rows={12}
-          />
-        </label>
-        <AttachmentInput
-          ref={attachmentInputRef}
-          taskID={task?.id}
-          existing={task?.attachments ?? []}
-          removedExistingIDs={removedAttachmentIDs}
-          onRemovedExistingChange={setRemovedAttachmentIDs}
-          staged={stagedAttachments}
-          onStagedChange={setStagedAttachments}
-          disabled={submitting}
-        />
-        <label className="check-row">
-          <input
-            type="checkbox"
-            checked={quickShot}
-            onChange={(event) => setQuickShot(event.target.checked)}
-          />
-          <span className="check-row__text">
-            <span className="check-row__label">Quick shot</span>
-          </span>
-        </label>
-        <div className="grid grid--2">
-          <label className="field">
-            <span className="field__label">Harness effort</span>
-            <select
-              className="select"
-              value={harnessEffort}
-              onChange={(event) => setHarnessEffort(event.target.value)}
-              disabled={quickShot || !settings?.harnessModel}
-            >
-              <option value={INHERIT}>
-                Use settings{settings?.harnessEffort ? ` (${settings.harnessEffort})` : ""}
-              </option>
-              <option value={MODEL_DEFAULT}>Model default</option>
-              {harnessOptions.map((variant) => (
-                <option key={variant} value={variant}>
-                  {variant}
-                  {!harnessVariants.includes(variant) ? " (saved)" : ""}
+        <div className="new-task-form">
+          <div className="new-task-form__main">
+            <label className="field">
+              <span className="field__label">Prompt</span>
+              <input
+                className="input"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder="Fix the auth redirect loop"
+                autoFocus
+                maxLength={120}
+              />
+            </label>
+            <label className="field">
+              <span className="field__label">
+                Brief (optional)
+                <DocsButton docs="new-job" className="mini-button" />
+              </span>
+              <textarea
+                className="textarea"
+                value={brief}
+                onChange={(event) => setBrief(event.target.value)}
+                onPaste={(event) => {
+                  const files = filesFromClipboard(event.clipboardData)
+                  if (files.length === 0) return
+                  event.preventDefault()
+                  void attachmentInputRef.current?.addFiles(files)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+                    event.preventDefault()
+                    void submit(false)
+                  }
+                }}
+                placeholder={
+                  quickShot
+                    ? "Example: Why does a fresh login bounce between /login and /dashboard? Point to the exact code path."
+                    : "Example: Users are bounced between /login and /dashboard after signing in.\n\n- Reproduce the loop\n- Fix the cookie/session handling\n- Add a regression test\n\nDone when a fresh login reaches the dashboard and the suite passes."
+                }
+                rows={12}
+              />
+            </label>
+            <AttachmentInput
+              ref={attachmentInputRef}
+              taskID={task?.id}
+              existing={task?.attachments ?? []}
+              removedExistingIDs={removedAttachmentIDs}
+              onRemovedExistingChange={setRemovedAttachmentIDs}
+              staged={stagedAttachments}
+              onStagedChange={setStagedAttachments}
+              disabled={submitting}
+            />
+            <label className="check-row">
+              <input
+                type="checkbox"
+                checked={quickShot}
+                onChange={(event) => setQuickShot(event.target.checked)}
+              />
+              <span className="check-row__text">
+                <span className="check-row__label">Quick shot</span>
+              </span>
+            </label>
+          </div>
+          <div className="new-task-form__efforts">
+            <label className="field">
+              <span className="field__label">Harness effort</span>
+              <select
+                className="select"
+                value={harnessEffort}
+                onChange={(event) => setHarnessEffort(event.target.value)}
+                disabled={quickShot || !settings?.harnessModel}
+              >
+                <option value={INHERIT}>
+                  Use settings{settings?.harnessEffort ? ` (${settings.harnessEffort})` : ""}
                 </option>
-              ))}
-            </select>
-            <span className="field__hint">
-              {quickShot
-                ? "Not used for quick shots — there is no harness step."
-                : !settings?.harnessModel
-                ? "Choose a harness model in Settings to override effort."
-                : catalogLoading
-                  ? "Loading effort levels…"
-                  : harnessVariants.length === 0
-                    ? isVariant(harnessEffort)
-                      ? "This model did not report effort levels. The saved value may fail."
-                      : "This model does not expose effort levels."
-                    : null}
-            </span>
-          </label>
-          <label className="field">
-            <span className="field__label">Subagent effort</span>
-            <select
-              className="select"
-              value={subagentEffort}
-              onChange={(event) => setSubagentEffort(event.target.value)}
-              disabled={!settings?.subagentModel}
-            >
-              <option value={INHERIT}>
-                Use settings{settings?.subagentEffort ? ` (${settings.subagentEffort})` : ""}
-              </option>
-              <option value={MODEL_DEFAULT}>Model default</option>
-              {subagentOptions.map((variant) => (
-                <option key={variant} value={variant}>
-                  {variant}
-                  {!subagentVariants.includes(variant) ? " (saved)" : ""}
+                <option value={MODEL_DEFAULT}>Model default</option>
+                {harnessOptions.map((variant) => (
+                  <option key={variant} value={variant}>
+                    {variant}
+                    {!harnessVariants.includes(variant) ? " (saved)" : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="field__hint">
+                {quickShot
+                  ? "Not used for quick shots — there is no harness step."
+                  : !settings?.harnessModel
+                  ? "Choose a harness model in Settings to override effort."
+                  : catalogLoading
+                    ? "Loading effort levels…"
+                    : harnessVariants.length === 0
+                      ? isVariant(harnessEffort)
+                        ? "This model did not report effort levels. The saved value may fail."
+                        : "This model does not expose effort levels."
+                      : null}
+              </span>
+            </label>
+            <label className="field">
+              <span className="field__label">Subagent effort</span>
+              <select
+                className="select"
+                value={subagentEffort}
+                onChange={(event) => setSubagentEffort(event.target.value)}
+                disabled={!settings?.subagentModel}
+              >
+                <option value={INHERIT}>
+                  Use settings{settings?.subagentEffort ? ` (${settings.subagentEffort})` : ""}
                 </option>
-              ))}
-            </select>
-            <span className="field__hint">
-              {!settings?.subagentModel
-                ? "Choose a subagent model in Settings to override effort."
-                : catalogLoading
-                  ? "Loading effort levels…"
-                  : subagentVariants.length === 0
-                    ? isVariant(subagentEffort)
-                      ? "This model did not report effort levels. The saved value may fail."
-                      : "This model does not expose effort levels."
-                    : null}
-            </span>
-          </label>
-          <label className="field">
-            <span className="field__label">Verifier effort</span>
-            <select
-              className="select"
-              value={verifierEffort}
-              onChange={(event) => setVerifierEffort(event.target.value)}
-              disabled={quickShot || (!settings?.verifierModel && !settings?.subagentModel)}
-            >
-              <option value={INHERIT}>
-                Use settings{verifierInheritEffort ? ` (${verifierInheritEffort})` : ""}
-              </option>
-              <option value={MODEL_DEFAULT}>Model default</option>
-              {verifierOptions.map((variant) => (
-                <option key={variant} value={variant}>
-                  {variant}
-                  {!verifierVariants.includes(variant) ? " (saved)" : ""}
+                <option value={MODEL_DEFAULT}>Model default</option>
+                {subagentOptions.map((variant) => (
+                  <option key={variant} value={variant}>
+                    {variant}
+                    {!subagentVariants.includes(variant) ? " (saved)" : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="field__hint">
+                {!settings?.subagentModel
+                  ? "Choose a subagent model in Settings to override effort."
+                  : catalogLoading
+                    ? "Loading effort levels…"
+                    : subagentVariants.length === 0
+                      ? isVariant(subagentEffort)
+                        ? "This model did not report effort levels. The saved value may fail."
+                        : "This model does not expose effort levels."
+                      : null}
+              </span>
+            </label>
+            <label className="field">
+              <span className="field__label">Verifier effort</span>
+              <select
+                className="select"
+                value={verifierEffort}
+                onChange={(event) => setVerifierEffort(event.target.value)}
+                disabled={quickShot || (!settings?.verifierModel && !settings?.subagentModel)}
+              >
+                <option value={INHERIT}>
+                  Use settings{verifierInheritEffort ? ` (${verifierInheritEffort})` : ""}
                 </option>
-              ))}
-            </select>
-            <span className="field__hint">
-              {quickShot
-                ? "Not used for quick shots — there is no verifier step."
-                : !settings?.verifierModel && !settings?.subagentModel
-                ? "Choose a verifier or subagent model in Settings to override effort."
-                : catalogLoading
-                  ? "Loading effort levels…"
-                  : verifierVariants.length === 0
-                    ? isVariant(verifierEffort)
-                      ? "This model did not report effort levels. The saved value may fail."
-                      : "This model does not expose effort levels."
-                    : null}
-            </span>
-          </label>
+                <option value={MODEL_DEFAULT}>Model default</option>
+                {verifierOptions.map((variant) => (
+                  <option key={variant} value={variant}>
+                    {variant}
+                    {!verifierVariants.includes(variant) ? " (saved)" : ""}
+                  </option>
+                ))}
+              </select>
+              <span className="field__hint">
+                {quickShot
+                  ? "Not used for quick shots — there is no verifier step."
+                  : !settings?.verifierModel && !settings?.subagentModel
+                  ? "Choose a verifier or subagent model in Settings to override effort."
+                  : catalogLoading
+                    ? "Loading effort levels…"
+                    : verifierVariants.length === 0
+                      ? isVariant(verifierEffort)
+                        ? "This model did not report effort levels. The saved value may fail."
+                        : "This model does not expose effort levels."
+                      : null}
+              </span>
+            </label>
+          </div>
         </div>
         {error ? (
           <div className="inline-error">
