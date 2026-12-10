@@ -125,6 +125,10 @@ function renderBody(props: Partial<AnalyticsSheetBodyProps>): string {
   )
 }
 
+function svgTags(html: string): string[] {
+  return html.match(/<svg[^>]*>/g) ?? []
+}
+
 function pressedButton(html: string, label: string): string {
   const match = html.match(new RegExp(`<button[^>]*aria-pressed="(?:true|false)"[^>]*>${label}</button>`))
   assert.ok(match, `expected an aria-pressed button for ${label}`)
@@ -167,6 +171,51 @@ test("Day view shows token and job SVG bar charts per day", () => {
   assert.ok(html.includes("80"), "second day token total must render")
   assert.equal(html.includes("<table"), false, "day view must not render a table")
   assert.equal(html.includes("NaN"), false, "day charts must not render NaN values")
+})
+
+test("Day view charts use natural svg size with heights 158 and 110", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "day" })
+  const tags = svgTags(html)
+  assert.equal(tags.length, 2, "day view must render two chart svg elements")
+  assert.ok(tags[0]?.includes('width="320"'), "Tokens chart svg must give natural width 320")
+  assert.ok(tags[0]?.includes('height="158"'), "Tokens chart svg must give height 158")
+  assert.ok(tags[1]?.includes('width="320"'), "Jobs chart svg must give natural width 320")
+  assert.ok(tags[1]?.includes('height="110"'), "Jobs chart svg must give height 110")
+  for (const tag of tags) {
+    assert.equal(tag.includes("preserveAspectRatio"), false, "chart svg must not give preserveAspectRatio")
+  }
+  assert.ok(
+    html.indexOf("Tokens per day") < html.indexOf("Jobs per day"),
+    "Tokens per day must show above Jobs per day",
+  )
+})
+
+test("Day view many days chart width grows with day count at natural height", () => {
+  const tasks = Array.from({ length: 15 }, (_, index) =>
+    makeTask({
+      id: `t${index + 1}`,
+      seq: index + 1,
+      createdAt: dayDate(index + 1),
+      finishedAt: dayDate(index + 1),
+      tokens: tokens(100 + index),
+    }),
+  )
+  const html = renderBody({ tasks, view: "day" })
+  const tags = svgTags(html)
+  assert.equal(tags.length, 2, "many-days view must render two chart svg elements")
+  assert.ok(tags[0]?.includes('width="580"'), "Tokens chart svg must give width 580 for 15 days")
+  assert.ok(tags[0]?.includes('height="158"'), "Tokens chart svg must keep height 158 for many days")
+  assert.ok(tags[1]?.includes('width="580"'), "Jobs chart svg must give width 580 for 15 days")
+  assert.ok(tags[1]?.includes('height="110"'), "Jobs chart svg must keep height 110 for many days")
+})
+
+test("Job view chart uses natural svg size with height 158", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "job" })
+  const tags = svgTags(html)
+  assert.equal(tags.length, 1, "job view must render one chart svg element")
+  assert.ok(tags[0]?.includes('width="320"'), "job chart svg must give natural width 320")
+  assert.ok(tags[0]?.includes('height="158"'), "job chart svg must give height 158")
+  assert.equal(tags[0]?.includes("preserveAspectRatio"), false, "job chart svg must not give preserveAspectRatio")
 })
 
 test("Day view with zero usage renders bars at zero height without NaN", () => {

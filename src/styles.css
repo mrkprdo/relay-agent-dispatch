@@ -4209,9 +4209,9 @@ button.runner__now:hover {
 
 .analytics-chart__svg {
   display: block;
-  width: 100%;
+  width: auto;
   height: auto;
-  min-width: 320px;
+  margin-inline: auto;
 }
 
 .analytics-chart__axis {
@@ -6273,10 +6273,6 @@ button.runner__now:hover {
 
   .analytics-chart__scroll {
     overflow-x: auto;
-  }
-
-  .analytics-chart__svg {
-    min-width: 480px;
   }
 
   .analytics__table-wrap {
