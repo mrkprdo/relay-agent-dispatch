@@ -81,6 +81,15 @@ test("docs describe git auto-init and missing-git guidance without stale reposit
   }
 })
 
+test("TaskDetail does not show follow-up-retry-fork help but shows job-detail help", () => {
+  const source = readFileSync(
+    join(root, "src", "components", "TaskDetail.tsx"),
+    "utf8",
+  )
+  assert.doesNotMatch(source, /follow-up-retry-fork/)
+  assert.match(source, /docs\s*=\s*["']job-detail["']/)
+})
+
 test("every docs= topic referenced in the UI exists in the manual", () => {
   const known = new Set(MANUAL_SECTIONS.map((section) => section.id))
   const componentDir = join(root, "src", "components")

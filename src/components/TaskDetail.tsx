@@ -392,7 +392,6 @@ export function TaskDetail({
                 Cancel job
               </button>
             ) : null}
-            <DocsButton docs="follow-up-retry-fork" />
             {finished && followUpTargets.length > 0 ? (
               <button
                 className="button button--tonal"
