@@ -63,13 +63,17 @@ import {
   deleteWorktree,
   ensureRepo,
   ensureWorktree,
+  expireWorktree,
   inspectRepo,
   isMerged,
+  listManagedWorktreeDirs,
   mergeWorktree,
+  removeManagedWorktreeDir,
   taskDiffSummary,
   worktreeHeadCommit,
   type RepoInfo,
 } from "./git"
+import { WORKTREE_EXPIRY_MS, selectExpiredWorktrees } from "./worktree-expiry"
 import {
   addLog,
   createTask,
@@ -106,6 +110,17 @@ import {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms))
+}
+
+function normalizeWorktreePath(path: string): string {
+  const full = resolve(path)
+  let canonical = full
+  try {
+    canonical = realpathSync.native(full)
+  } catch {
+    canonical = full
+  }
+  return process.platform === "win32" ? canonical.toLowerCase() : canonical
 }
 
 export function stableProjectPath(path: string): string {
@@ -392,7 +407,9 @@ export class Engine {
     const task = this.record.tasks.find((item) => item.id === taskID)
     if (!task) throw new Error("Job not found")
     const effectiveWorktreeMode: WorktreeMode =
-      task.worktree?.status === "merged" && worktreeMode === "continue"
+      (task.worktree?.status === "merged" ||
+        task.worktree?.status === "expired") &&
+      worktreeMode === "continue"
         ? "new"
         : worktreeMode
     if (startNow) {
@@ -432,17 +449,24 @@ export class Engine {
     if (this.runs.size >= this.capacity()) {
       throw new Error("All job slots are busy. Wait for a run to finish.")
     }
-    if (!quickShot && task.worktree?.status === "merged") {
+    if (
+      !quickShot &&
+      (task.worktree?.status === "merged" ||
+        task.worktree?.status === "expired")
+    ) {
       await this.requireFolder()
       const repo = await this.requireRepo()
       const previousBranch = task.worktree.branch
+      const previousStatus = task.worktree.status
       const worktree = await createWorktree(repo, task.id, "new")
       task.worktree = worktree
       this.consumeRepoInitLog(task)
       addLog(
         task,
         "info",
-        `Previous worktree ${previousBranch} was merged and cleaned up; created a fresh worktree ${worktree.branch} at ${worktree.workspace} from HEAD for this follow-up`,
+        previousStatus === "expired"
+          ? `Previous worktree ${previousBranch} expired and was removed; created a fresh worktree ${worktree.branch} at ${worktree.workspace} from HEAD for this follow-up`
+          : `Previous worktree ${previousBranch} was merged and cleaned up; created a fresh worktree ${worktree.branch} at ${worktree.workspace} from HEAD for this follow-up`,
       )
       if (worktree.warning) addLog(task, "warn", worktree.warning)
       this.touch()
@@ -2205,6 +2229,11 @@ export class Engine {
     if (!worktree) {
       throw new Error("This job has no worktree")
     }
+    if (worktree.status === "expired") {
+      throw new Error(
+        "This job worktree expired and was removed. Start a fresh worktree for this follow-up.",
+      )
+    }
     await ensureWorktree(worktree)
     worktree.status = "active"
     worktree.error = null
@@ -2387,6 +2416,34 @@ export class Engine {
       )
     }
     this.touch()
+  }
+
+  async expireStaleWorktrees(nowMs: number = Date.now()): Promise<void> {
+    const selected = new Set(selectExpiredWorktrees(this.record.tasks, nowMs))
+    for (const task of [...this.record.tasks]) {
+      const worktree = task.worktree
+      if (!worktree || !selected.has(worktree)) continue
+      if (this.runs.has(task.id)) continue
+      const priorStatus = worktree.status
+      try {
+        await expireWorktree(worktree)
+        worktree.status = "expired"
+        addLog(
+          task,
+          "info",
+          `Expired worktree ${worktree.branch} at ${worktree.path} after 1 day without activity`,
+        )
+        this.touch()
+      } catch (error) {
+        worktree.status = priorStatus
+        addLog(
+          task,
+          "warn",
+          `Could not expire worktree ${worktree.branch} at ${worktree.path}: ${formatError(error)}`,
+        )
+        this.touch()
+      }
+    }
   }
 
   private handlePermissions(task: Task | null, requests: PermissionRequest[]): void {
@@ -2648,6 +2705,8 @@ export class Engine {
 
 export class Engines {
   private engines = new Map<string, Engine>()
+  private expiryTimer: NodeJS.Timeout | null = null
+  private sweepingExpiredWorktrees = false
 
   constructor(
     private readonly store: Store,
@@ -2813,6 +2872,54 @@ export class Engines {
     for (const engine of this.all()) engine.autoStart()
   }
 
+  async sweepExpiredWorktrees(nowMs: number = Date.now()): Promise<void> {
+    if (this.sweepingExpiredWorktrees) return
+    this.sweepingExpiredWorktrees = true
+    try {
+      for (const engine of this.all()) {
+        try {
+          await engine.expireStaleWorktrees(nowMs)
+        } catch (error) {
+          console.warn(`Could not expire worktrees: ${formatError(error)}`)
+        }
+      }
+      const referenced = new Set<string>()
+      for (const record of Object.values(this.store.state.projects)) {
+        for (const task of record.tasks) {
+          const worktree = task.worktree
+          if (!worktree) continue
+          if (worktree.status === "merged" || worktree.status === "expired") continue
+          referenced.add(normalizeWorktreePath(worktree.path))
+        }
+      }
+      for (const dir of await listManagedWorktreeDirs()) {
+        if (referenced.has(normalizeWorktreePath(dir))) continue
+        try {
+          const info = await stat(dir).catch(() => null)
+          if (!info?.isDirectory()) continue
+          if (nowMs - info.mtimeMs < WORKTREE_EXPIRY_MS) continue
+          await removeManagedWorktreeDir(dir)
+        } catch (error) {
+          console.warn(
+            `Could not remove stale worktree folder ${dir}: ${formatError(error)}`,
+          )
+        }
+      }
+    } finally {
+      this.sweepingExpiredWorktrees = false
+    }
+  }
+
+  private scheduleExpirySweep(): void {
+    if (this.expiryTimer) return
+    this.expiryTimer = setInterval(() => {
+      void this.sweepExpiredWorktrees(Date.now()).catch((error: unknown) => {
+        console.warn(`Worktree expiry sweep did not finish: ${formatError(error)}`)
+      })
+    }, WORKTREE_EXPIRY_MS)
+    this.expiryTimer.unref()
+  }
+
   async start(): Promise<void> {
     const activePath = this.store.settings.projectPath
     if (activePath) {
@@ -2828,10 +2935,16 @@ export class Engines {
       await Promise.allSettled(orphaned.map((sessionID) => this.runtime.interrupt(sessionID)))
     }
     for (const engine of this.engines.values()) engine.invalidateRepo()
+    await this.sweepExpiredWorktrees(Date.now())
+    this.scheduleExpirySweep()
     this.autoStartAll()
   }
 
   async shutdown(): Promise<void> {
+    if (this.expiryTimer) {
+      clearInterval(this.expiryTimer)
+      this.expiryTimer = null
+    }
     await Promise.allSettled(this.all().map((engine) => engine.shutdown()))
     await this.store.flush()
   }

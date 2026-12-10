@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { open, realpath, rm, stat } from "node:fs/promises"
+import { open, readdir, realpath, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { isAbsolute, join, relative, resolve } from "node:path"
+import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type {
   GitChange,
   GitStatus,
@@ -990,6 +990,51 @@ export async function removeWorktree(worktree: TaskWorktree): Promise<void> {
 export async function deleteWorktree(worktree: TaskWorktree): Promise<void> {
   await removeWorktree(worktree)
   await tryGit(worktree.repoRoot, ["branch", "-D", worktree.branch])
+}
+
+export async function expireWorktree(worktree: TaskWorktree): Promise<void> {
+  if (!isManagedWorktree(worktree.path)) {
+    throw new Error(`Refusing to expire unmanaged worktree path: ${worktree.path}`)
+  }
+  const refreshedHead = await worktreeHeadCommit(worktree)
+  if (refreshedHead) worktree.headCommit = refreshedHead
+  await removeWorktree(worktree)
+  await tryGit(worktree.repoRoot, ["branch", "-D", worktree.branch])
+  worktree.status = "expired"
+}
+
+function managedWorktreeDepth(path: string): number | null {
+  const rel = relative(WORKTREE_BASE, resolve(path))
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null
+  const parts = rel.split(sep).filter(Boolean)
+  return parts.length
+}
+
+export async function listManagedWorktreeDirs(): Promise<string[]> {
+  const dirs: string[] = []
+  let digestEntries
+  try {
+    digestEntries = await readdir(WORKTREE_BASE, { withFileTypes: true })
+  } catch {
+    return dirs
+  }
+  for (const digestEntry of digestEntries) {
+    if (!digestEntry.isDirectory()) continue
+    const digestPath = join(WORKTREE_BASE, digestEntry.name)
+    const children = await readdir(digestPath, { withFileTypes: true }).catch(() => [])
+    for (const child of children) {
+      if (!child.isDirectory()) continue
+      dirs.push(join(digestPath, child.name))
+    }
+  }
+  return dirs.sort()
+}
+
+export async function removeManagedWorktreeDir(path: string): Promise<void> {
+  if (managedWorktreeDepth(path) !== 2) {
+    throw new Error(`Refusing to remove unmanaged worktree directory: ${path}`)
+  }
+  await removeTree(resolve(path))
 }
 
 export async function cleanupMergedWorktree(worktree: TaskWorktree): Promise<void> {

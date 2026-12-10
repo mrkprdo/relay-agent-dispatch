@@ -252,7 +252,7 @@ export interface LogEntry {
   sessionID?: string
 }
 
-export type WorktreeStatus = "active" | "ready" | "merged" | "failed"
+export type WorktreeStatus = "active" | "ready" | "merged" | "failed" | "expired"
 
 export type WorktreeMode = "new" | "continue"
 

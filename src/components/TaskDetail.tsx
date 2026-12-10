@@ -292,17 +292,21 @@ export function TaskDetail({
                   title={`${worktree.workspace} · ${worktree.branch} · ${
                     worktree.status === "merged"
                       ? `merged into ${worktree.baseBranch}`
-                      : worktree.error ?? `not merged into ${worktree.baseBranch}`
+                      : worktree.status === "expired"
+                        ? "expired and removed"
+                        : (worktree.error ?? `not merged into ${worktree.baseBranch}`)
                   }`}
                 >
                   <Icon name="layers" size={16} />
                   {worktree.status === "merged"
                     ? `Merged · ${worktree.baseBranch}`
-                    : worktree.status === "failed"
-                      ? "Handoff failed"
-                      : worktree.status === "ready"
-                        ? "Worktree ready"
-                        : "Worktree active"}
+                    : worktree.status === "expired"
+                      ? "Expired worktree"
+                      : worktree.status === "failed"
+                        ? "Handoff failed"
+                        : worktree.status === "ready"
+                          ? "Worktree ready"
+                          : "Worktree active"}
                 </span>
               ) : null}
               {task.harnessSessionID ? (
@@ -959,11 +963,13 @@ export function TaskDetail({
                 <p className="body-copy">
                   {worktree.status === "merged"
                     ? `Merged into ${worktree.baseBranch}`
-                    : worktree.error
-                      ? `Left unmerged for review — ${worktree.error}`
-                      : worktree.status === "failed"
-                        ? "Left unmerged for review"
-                        : "Worktree active"}
+                    : worktree.status === "expired"
+                      ? "Expired worktree — Relay removed the worktree"
+                      : worktree.error
+                        ? `Left unmerged for review — ${worktree.error}`
+                        : worktree.status === "failed"
+                          ? "Left unmerged for review"
+                          : "Worktree active"}
                 </p>
                 <div className="card__actions">
                   <button

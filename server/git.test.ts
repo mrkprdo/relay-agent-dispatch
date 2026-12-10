@@ -16,13 +16,16 @@ import {
   DiffUnavailableError,
   ensureRepo,
   ensureWorktree,
+  expireWorktree,
   fetchProject,
   inspectRepo,
   isGitAvailable,
   isMerged,
+  listManagedWorktreeDirs,
   mergeWorktree,
   projectGitStatus,
   pushCurrentBranch,
+  removeManagedWorktreeDir,
   removeWorktree,
   repoIdentity,
   taskDiffSummary,
@@ -1334,6 +1337,180 @@ test("taskFileDiff rejects files outside the diff and unsafe paths but fetches r
     }
   } finally {
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("expireWorktree refreshes headCommit and deletes folder and branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-expire-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_expire")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "base\ntask\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      const tip = (await git(root, "rev-parse", "relay/tsk_expire")).trim()
+      worktree.headCommit = null
+
+      await expireWorktree(worktree)
+      assert.equal(worktree.status, "expired")
+      assert.equal(worktree.headCommit, tip)
+      assert.equal(worktree.baseCommit, baseHead)
+      assert.equal(existsSync(worktree.path), false)
+      await assert.rejects(
+        run("git", ["rev-parse", "--verify", "relay/tsk_expire"], { cwd: root }),
+      )
+
+      const summary = await taskDiffSummary(worktree, "tsk_expire")
+      assert.equal(summary.mode, "commit")
+      assert.equal(summary.baseCommit, baseHead)
+      assert.equal(summary.headCommit, tip)
+      assert.equal(summary.fileCount, 1)
+
+      await expireWorktree(worktree)
+      assert.equal(worktree.status, "expired")
+      assert.equal(worktree.headCommit, tip)
+      assert.equal(existsSync(worktree.path), false)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("expireWorktree deletes the branch when the folder is already missing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-expire-missing-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+    const baseHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_expire_missing")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "base\ntask\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      const tip = (await git(root, "rev-parse", "relay/tsk_expire_missing")).trim()
+      worktree.headCommit = null
+      await rm(worktree.path, { recursive: true, force: true })
+      assert.equal(existsSync(worktree.path), false)
+
+      await expireWorktree(worktree)
+      assert.equal(worktree.status, "expired")
+      assert.equal(worktree.headCommit, tip)
+      assert.equal(worktree.baseCommit, baseHead)
+      await assert.rejects(
+        run("git", ["rev-parse", "--verify", "relay/tsk_expire_missing"], { cwd: root }),
+      )
+
+      const summary = await taskDiffSummary(worktree, "tsk_expire_missing")
+      assert.equal(summary.mode, "commit")
+      assert.equal(summary.headCommit, tip)
+      assert.equal(summary.fileCount, 1)
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("expireWorktree refuses an unmanaged path and leaves folder and branch intact", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-expire-unmanaged-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_expire_unmanaged")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      await assert.rejects(
+        expireWorktree({ ...worktree, path: root }),
+        /unmanaged worktree path/,
+      )
+      assert.equal(existsSync(root), true)
+      assert.equal(existsSync(worktree.path), true)
+      assert.equal(
+        (await git(root, "show", "relay/tsk_expire_unmanaged:a.txt")).trim(),
+        "task",
+      )
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("listManagedWorktreeDirs lists depth two dirs and removeManagedWorktreeDir removes one", async () => {
+  const base = join(tmpdir(), "relay-worktrees")
+  const digest = `expirytest${process.pid}${Date.now()}`
+  const child = join(base, digest, "tsk_expire_list")
+  try {
+    await mkdir(child, { recursive: true })
+    await writeFile(join(child, "marker.txt"), "marker\n", "utf8")
+
+    const dirs = await listManagedWorktreeDirs()
+    assert.ok(dirs.includes(child))
+
+    await removeManagedWorktreeDir(child)
+    assert.equal(existsSync(child), false)
+  } finally {
+    await rm(join(base, digest), { recursive: true, force: true })
+  }
+})
+
+test("removeManagedWorktreeDir refuses paths at the wrong depth or outside the base", async () => {
+  const base = join(tmpdir(), "relay-worktrees")
+  const digest = `expirydepth${process.pid}${Date.now()}`
+  const digestDir = join(base, digest)
+  const deepChild = join(digestDir, "tsk_deep", "nested")
+  const outside = await mkdtemp(join(tmpdir(), "relay-git-expire-outside-"))
+  try {
+    await mkdir(deepChild, { recursive: true })
+
+    await assert.rejects(
+      removeManagedWorktreeDir(digestDir),
+      /unmanaged worktree directory/,
+    )
+    assert.equal(existsSync(digestDir), true)
+
+    await assert.rejects(
+      removeManagedWorktreeDir(deepChild),
+      /unmanaged worktree directory/,
+    )
+    assert.equal(existsSync(deepChild), true)
+
+    await assert.rejects(
+      removeManagedWorktreeDir(outside),
+      /unmanaged worktree directory/,
+    )
+    assert.equal(existsSync(outside), true)
+  } finally {
+    await rm(digestDir, { recursive: true, force: true })
+    await rm(outside, { recursive: true, force: true })
   }
 })
 
