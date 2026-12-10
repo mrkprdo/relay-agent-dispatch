@@ -43,6 +43,7 @@ test("token usage is captured live and per session without double counting", asy
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.subagentModel = { providerID: "test-provider", id: "test-model" }
   })
 
   let sessionCount = 0
@@ -94,11 +95,13 @@ test("token usage is captured live and per session without double counting", asy
     })
     assert.equal(subtask.cost, 1.25)
     assert.deepEqual(subtask.tokens, task.tokens)
+    assert.deepEqual(subtask.model, { providerID: "test-provider", id: "test-model" })
 
     await engine.followUpTask(task.id, subtask.sessionID!, "And again?", { quickShot: true })
     await waitFor(() => task.followUps[0]?.status === "done", "Quick follow-up did not finish")
 
     const followUp = task.followUps[0]!
+    assert.deepEqual(followUp.model, { providerID: "test-provider", id: "test-model" })
     assert.equal(followUp.cost, 0.5)
     assert.deepEqual(followUp.tokens, {
       input: 80,

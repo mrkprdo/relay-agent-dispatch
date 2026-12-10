@@ -3,6 +3,7 @@ import type {
   AppState,
   ForkTaskInput,
   InquiryAnswer,
+  ModelChoice,
   Settings,
   SubtaskStatus,
   Task,
@@ -20,6 +21,7 @@ import {
   formatDuration,
   formatRelative,
   formatTokens,
+  modelLabel,
   plural,
   shortID,
   statusLabel,
@@ -1077,6 +1079,7 @@ function TokenUsageCard({
     tokens: Task["tokens"]
     cost: number
     sessionID: string | null
+    model?: ModelChoice | null
   }
   const rows: UsageRow[] = []
   if (task.reconUsage) {
@@ -1086,6 +1089,7 @@ function TokenUsageCard({
       tokens: task.reconUsage.tokens,
       cost: task.reconUsage.cost,
       sessionID: null,
+      model: task.reconUsage.model ?? null,
     })
   }
   if (task.harnessUsage) {
@@ -1095,6 +1099,7 @@ function TokenUsageCard({
       tokens: task.harnessUsage.tokens,
       cost: task.harnessUsage.cost,
       sessionID: task.harnessSessionID,
+      model: task.harnessUsage.model ?? null,
     })
   }
   for (const subtask of task.subtasks) {
@@ -1105,6 +1110,7 @@ function TokenUsageCard({
       tokens: subtask.tokens,
       cost: subtask.cost,
       sessionID: subtask.sessionID,
+      model: subtask.model ?? null,
     })
   }
   for (const followUp of task.followUps ?? []) {
@@ -1115,6 +1121,7 @@ function TokenUsageCard({
       tokens: followUp.tokens,
       cost: followUp.cost,
       sessionID: followUp.sessionID,
+      model: followUp.model ?? null,
     })
   }
   if (
@@ -1128,6 +1135,7 @@ function TokenUsageCard({
       tokens: task.verification.tokens,
       cost: task.verification.cost,
       sessionID: task.verification.sessionID,
+      model: task.verification.model ?? null,
     })
   }
 
@@ -1163,6 +1171,11 @@ function TokenUsageCard({
                   <span className="usage-row__label" title={row.label}>
                     {row.label}
                   </span>
+                  {modelLabel(row.model) ? (
+                    <span className="usage-row__model" title={modelLabel(row.model)}>
+                      {modelLabel(row.model)}
+                    </span>
+                  ) : null}
                   <span className="usage-row__meta">
                     {tokenUsageTotal(row.tokens) > 0
                       ? `${formatTokens(row.tokens)} tok`

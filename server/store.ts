@@ -26,6 +26,7 @@ import type {
 import { defaultSpecialtyAgents, normalizeAgentID, normalizeSpecialtyAgents } from "../shared/agents"
 import { normalizeEffort } from "../shared/effort"
 import {
+  normalizeModelChoice,
   normalizeSessionUsage,
   normalizeTokenUsage,
   zeroTokenUsage,
@@ -484,6 +485,7 @@ function recoverTasks(tasks: Task[]): {
     task.reconUsage = normalizeSessionUsage(task.reconUsage)
     if (task.verification) {
       task.verification.tokens = normalizeTokenUsage(task.verification.tokens)
+      task.verification.model = normalizeModelChoice(task.verification.model)
       task.verification.cost =
         typeof task.verification.cost === "number" &&
         Number.isFinite(task.verification.cost) &&
@@ -493,6 +495,7 @@ function recoverTasks(tasks: Task[]): {
     }
     for (const subtask of task.subtasks ?? []) {
       subtask.tokens = normalizeTokenUsage(subtask.tokens)
+      subtask.model = normalizeModelChoice(subtask.model)
       const agentId = normalizeAgentID(subtask.agentId)
       if (agentId) subtask.agentId = agentId
       else delete subtask.agentId
@@ -506,6 +509,7 @@ function recoverTasks(tasks: Task[]): {
       followUp.attachments = normalizeAttachments(followUp.attachments)
       followUp.quickShot = followUp.quickShot === true
       followUp.tokens = normalizeTokenUsage(followUp.tokens)
+      followUp.model = normalizeModelChoice(followUp.model)
     }
     if (task.worktree === undefined) task.worktree = null
     if (task.worktree) {

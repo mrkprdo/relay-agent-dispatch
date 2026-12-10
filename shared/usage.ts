@@ -1,11 +1,29 @@
-import type { SessionUsage, TokenUsage } from "./types"
+import type { ModelChoice, SessionUsage, TokenUsage } from "./types"
 
 export function zeroTokenUsage(): TokenUsage {
   return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
 }
 
 export function zeroSessionUsage(): SessionUsage {
-  return { cost: 0, tokens: zeroTokenUsage() }
+  return { cost: 0, tokens: zeroTokenUsage(), model: null }
+}
+
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value.trim() : ""
+}
+
+export function normalizeModelChoice(raw: unknown): ModelChoice | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const value = raw as Record<string, unknown>
+  const providerID = textValue(value.providerID)
+  const id = textValue(value.id)
+  if (!providerID || !id) return null
+  const model: ModelChoice = { providerID, id }
+  const variant = textValue(value.variant)
+  if (variant) model.variant = variant
+  const label = textValue(value.label)
+  if (label) model.label = label
+  return model
 }
 
 export function tokenUsageTotal(tokens: TokenUsage): number {
@@ -50,5 +68,9 @@ export function normalizeTokenUsage(raw: unknown): TokenUsage {
 export function normalizeSessionUsage(raw: unknown): SessionUsage | undefined {
   if (!raw || typeof raw !== "object") return undefined
   const value = raw as Partial<SessionUsage>
-  return { cost: count(value.cost), tokens: normalizeTokenUsage(value.tokens) }
+  return {
+    cost: count(value.cost),
+    tokens: normalizeTokenUsage(value.tokens),
+    model: normalizeModelChoice(value.model),
+  }
 }

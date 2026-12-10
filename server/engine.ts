@@ -34,6 +34,7 @@ import { buildForkDraft, canForkTask, FORK_TITLE_LIMIT } from "../shared/fork"
 import {
   addTokenUsage,
   diffTokenUsage,
+  normalizeModelChoice,
   zeroSessionUsage,
   zeroTokenUsage,
 } from "../shared/usage"
@@ -151,6 +152,13 @@ async function assertDirectory(path: string): Promise<string> {
 function describeChoice(model: ModelChoice | null, effort: string | null): string {
   const name = model ? `${model.providerID}/${model.id}` : "server default model"
   return effort && model ? `${name} · effort ${effort}` : name
+}
+
+function sessionModel(
+  session: SessionInfo | { id: string },
+  fallback: ModelChoice | null,
+): ModelChoice | null {
+  return normalizeModelChoice((session as SessionInfo).model) ?? normalizeModelChoice(fallback)
 }
 
 interface RunContext {
@@ -543,6 +551,7 @@ export class Engine {
       error: null,
       cost: 0,
       tokens: zeroTokenUsage(),
+      model: subtask.model ?? null,
       startedAt: Date.now(),
       finishedAt: null,
     }
@@ -772,6 +781,8 @@ export class Engine {
         })
         subtask.sessionID = session.id
         followUp.sessionID = session.id
+        subtask.model = sessionModel(session, withEffort(profile.model, profile.effort))
+        followUp.model = subtask.model
         addLog(task, "info", "Follow-up session opened for promoted quick-shot job", session.id)
         this.touch()
       }
@@ -1198,6 +1209,7 @@ export class Engine {
         readOnly: true,
       })
       subtask.sessionID = session.id
+      subtask.model = sessionModel(session, withEffort(profile.model, profile.effort))
       addLog(task, "info", "Quick shot session opened", session.id)
       this.touch()
 
@@ -1461,6 +1473,10 @@ export class Engine {
         readOnly: plannerProfile.readOnly,
       })
       task.harnessSessionID = planSession.id
+      ;(task.harnessUsage ??= zeroSessionUsage()).model = sessionModel(
+        planSession,
+        withEffort(plannerProfile.model, plannerProfile.effort),
+      )
       addLog(task, "info", "Harness session opened", planSession.id)
       this.touch()
 
@@ -1687,6 +1703,12 @@ export class Engine {
       this.touch(() => {
         if (this.record.project) this.record.project.reconSessionID = session.id
       })
+      if (task) {
+        ;(task.reconUsage ??= zeroSessionUsage()).model = sessionModel(
+          session,
+          withEffort(plannerProfile.model, plannerProfile.effort),
+        )
+      }
       const usage = task
         ? this.liveUsage((cost, tokens) => {
             task.cost += cost
@@ -1815,6 +1837,7 @@ export class Engine {
         })
         sessionID = session.id
         preverify.sessionID = session.id
+        preverify.model = sessionModel(session, withEffort(profile.model, profile.effort))
         addLog(task, "info", `Subagent ${preverify.id} session opened`, session.id)
         this.touch()
       }
@@ -1914,6 +1937,10 @@ export class Engine {
       allowQuestions: settings.allowQuestions,
     })
     task.verification.sessionID = session.id
+    task.verification.model = sessionModel(
+      session,
+      withEffort(verifierProfile.model, verifierProfile.effort),
+    )
     addLog(task, "info", "Verifier session opened", session.id)
     this.touch()
 
@@ -2088,6 +2115,9 @@ export class Engine {
             readOnly: profile.readOnly,
           })
       subtask.sessionID = session.id
+      if (!resumedSessionID) {
+        subtask.model = sessionModel(session, withEffort(profile.model, profile.effort))
+      }
       addLog(
         task,
         "info",
