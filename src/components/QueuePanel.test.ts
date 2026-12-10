@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { createElement, type ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { RunnerState, Task } from "../../shared/types"
-import { QueuePanel } from "./QueuePanel"
+import { filterQueueTasks, QueuePanel } from "./QueuePanel"
 
 type QueuePanelProps = ComponentProps<typeof QueuePanel>
 
@@ -151,4 +152,109 @@ test("queued tasks show counts and Auto-run text in subtitle", () => {
   const noAutoRunHtml = render(true, false, tasks)
   assert.ok(subtitle(noAutoRunHtml).includes("1 queued"), "queued count must render in subtitle")
   assert.equal(subtitle(noAutoRunHtml).includes("Auto-run"), false, "subtitle must not show Auto-run")
+})
+
+test("search button renders beside segmented control in queue__tabs row", () => {
+  const html = render(true, false, [makeTask()])
+  assert.ok(html.includes("queue__tabs"), "queue__tabs row must render")
+  assert.ok(html.includes('aria-label="Search"'), "search button must render")
+  assert.ok(html.includes('aria-expanded="false"'), "search button must start collapsed")
+  const segmented = html.indexOf("segmented")
+  const search = html.indexOf('aria-label="Search"')
+  assert.ok(segmented !== -1 && search !== -1 && segmented < search, "search button must render after segmented control")
+})
+
+test("search input does not render when search is closed", () => {
+  const html = render(true, false, [makeTask()])
+  assert.equal(html.includes("queue__search-row"), false, "search row must not render when closed")
+  assert.equal(html.includes("queue__search-input"), false, "search input must not render when closed")
+  assert.equal(html.includes("<input"), false, "input element must not render when closed")
+  assert.equal(html.includes('placeholder="Search jobs"'), false, "search placeholder must not render when closed")
+})
+
+const filterTasks = [
+  makeTask({ id: "t1", seq: 1, title: "Fix Login Bug", brief: "Repair auth flow" }),
+  makeTask({ id: "t2", seq: 12, title: "Add Dashboard", brief: "Build chart panel" }),
+  makeTask({ id: "t3", seq: 3, title: "Update Docs", brief: "Write login guide" }),
+]
+
+function filterIds(query: string): string[] {
+  return filterQueueTasks(filterTasks, query).map((task) => task.id)
+}
+
+test("filterQueueTasks matches title text", () => {
+  assert.deepEqual(filterIds("dashboard"), ["t2"])
+  assert.deepEqual(filterIds("Dash"), ["t2"])
+})
+
+test("filterQueueTasks matches brief text", () => {
+  assert.deepEqual(filterIds("chart"), ["t2"])
+  assert.deepEqual(filterIds("repair auth"), ["t1"])
+})
+
+test("filterQueueTasks matches seq text", () => {
+  assert.deepEqual(filterIds("12"), ["t2"])
+  assert.deepEqual(filterIds("3"), ["t3"])
+})
+
+test("filterQueueTasks matches case-insensitive text", () => {
+  assert.deepEqual(filterIds("LOGIN"), ["t1", "t3"])
+  assert.deepEqual(filterIds("fix login"), ["t1"])
+})
+
+test("filterQueueTasks returns all tasks for blank query", () => {
+  assert.deepEqual(filterIds(""), ["t1", "t2", "t3"])
+  assert.deepEqual(filterIds("   "), ["t1", "t2", "t3"])
+})
+
+test("filterQueueTasks trims query text", () => {
+  assert.deepEqual(filterIds("  dashboard  "), ["t2"])
+})
+
+test("filterQueueTasks returns empty list for no-match query", () => {
+  assert.deepEqual(filterIds("no-such-job"), [])
+})
+
+test("filterQueueTasks matches padded seq text", () => {
+  assert.deepEqual(filterIds("01"), ["t1"])
+})
+
+const queuePanelSource = readFileSync(new URL("./QueuePanel.tsx", import.meta.url), "utf8")
+const queueStyles = readFileSync(new URL("../styles.css", import.meta.url), "utf8")
+
+test("search button click opens the search input", () => {
+  assert.ok(queuePanelSource.includes("onClick={() => setSearchOpen(true)}"), "search button must open search")
+  assert.ok(queuePanelSource.includes('className="queue__search-row"'), "search row must render when open")
+  assert.ok(queuePanelSource.includes('placeholder="Search jobs"'), "search input must render when open")
+})
+
+test("blur closes the search input and clears the query", () => {
+  assert.ok(queuePanelSource.includes("onBlur={closeSearch}"), "search input must close on blur")
+  assert.ok(queuePanelSource.includes("function closeSearch()"), "closeSearch helper must exist")
+  assert.ok(queuePanelSource.includes("setSearchOpen(false)"), "closeSearch must hide the search input")
+  assert.ok(queuePanelSource.includes('setQuery("")'), "closeSearch must clear the query")
+})
+
+test("Escape closes the search input and clears the query", () => {
+  assert.ok(queuePanelSource.includes('event.key === "Escape"'), "search input must check Escape")
+  const escapeAt = queuePanelSource.indexOf('event.key === "Escape"')
+  assert.ok(queuePanelSource.slice(escapeAt).includes("closeSearch()"), "Escape must call closeSearch")
+})
+
+test("search filter applies to the current tab list only", () => {
+  assert.ok(queuePanelSource.includes("filterQueueTasks("), "visible list must use the filter helper")
+  assert.ok(
+    queuePanelSource.includes('tab === "active" ? activeTasks : [...historyTasks].reverse()'),
+    "filter input must come from the open tab",
+  )
+})
+
+test("no-match query shows the no-matching-jobs text", () => {
+  assert.ok(queuePanelSource.includes("No matching jobs. Try a different search."), "no-match text must exist")
+})
+
+test("queue search styles exist", () => {
+  assert.ok(queueStyles.includes(".queue__tabs {"), "queue__tabs style must exist")
+  assert.ok(queueStyles.includes(".queue__search-row {"), "queue__search-row style must exist")
+  assert.ok(queueStyles.includes(".queue__search-input {"), "queue__search-input style must exist")
 })

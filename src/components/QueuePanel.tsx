@@ -27,6 +27,21 @@ function statusIcon(status: TaskStatus): IconName {
   return "clock"
 }
 
+export function filterQueueTasks(tasks: Task[], query: string): Task[] {
+  const normalized = (query ?? "").trim().toLowerCase()
+  if (!normalized) return [...tasks]
+  return tasks.filter((task) => {
+    const seq = String(task.seq ?? "")
+    const paddedSeq = seq.padStart(2, "0")
+    return (
+      (task.title ?? "").toLowerCase().includes(normalized) ||
+      (task.brief ?? "").toLowerCase().includes(normalized) ||
+      seq.includes(normalized) ||
+      paddedSeq.includes(normalized)
+    )
+  })
+}
+
 function statusToneClass(status: TaskStatus): string {
   if (status === "done") return "done"
   if (status === "failed") return "failed"
@@ -75,6 +90,9 @@ export function QueuePanel({
   onReviewInquiries,
 }: QueuePanelProps) {
   const [tab, setTab] = useState<"active" | "history">("active")
+  const [searchOpen, setSearchOpen] = useState(false)
+  const [query, setQuery] = useState("")
+  const inputRef = useRef<HTMLInputElement>(null)
   const lastSelection = useRef("")
   const activeTasks = tasks.filter(isActive)
   const historyTasks = tasks.filter((task) => !isActive(task))
@@ -85,7 +103,10 @@ export function QueuePanel({
       task.status === "planning" ||
       task.status === "reviewing",
   ).length
-  const visible = tab === "active" ? activeTasks : [...historyTasks].reverse()
+  const visible = filterQueueTasks(
+    tab === "active" ? activeTasks : [...historyTasks].reverse(),
+    query,
+  )
   const currentTask = tasks.find((task) => task.id === runner.currentTaskID) ?? null
 
   useEffect(() => {
@@ -96,6 +117,17 @@ export function QueuePanel({
     lastSelection.current = key
     setTab(isActive(task) ? "active" : "history")
   }, [tasks, selectedID])
+
+  useEffect(() => {
+    if (searchOpen) {
+      inputRef.current?.focus()
+    }
+  }, [searchOpen])
+
+  function closeSearch() {
+    setSearchOpen(false)
+    setQuery("")
+  }
 
   function move(taskID: string, direction: -1 | 1) {
     const ids = activeTasks.map((task) => task.id)
@@ -240,26 +272,57 @@ export function QueuePanel({
         </section>
       ) : null}
 
-      <div className="segmented" role="tablist" aria-label="Queue view">
+      <div className="queue__tabs">
+        <div className="segmented" role="tablist" aria-label="Queue view">
+          <button
+            role="tab"
+            aria-selected={tab === "active"}
+            className={`segmented__item${tab === "active" ? " is-selected" : ""}`}
+            onClick={() => setTab("active")}
+          >
+            Active
+            <span className="segmented__count">{activeTasks.length}</span>
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === "history"}
+            className={`segmented__item${tab === "history" ? " is-selected" : ""}`}
+            onClick={() => setTab("history")}
+          >
+            History
+            <span className="segmented__count">{historyTasks.length}</span>
+          </button>
+        </div>
         <button
-          role="tab"
-          aria-selected={tab === "active"}
-          className={`segmented__item${tab === "active" ? " is-selected" : ""}`}
-          onClick={() => setTab("active")}
+          className="icon-button"
+          onClick={() => setSearchOpen(true)}
+          aria-label="Search"
+          aria-expanded={searchOpen}
+          title="Search jobs"
         >
-          Active
-          <span className="segmented__count">{activeTasks.length}</span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={tab === "history"}
-          className={`segmented__item${tab === "history" ? " is-selected" : ""}`}
-          onClick={() => setTab("history")}
-        >
-          History
-          <span className="segmented__count">{historyTasks.length}</span>
+          <Icon name="search" size={20} />
         </button>
       </div>
+
+      {searchOpen ? (
+        <div className="queue__search-row">
+          <input
+            ref={inputRef}
+            className="input queue__search-input"
+            type="search"
+            aria-label="Search jobs"
+            placeholder="Search jobs"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onBlur={closeSearch}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                closeSearch()
+              }
+            }}
+          />
+        </div>
+      ) : null}
 
       <div className="queue__list" role="listbox" aria-label={`${tab} jobs`}>
         {visible.length === 0 ? (
@@ -267,8 +330,14 @@ export function QueuePanel({
             <span className="queue__empty-icon">
               <Icon name={tab === "active" ? "inbox" : "clock"} size={26} />
             </span>
-            <p>{tab === "active" ? "No active jobs." : "Finished jobs land here."}</p>
-            {tab === "active" ? (
+            <p>
+              {query.trim()
+                ? "No matching jobs. Try a different search."
+                : tab === "active"
+                  ? "No active jobs."
+                  : "Finished jobs land here."}
+            </p>
+            {tab === "active" && !query.trim() ? (
               <button
                 className="button button--tonal button--small"
                 onClick={onNew}
