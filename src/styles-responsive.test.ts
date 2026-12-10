@@ -215,7 +215,7 @@ test("wide desktop header row and mobile breakpoints are unchanged", () => {
   )
 })
 
-test("closed terminal still clears the terminal bar for fab and toasts", () => {
+test("fab still clears the terminal bar and toasts sit below the topbar at the upper right", () => {
   const fab = ruleBodies([css], ".fab")
   assert.ok(
     fab.some((body) =>
@@ -226,10 +226,16 @@ test("closed terminal still clears the terminal bar for fab and toasts", () => {
 
   const toasts = ruleBodies([css], ".toasts")
   assert.ok(
-    toasts.some((body) =>
-      hasDecl(body, "bottom", "calc(24px + var(--terminal-dock-offset, 0px))"),
-    ),
-    "base toasts bottom must ride on --terminal-dock-offset",
+    toasts.some((body) => hasDecl(body, "top", "calc(64px + 12px)")),
+    "base toasts top must sit just below the 64px topbar",
+  )
+  assert.ok(
+    toasts.some((body) => hasDecl(body, "right", "16px")),
+    "base toasts must sit at the upper right corner",
+  )
+  assert.ok(
+    toasts.every((body) => !body.includes("bottom:")),
+    "toasts must not use a bottom offset",
   )
 
   const bar = ruleBodies([css], ".terminal-bar")
@@ -344,7 +350,7 @@ test("D4: project and git chips share the second topbar row at 860px", () => {
   )
 })
 
-test("D5: terminal dock stays pinned to the viewport bottom at 860px and toasts clear it at 560px", () => {
+test("D5: terminal dock stays pinned to the viewport bottom at 860px and toasts clear the wrapped topbar at 860px and 560px", () => {
   const mobile = mediaBlocks(860)
   const dock = ruleBodies(mobile, ".terminal-dock")
   assert.ok(
@@ -355,11 +361,24 @@ test("D5: terminal dock stays pinned to the viewport bottom at 860px and toasts 
     dock.some((body) => hasDecl(body, "bottom", "0")),
     "terminal dock must stick to the viewport bottom",
   )
+  const mobileToasts = ruleBodies(mobile, ".toasts")
+  assert.ok(
+    mobileToasts.some((body) => hasDecl(body, "top", "calc(114px + 12px)")),
+    "toasts top must clear the wrapped topbar at 860px",
+  )
+  assert.ok(
+    mobileToasts.every((body) => !body.includes("bottom:")),
+    "toasts must not use a bottom offset at 860px",
+  )
   const small = mediaBlocks(560)
   const toasts = ruleBodies(small, ".toasts")
   assert.ok(
-    toasts.some((body) => hasDecl(body, "bottom", "84px")),
-    "toasts must clear the pinned terminal bar at 560px",
+    toasts.some((body) => hasDecl(body, "top", "calc(108px + 12px)")),
+    "toasts top must clear the wrapped topbar at 560px",
+  )
+  assert.ok(
+    toasts.every((body) => !body.includes("bottom:")),
+    "toasts must not use a bottom offset at 560px",
   )
 })
 

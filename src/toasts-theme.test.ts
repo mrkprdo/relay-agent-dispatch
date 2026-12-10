@@ -196,6 +196,18 @@ test("toasts keep position, live-region, and dismiss behavior", () => {
   const toastsBody = ruleBody(css, ".toasts")
   assert.ok(toastsBody, "expected a .toasts rule")
   assert.ok(toastsBody.includes("position: fixed"), ".toasts must stay fixed positioned")
+  assert.ok(
+    toastsBody.includes("top: calc(64px + 12px)"),
+    ".toasts must sit just below the 64px topbar",
+  )
+  assert.ok(toastsBody.includes("right: 16px"), ".toasts must sit at the upper right corner")
+  assert.ok(!toastsBody.includes("bottom:"), ".toasts must not use a bottom offset")
+  assert.ok(!toastsBody.includes("left:"), ".toasts must not use a left offset")
+  assert.ok(!toastsBody.includes("transform:"), ".toasts must not use a transform offset")
+  assert.ok(
+    toastsBody.includes("align-items: flex-end"),
+    ".toasts items must hug the right edge",
+  )
   const toastBody = ruleBody(css, ".toast")
   assert.ok(toastBody, "expected a base .toast rule")
   assert.ok(toastBody.includes("animation:"), ".toast must keep its entrance animation")
