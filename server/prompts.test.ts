@@ -6,6 +6,8 @@ import {
   followUpPrompt,
   handoffRule,
   ISSUE_MAX_CHARS,
+  mentionLines,
+  mentionTokens,
   parsePlan,
   parsePreverify,
   parseReconBrief,
@@ -986,4 +988,73 @@ test("retry, follow-up, promoted, and quick prompts carry STE100 and caps", () =
   const quickFollowUp = quickFollowUpPrompt("And why?")
   assert.ok(quickFollowUp.includes(STE100_STYLE_BLOCK))
   assert.doesNotMatch(quickFollowUp, /SUMMARY:/)
+})
+
+test("mention tokens are distinct and come from title and brief", () => {
+  assert.deepEqual(
+    mentionTokens({
+      title: "Use @impeccable at start",
+      brief: "Also @coder and @impeccable again. Mail user@example.com. Use @fresh-start.",
+    }),
+    ["@impeccable", "@coder", "@fresh-start"],
+  )
+  assert.deepEqual(mentionLines({ title: "Plain title", brief: "Plain brief." }), [])
+})
+
+test("mention tokens come from a title start, a paren, and a new line in a brief", () => {
+  assert.deepEqual(
+    mentionTokens({
+      title: "@impeccable fix the header",
+      brief: "Use (@coder), then @plan: split it.\nThen @init, done.",
+    }),
+    ["@impeccable", "@coder", "@plan", "@init"],
+  )
+})
+
+test("mention tokens strip a trailing separator and skip a lone or hyphen led at sign", () => {
+  assert.deepEqual(
+    mentionTokens({
+      title: "Run @coder- now",
+      brief: "A lone @ sign. A bad @-token. A path @coder/run.",
+    }),
+    ["@coder", "@coder/run"],
+  )
+  assert.deepEqual(mentionTokens({ title: "Mail a@b.com", brief: "No control here." }), [])
+})
+
+test("plan, subtask, and quick prompts show mention lines after job text", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const mentioned = {
+    ...task,
+    title: "Add the thing @impeccable",
+    brief: "Do it with @coder. Repeat @coder.",
+  }
+  const prompts = [
+    planPrompt(mentioned, project, 3, "C:/tmp/relay/tsk_31"),
+    subtaskPrompt(mentioned, project, plan, subtask, [], false, "C:/tmp/relay/tsk_31"),
+    quickShotPrompt(
+      { seq: mentioned.seq, title: mentioned.title, brief: mentioned.brief },
+      "C:/repo",
+    ),
+    retrySubtaskPrompt(mentioned, subtask),
+  ]
+  for (const prompt of prompts) {
+    assert.match(prompt, /Named controls:/)
+    assert.match(prompt, /- Load and follow the @impeccable control\./)
+    assert.match(prompt, /- Load and follow the @coder control\./)
+    assert.equal(prompt.split("- Load and follow the @coder control.").length - 1, 1)
+    assert.ok(prompt.indexOf(mentioned.brief) < prompt.indexOf("Named controls:"))
+  }
+
+  const plain = { ...task, title: "Add the thing", brief: "Do it." }
+  const plainPrompts = [
+    planPrompt(plain, project, 3, "C:/tmp/relay/tsk_31"),
+    subtaskPrompt(plain, project, plan, subtask, [], false, "C:/tmp/relay/tsk_31"),
+    quickShotPrompt({ seq: plain.seq, title: plain.title, brief: plain.brief }, "C:/repo"),
+    retrySubtaskPrompt(plain, subtask),
+  ]
+  for (const prompt of plainPrompts) {
+    assert.doesNotMatch(prompt, /Named controls:/)
+    assert.doesNotMatch(prompt, /Load and follow/)
+  }
 })

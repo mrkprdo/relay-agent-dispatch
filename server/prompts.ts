@@ -132,6 +132,31 @@ export function attachmentLines(attachments: TaskAttachment[] | undefined): stri
   ]
 }
 
+export function mentionTokens(task: Pick<Task, "title" | "brief">): string[] {
+  const tokens: string[] = []
+  const seen = new Set<string>()
+  for (const text of [task.title, task.brief]) {
+    for (const match of text.matchAll(/(?<![A-Za-z0-9_.-])@([A-Za-z0-9_][A-Za-z0-9_.\-/]*)/g)) {
+      const id = match[1]?.replace(/[.\-/]+$/, "")
+      if (!id) continue
+      const token = `@${id}`
+      if (seen.has(token)) continue
+      seen.add(token)
+      tokens.push(token)
+    }
+  }
+  return tokens
+}
+
+export function mentionLines(task: Pick<Task, "title" | "brief">): string[] {
+  const tokens = mentionTokens(task)
+  if (tokens.length === 0) return []
+  return [
+    "Named controls:",
+    ...tokens.map((token) => `- Load and follow the ${token} control.`),
+  ]
+}
+
 export function handoffRule(): string {
   return "- Relay never pushes. Do not push, open a pull request, or claim that the base branch was pushed. Pushing and remote CI are manual actions from the project git chip after the job finishes. Verify the working tree only."
 }
@@ -183,6 +208,7 @@ export function planPrompt(
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
     jobText(task),
+    ...mentionLines(task),
     "",
     ...attachmentLines(task.attachments),
     "Turn this job into a plan for fresh coding subagents.",
@@ -264,6 +290,7 @@ export function subtaskPrompt(
     "",
     "Overall job brief:",
     jobText(task),
+    ...mentionLines(task),
     "",
     ...attachmentLines(task.attachments),
     `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
@@ -315,6 +342,7 @@ export function retrySubtaskPrompt(
     "",
     "Overall job brief:",
     jobText(task),
+    ...mentionLines(task),
     "",
     "Your subtask:",
     subtask.title,
@@ -348,6 +376,7 @@ export function quickShotPrompt(
     ...attachmentLines(task.attachments),
     "Question:",
     jobText(task),
+    ...mentionLines(task),
   ].join("\n")
 }
 

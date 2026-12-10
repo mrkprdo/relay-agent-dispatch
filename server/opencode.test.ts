@@ -8,6 +8,9 @@ let fake: Server
 let fakeURL = ""
 let malformed: Server
 let malformedURL = ""
+let controls: Server
+let controlsURL = ""
+let controlsRequests: string[] = []
 
 before(async () => {
   fake = createServer((_req, res) => {
@@ -34,11 +37,41 @@ before(async () => {
   const malformedAddress = malformed.address()
   assert.ok(malformedAddress && typeof malformedAddress === "object")
   malformedURL = `http://127.0.0.1:${malformedAddress.port}`
+
+  controls = createServer((req, res) => {
+    controlsRequests.push(req.url ?? "")
+    const url = req.url ?? ""
+    const data = url.includes("skill")
+      ? [
+          { id: "zeta", name: "zeta", description: "Zeta skill", path: "/zeta", content: "" },
+          { id: "alpha", name: "alpha", path: "/alpha", content: "" },
+          { name: "no-id", path: "/no-id", content: "" },
+        ]
+      : url.includes("command")
+        ? [{ name: "init" }, { name: "help", description: "Help command" }]
+        : [
+            {
+              id: "build",
+              name: "Build",
+              mode: "primary",
+              hidden: false,
+              description: "Build agent",
+            },
+            { id: "hidden", name: "Hidden", mode: "subagent", hidden: true },
+          ]
+    res.writeHead(200, { "content-type": "application/json" })
+    res.end(JSON.stringify({ location: { directory: process.cwd() }, data }))
+  })
+  await new Promise<void>((resolve) => controls.listen(0, "127.0.0.1", resolve))
+  const controlsAddress = controls.address()
+  assert.ok(controlsAddress && typeof controlsAddress === "object")
+  controlsURL = `http://127.0.0.1:${controlsAddress.port}`
 })
 
 after(async () => {
   await new Promise<void>((resolve) => fake.close(() => resolve()))
   await new Promise<void>((resolve) => malformed.close(() => resolve()))
+  await new Promise<void>((resolve) => controls.close(() => resolve()))
 })
 
 function runtimeFor(url: string): Runtime {
@@ -88,6 +121,65 @@ test("listAgents fails with the server mismatch instead of crashing on missing d
     assert.doesNotMatch(error.message, /reading 'filter'/)
     return true
   })
+})
+
+test("listSkills fails with the server mismatch instead of crashing on missing data", async () => {
+  await assert.rejects(runtimeFor(fakeURL).listSkills(process.cwd()), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /did not respond like an OpenCode service/)
+    assert.doesNotMatch(error.message, /reading 'filter'/)
+    return true
+  })
+})
+
+test("listCommands fails with the server mismatch instead of crashing on missing data", async () => {
+  await assert.rejects(runtimeFor(fakeURL).listCommands(process.cwd()), (error: unknown) => {
+    assert.ok(error instanceof Error)
+    assert.match(error.message, /did not respond like an OpenCode service/)
+    assert.doesNotMatch(error.message, /reading 'filter'/)
+    return true
+  })
+})
+
+test("listControls gives an empty array for an absent or unknown kind", async () => {
+  assert.deepEqual(await runtimeFor(fakeURL).listControls(process.cwd(), ""), [])
+  assert.deepEqual(await runtimeFor(fakeURL).listControls(process.cwd(), "bogus"), [])
+})
+
+test("listSkills maps skills, gives description an empty string fallback, and filters missing id", async () => {
+  controlsRequests = []
+  const skills = await runtimeFor(controlsURL).listSkills(process.cwd())
+  assert.deepEqual(
+    skills,
+    [
+      { kind: "skill", id: "alpha", name: "alpha", description: "" },
+      { kind: "skill", id: "zeta", name: "zeta", description: "Zeta skill" },
+    ],
+    controlsRequests.join("\n"),
+  )
+})
+
+test("listCommands maps the command name to id and gives description an empty string fallback", async () => {
+  controlsRequests = []
+  const commands = await runtimeFor(controlsURL).listCommands(process.cwd())
+  assert.deepEqual(
+    commands,
+    [
+      { kind: "command", id: "help", name: "help", description: "Help command" },
+      { kind: "command", id: "init", name: "init", description: "" },
+    ],
+    controlsRequests.join("\n"),
+  )
+})
+
+test("listControls maps agents and filters hidden agents", async () => {
+  controlsRequests = []
+  const agents = await runtimeFor(controlsURL).listControls(process.cwd(), "agent")
+  assert.deepEqual(
+    agents,
+    [{ kind: "agent", id: "build", name: "Build", description: "Build agent" }],
+    controlsRequests.join("\n"),
+  )
 })
 
 test("transcript fails with the server mismatch instead of crashing on missing data", async () => {

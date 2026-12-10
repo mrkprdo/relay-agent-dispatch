@@ -207,6 +207,7 @@ test("representative GET wrappers hit their paths", async () => {
     [() => api.health(), "/api/opencode/health"],
     [() => api.models(), "/api/opencode/models"],
     [() => api.agents(), "/api/opencode/agents"],
+    [() => api.controls("agent"), "/api/opencode/controls?kind=agent"],
     [() => api.transcript("ses-9"), "/api/sessions/ses-9/transcript"],
     [() => api.terminalShells(), "/api/terminal/shells"],
   ]
@@ -218,6 +219,29 @@ test("representative GET wrappers hit their paths", async () => {
     assert.equal(call.init?.method, undefined)
     assert.equal(headersOf(call)["content-type"], "application/json")
   }
+})
+
+test("controls GETs /api/opencode/controls with the kind and returns parsed JSON", async () => {
+  const controls = [
+    { kind: "skill", id: "impeccable", name: "impeccable", description: "Design" },
+    { kind: "command", id: "init", name: "init", description: "" },
+  ]
+  stubFetch(() => jsonResponse(controls))
+  const result = await api.controls("skill")
+  assert.deepEqual(result, controls)
+  const call = lastCall()
+  assert.equal(call.url, "/api/opencode/controls?kind=skill")
+  assert.equal(call.init?.method, undefined)
+  assert.equal(headersOf(call)["content-type"], "application/json")
+})
+
+test("controls without a kind GETs /api/opencode/controls with no query", async () => {
+  stubFetch(() => jsonResponse([]))
+  const result = await api.controls()
+  assert.deepEqual(result, [])
+  const call = lastCall()
+  assert.equal(call.url, "/api/opencode/controls")
+  assert.equal(call.init?.method, undefined)
 })
 
 test("a non-ok response with a JSON error throws that message", async () => {

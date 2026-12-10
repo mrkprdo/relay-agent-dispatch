@@ -10,6 +10,8 @@ import type {
   InquiryAnswer,
   RetryTaskInput,
   ServerAgent,
+  ServerControl,
+  ServerControlKind,
   TerminalShellId,
   TerminalShellInfo,
   ServerModel,
@@ -101,6 +103,10 @@ export const api = {
     }),
   models: () => request<ServerModel[]>("/api/opencode/models"),
   agents: () => request<ServerAgent[]>("/api/opencode/agents"),
+  controls: (kind?: ServerControlKind) =>
+    request<ServerControl[]>(
+      kind ? `/api/opencode/controls?kind=${encodeURIComponent(kind)}` : "/api/opencode/controls",
+    ),
   createTask: (input: CreateTaskInput) =>
     request<{ state: AppState; taskID: string }>("/api/tasks", {
       method: "POST",

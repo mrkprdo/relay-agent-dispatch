@@ -2,6 +2,8 @@ import { useEffect, useRef, useState, type FormEvent } from "react"
 import type {
   AttachmentInput as AttachmentInputData,
   PublicSettings,
+  ServerControl,
+  ServerControlKind,
   ServerModel,
   Task,
   TaskEffort,
@@ -11,6 +13,7 @@ import { filesFromClipboard } from "../lib/clipboard-files"
 import { effortOptions, variantsFor } from "../lib/models"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { DocsButton } from "./DocsButton"
+import { MentionField } from "./MentionField"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
@@ -70,6 +73,7 @@ export function NewTaskSheet({
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [removedAttachmentIDs, setRemovedAttachmentIDs] = useState<string[]>([])
   const [models, setModels] = useState<ServerModel[]>([])
+  const [controls, setControls] = useState<ServerControl[]>([])
   const [catalogLoading, setCatalogLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -104,6 +108,20 @@ export function NewTaskSheet({
       .finally(() => {
         if (!cancelled) setCatalogLoading(false)
       })
+    return () => {
+      cancelled = true
+    }
+  }, [open, settings?.projectPath])
+
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
+    const kinds: ServerControlKind[] = ["agent", "skill", "command"]
+    void Promise.all(
+      kinds.map((kind) => api.controls(kind).catch(() => [] as ServerControl[])),
+    ).then((groups) => {
+      if (!cancelled) setControls(groups.flat())
+    })
     return () => {
       cancelled = true
     }
@@ -232,10 +250,13 @@ export function NewTaskSheet({
           <div className="new-task-form__main">
             <label className="field">
               <span className="field__label">Prompt</span>
-              <input
+              <MentionField
+                mode="input"
+                ariaLabel="Prompt"
                 className="input"
                 value={title}
-                onChange={(event) => setTitle(event.target.value)}
+                onChange={setTitle}
+                controls={controls}
                 placeholder="Fix the auth redirect loop"
                 autoFocus
                 maxLength={120}
@@ -246,10 +267,13 @@ export function NewTaskSheet({
                 Brief (optional)
                 <DocsButton docs="new-job" className="mini-button" />
               </span>
-              <textarea
+              <MentionField
+                mode="textarea"
+                ariaLabel="Brief"
                 className="textarea"
                 value={brief}
-                onChange={(event) => setBrief(event.target.value)}
+                onChange={setBrief}
+                controls={controls}
                 onPaste={(event) => {
                   const files = filesFromClipboard(event.clipboardData)
                   if (files.length === 0) return

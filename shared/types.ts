@@ -526,6 +526,15 @@ export interface ServerAgent {
   model: string | null
 }
 
+export type ServerControlKind = "agent" | "skill" | "command"
+
+export interface ServerControl {
+  kind: ServerControlKind
+  id: string
+  name: string
+  description: string
+}
+
 export interface TranscriptTool {
   id: string
   name: string

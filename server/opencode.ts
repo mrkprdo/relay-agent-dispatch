@@ -2,16 +2,19 @@ import { OpenCode, type OpenCodeClient } from "@opencode/client"
 import { Service } from "@opencode/client/service"
 import type {
   AgentListOutput,
+  CommandListOutput,
   FormAnswer,
   FormInfo,
   PermissionRequest,
   SessionInfo,
   SessionMessageAssistant,
   SessionMessageInfo,
+  SkillListOutput,
 } from "@opencode/client"
 import type {
   ModelChoice,
   ServerAgent,
+  ServerControl,
   ServerModel,
   SessionUsage,
   Settings,
@@ -450,6 +453,63 @@ export class Runtime {
         model: agent.model ? `${agent.model.providerID}/${agent.model.id}` : null,
       }))
       .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async listSkills(directory: string): Promise<ServerControl[]> {
+    const client = await this.client()
+    const skills: SkillListOutput = await client.skill.list({
+      location: { directory },
+    })
+    if (!Array.isArray(skills.data)) {
+      throw new Error(
+        notOpenCodeServerError(this.clientCache?.resolved.url ?? "the configured server"),
+      )
+    }
+    return skills.data
+      .filter((skill) => typeof skill?.id === "string")
+      .map((skill) => ({
+        kind: "skill" as const,
+        id: skill.id,
+        name: skill.name,
+        description: skill.description ?? "",
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async listCommands(directory: string): Promise<ServerControl[]> {
+    const client = await this.client()
+    const commands: CommandListOutput = await client.command.list({
+      location: { directory },
+    })
+    if (!Array.isArray(commands.data)) {
+      throw new Error(
+        notOpenCodeServerError(this.clientCache?.resolved.url ?? "the configured server"),
+      )
+    }
+    return commands.data
+      .filter((command) => typeof command?.name === "string")
+      .map((command) => ({
+        kind: "command" as const,
+        id: command.name,
+        name: command.name,
+        description: command.description ?? "",
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  async listControls(directory: string, kind: string): Promise<ServerControl[]> {
+    if (kind === "agent") {
+      const agents = await this.listAgents(directory)
+      return agents.map((agent) => ({
+        kind: "agent" as const,
+        id: agent.id,
+        name: agent.name,
+        description: agent.description ?? "",
+      }))
+    }
+    if (kind === "skill") return this.listSkills(directory)
+    if (kind === "command") return this.listCommands(directory)
+    return []
   }
 
   async createSession(options: CreateSessionOptions): Promise<SessionInfo> {
