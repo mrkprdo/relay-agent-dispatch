@@ -6,6 +6,7 @@ import type {
 } from "../../shared/message-parts"
 import { plural } from "../lib/format"
 import { Icon, type IconName } from "./Icon"
+import { MarkdownText } from "./MarkdownText"
 
 interface MessageContentProps {
   parts: MessagePart[]
@@ -17,9 +18,11 @@ export function MessageContent({ parts }: MessageContentProps) {
       {parts.map((part, index) => {
         if (part.type === "text") {
           return (
-            <div key={`text-${index}`} className="message__text">
-              {part.text}
-            </div>
+            <MarkdownText
+              key={`text-${index}`}
+              text={part.text}
+              className="message__text"
+            />
           )
         }
         if (part.type === "plan") {
@@ -167,7 +170,7 @@ function ProjectBlock({
         label="Project brief"
         meta={plural(project.brief.length, "character")}
       />
-      <p className="data-block__copy">{project.brief}</p>
+      <MarkdownText text={project.brief} className="data-block__copy" />
     </section>
   )
 }
@@ -197,7 +200,9 @@ function VerifyBlock({ verify, raw }: { verify: VerifyView | null; raw: string }
           {verify.passed === true ? "Passed" : verify.passed === false ? "Failed" : "Report"}
         </span>
       </header>
-      {verify.summary ? <p className="data-block__copy">{verify.summary}</p> : null}
+      {verify.summary ? (
+        <MarkdownText text={verify.summary} className="data-block__copy" />
+      ) : null}
       {verify.issues.length > 0 ? (
         <ul className="issue-list">
           {verify.issues.map((issue, index) => (
