@@ -81,13 +81,19 @@ test("docs describe git auto-init and missing-git guidance without stale reposit
   }
 })
 
-test("TaskDetail does not show follow-up-retry-fork help but shows job-detail help", () => {
+test("TaskDetail shows follow-up-retry-fork help only", () => {
   const source = readFileSync(
     join(root, "src", "components", "TaskDetail.tsx"),
     "utf8",
   )
-  assert.doesNotMatch(source, /follow-up-retry-fork/)
-  assert.match(source, /docs\s*=\s*["']job-detail["']/)
+  assert.equal(
+    (source.match(/docs\s*=\s*["']follow-up-retry-fork["']/g) ?? []).length,
+    1,
+  )
+  assert.equal(
+    (source.match(/docs\s*=\s*["']job-detail["']/g) ?? []).length,
+    0,
+  )
 })
 
 test("every docs= topic referenced in the UI exists in the manual", () => {
