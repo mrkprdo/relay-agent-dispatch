@@ -83,6 +83,7 @@ export default function App() {
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
   const [analyticsOpen, setAnalyticsOpen] = useState(false)
+  const [jobSearchOpen, setJobSearchOpen] = useState(false)
   const [manualTopic, setManualTopic] = useState<string | null>(null)
   const [showOnStartup, setShowOnStartup] = useState(() =>
     manualShowOnStartup(browserManualStorage()),
@@ -406,7 +407,10 @@ export default function App() {
         document.querySelector(".sheet-backdrop") !== null
       if (action) {
         if (modalOpen) return
-        if (action === "new-job" || action === "new-quick-shot") {
+        if (action === "search-jobs") {
+          event.preventDefault()
+          setJobSearchOpen(true)
+        } else if (action === "new-job" || action === "new-quick-shot") {
           event.preventDefault()
           setEditingTask(null)
           setQuickShotPreset(action === "new-quick-shot")
@@ -534,6 +538,8 @@ export default function App() {
           autoRun={state.settings.autoRun}
           pendingPermissions={activePermissions.length}
           pendingInquiries={activeInquiries.length}
+          searchOpen={jobSearchOpen}
+          onSearchOpenChange={setJobSearchOpen}
           now={now}
           onSelect={selectTask}
           onReviewPermissions={() => {

@@ -4,6 +4,7 @@ export type ShortcutAction =
   | "new-quick-shot"
   | "next-project"
   | "previous-project"
+  | "search-jobs"
 
 export interface ShortcutKeyEvent {
   key: string
@@ -24,6 +25,9 @@ export function shortcutForKey(event: ShortcutKeyEvent): ShortcutAction | null {
     return event.shiftKey ? "new-quick-shot" : "new-job"
   }
   if (event.shiftKey) return null
+  if (event.code === "KeyF" || key === "f") {
+    return "search-jobs"
+  }
   if (
     event.code === "KeyJ" ||
     event.code === "Backquote" ||
@@ -65,6 +69,7 @@ export interface ShortcutHelpEntry {
 export const SHORTCUT_HELP: ShortcutHelpEntry[] = [
   { keys: "Ctrl+J", label: "Toggle the terminal panel", action: "toggle-terminal" },
   { keys: "Ctrl+`", label: "Toggle the terminal panel", action: "toggle-terminal" },
+  { keys: "Ctrl+F", label: "Search jobs", action: "search-jobs" },
   { keys: "Ctrl+N", label: "New job", action: "new-job" },
   { keys: "Ctrl+Shift+N", label: "New quick shot", action: "new-quick-shot" },
   { keys: "Ctrl+Tab", label: "Next project", action: "next-project" },

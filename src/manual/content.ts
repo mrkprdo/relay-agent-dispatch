@@ -222,7 +222,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "App",
     file: "src/App.tsx",
     paragraphs: [
-      "Global shortcuts open a new job, open a quick shot, cycle projects, and toggle the terminal panel. Pressing plain n also opens a new job when you are not typing in a field and no dialog is open.",
+      "Global shortcuts open a new job, open a quick shot, search jobs, cycle projects, and toggle the terminal panel. Press Ctrl+F to search jobs in the queue. Pressing plain n also opens a new job when you are not typing in a field and no dialog is open.",
       "The tables below are generated from the same shortcut definitions that handle the keys, for both the app and the terminal panel.",
       "In a browser, Chrome may reserve some of these, such as Ctrl+N. They work reliably in the desktop app.",
     ],
