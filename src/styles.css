@@ -5127,15 +5127,14 @@ button.runner__now:hover {
 
 .toasts {
   position: fixed;
-  bottom: calc(24px + var(--terminal-dock-offset, 0px));
-  left: 50%;
+  top: calc(64px + 12px);
+  right: 16px;
   z-index: 200;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   width: min(560px, calc(100vw - 32px));
-  transform: translateX(-50%);
   pointer-events: none;
 }
 
@@ -5822,6 +5821,10 @@ button.runner__now:hover {
     display: none;
   }
 
+  .toasts {
+    top: calc(114px + 12px);
+  }
+
   .job-header {
     flex-direction: column;
     gap: 14px;
@@ -6167,7 +6170,7 @@ button.runner__now:hover {
   }
 
   .toasts {
-    bottom: 84px;
+    top: calc(108px + 12px);
   }
 
   .sheet__head {
