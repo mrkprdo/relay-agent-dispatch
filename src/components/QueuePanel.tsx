@@ -377,11 +377,17 @@ export function QueuePanel({
         })}
       </div>
 
-      <footer className="queue__foot">
-        <span className={`signal-dot${live ? " is-on" : ""}`} />
-        <span>{live ? "Connected to the local relay" : "Reconnecting to the relay"}</span>
-        {autoRun ? <span className="queue__auto">Auto-run</span> : null}
-      </footer>
+      {!live || autoRun ? (
+        <footer className="queue__foot">
+          {!live ? (
+            <>
+              <span className="signal-dot" />
+              <span>Reconnecting to the relay</span>
+            </>
+          ) : null}
+          {autoRun ? <span className="queue__auto">Auto-run</span> : null}
+        </footer>
+      ) : null}
     </aside>
   )
 }
