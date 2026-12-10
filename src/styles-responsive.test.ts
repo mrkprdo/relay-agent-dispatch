@@ -970,3 +970,76 @@ test("860px breakpoint stacks the job diff popup", () => {
     "split view must stay shrinkable inside the stacked pane",
   )
 })
+
+test("new job form is xl wide with effort fields in the left column on desktop", () => {
+  const source = readFileSync(new URL("./components/NewTaskSheet.tsx", import.meta.url), "utf8")
+  assert.ok(source.includes('size="xl"'), "new job form must use the xl sheet size")
+  assert.ok(!source.includes('size="lg"'), "new job form must not use the lg sheet size")
+  assert.ok(source.includes('className="new-task-form"'), "new job form must carry the grid class")
+  assert.ok(
+    source.includes('className="new-task-form__main"'),
+    "new job form must carry the main area class",
+  )
+  assert.ok(
+    source.includes('className="new-task-form__efforts"'),
+    "new job form must carry the efforts area class",
+  )
+  const mainIndex = source.indexOf("new-task-form__main")
+  const effortsIndex = source.indexOf("new-task-form__efforts")
+  assert.ok(mainIndex !== -1, "main area must exist in the new job form")
+  assert.ok(effortsIndex !== -1, "efforts area must exist in the new job form")
+  assert.ok(mainIndex < effortsIndex, "main area must precede the efforts area in DOM order")
+  const promptIndex = source.indexOf(">Prompt<")
+  const harnessIndex = source.indexOf("Harness effort")
+  assert.ok(promptIndex !== -1, "Prompt field must exist in the new job form")
+  assert.ok(harnessIndex !== -1, "Harness effort field must exist in the new job form")
+  assert.ok(promptIndex < harnessIndex, "Prompt field must precede the effort fields in DOM order")
+  const mainSlice = source.slice(mainIndex, effortsIndex)
+  for (const label of ["Brief (optional)", "AttachmentInput", "Quick shot"]) {
+    assert.ok(mainSlice.includes(label), `main area must contain ${label}`)
+  }
+  const effortsSlice = source.slice(effortsIndex, source.indexOf("</form>", effortsIndex))
+  for (const label of ["Harness effort", "Subagent effort", "Verifier effort"]) {
+    assert.ok(effortsSlice.includes(label), `efforts area must contain ${label}`)
+  }
+
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const form = ruleBodies([base], ".new-task-form")
+  assert.ok(
+    form.some((body) => hasDecl(body, "display", "grid")),
+    "new job form must be a grid on desktop",
+  )
+  assert.ok(
+    form.some((body) => hasDecl(body, "grid-template-columns", "240px minmax(0, 1fr)")),
+    "new job form must keep a 240px left column beside a shrinkable right column",
+  )
+  assert.ok(
+    form.some((body) => body.includes('"efforts main"')),
+    "efforts area must sit in the left column on desktop",
+  )
+  const main = ruleBodies([base], ".new-task-form__main")
+  assert.ok(
+    main.some((body) => hasDecl(body, "grid-area", "main")),
+    "main area must map to the main grid area",
+  )
+  const efforts = ruleBodies([base], ".new-task-form__efforts")
+  assert.ok(
+    efforts.some((body) => hasDecl(body, "grid-area", "efforts")),
+    "efforts area must map to the efforts grid area",
+  )
+})
+
+test("860px new job form stacks main first and efforts second in one column", () => {
+  const mobile = mediaBlocks(860)
+  assert.equal(mobile.length, 1, "860px rules must live in one consolidated block")
+  const form = ruleBodies(mobile, ".new-task-form")
+  assert.ok(
+    form.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
+    "new job form must collapse to one column at 860px",
+  )
+  assert.ok(
+    form.some((body) => body.includes('"main" "efforts"')),
+    "main area must come first and efforts area second at 860px",
+  )
+})

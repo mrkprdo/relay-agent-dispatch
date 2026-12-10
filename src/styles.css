@@ -2468,6 +2468,31 @@ button.runner__now:hover {
   gap: 20px;
 }
 
+.new-task-form {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr);
+  grid-template-areas: "efforts main";
+  gap: 20px;
+  align-items: start;
+  min-width: 0;
+}
+
+.new-task-form__main {
+  grid-area: main;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.new-task-form__efforts {
+  grid-area: efforts;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -5858,6 +5883,11 @@ button.runner__now:hover {
     height: 100vh;
     height: 100dvh;
     border-radius: 0;
+  }
+
+  .new-task-form {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "main" "efforts";
   }
 
   .terminal-dock {
