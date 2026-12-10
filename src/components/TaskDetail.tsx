@@ -440,6 +440,7 @@ export function TaskDetail({
                   <Icon name="retry" size={18} />
                   Retry now
                 </button>
+                <DocsButton docs="follow-up-retry-fork" />
               </>
             ) : null}
             {!active ? (
