@@ -62,6 +62,14 @@ test("a merged worktree needs no confirmation because Relay creates a fresh one"
   assert.equal(followUpNeedsWorktree(makeTask(), false), true)
 })
 
+test("an expired worktree needs no confirmation because Relay creates a fresh one", () => {
+  assert.equal(
+    followUpNeedsWorktree(makeTask({ worktree: { ...worktree, status: "expired" } }), false),
+    false,
+  )
+  assert.equal(followUpNeedsWorktree(makeTask(), false), true)
+})
+
 test("a merged worktree on a quick-shot job needs no confirmation for a full follow-up", () => {
   assert.equal(
     followUpNeedsWorktree(

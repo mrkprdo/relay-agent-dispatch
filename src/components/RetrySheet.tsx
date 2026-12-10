@@ -30,7 +30,10 @@ export function RetrySheet({
   }, [open, task?.id])
 
   const worktree = task?.worktree ?? null
-  const canContinue = Boolean(task?.startedAt && worktree?.status !== "merged")
+  const isExpiredWorktree = worktree?.status === "expired"
+  const canContinue = Boolean(
+    task?.startedAt && worktree?.status !== "merged" && !isExpiredWorktree,
+  )
   const canResumeSessions = Boolean(
     task?.plan && task.subtasks.length > 0 && !task.quickShot,
   )
@@ -115,7 +118,9 @@ export function RetrySheet({
             <span className="retry-option__copy">
               {canContinue
                 ? "Reuse the existing worktree and branch so unfinished files stay in place. Relay warns and continues if another process still has it open."
-                : "This job has no reusable worktree. Start a new one instead."}
+                : isExpiredWorktree
+                  ? "The previous worktree expired and Relay removed the worktree. Start a new worktree instead."
+                  : "This job has no reusable worktree. Start a new one instead."}
             </span>
           </span>
         </button>
