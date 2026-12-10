@@ -573,6 +573,8 @@ export interface MergeResult {
   stashedLocalChanges: boolean
   localChangeConflicts: string[]
   localChangeError: string | null
+  baseAheadBy: number
+  baseCommit: string | null
 }
 
 interface StashRestore {
@@ -647,6 +649,55 @@ export async function mergeWorktree(
         `The project checkout is on ${currentBranch || "an unknown branch"}, not ${worktree.baseBranch}`,
       )
     }
+    const baseCommit = await headCommitAt(worktree.repoRoot)
+    const aheadResult = await tryGit(worktree.repoRoot, [
+      "rev-list",
+      "--count",
+      `${worktree.branch}..${worktree.baseBranch}`,
+    ])
+    const parsedAhead = Number(aheadResult?.stdout.trim() ?? "")
+    const baseAheadBy = Number.isFinite(parsedAhead) ? parsedAhead : 0
+    let worktreeClean = false
+    if (existsSync(worktree.path)) {
+      const status = await tryGit(worktree.path, ["status", "--porcelain"])
+      worktreeClean = Boolean(status && !status.stdout.trim())
+    }
+    if (baseAheadBy > 0 && worktreeClean) {
+      try {
+        await git(worktree.path, [
+          "merge",
+          "--no-ff",
+          worktree.baseBranch,
+          "-m",
+          `Merge ${worktree.baseBranch} into ${worktree.branch}`,
+        ])
+      } catch (error) {
+        const conflictFiles = await unmergedFiles(worktree.path)
+        const mergeHead = await tryGit(worktree.path, [
+          "rev-parse",
+          "-q",
+          "--verify",
+          "MERGE_HEAD",
+        ])
+        await tryGit(worktree.path, ["merge", "--abort"])
+        if (conflictFiles.length === 0 && !mergeHead?.stdout.trim()) {
+          const detail = (error as GitFailure).stderr?.trim()
+          throw new Error(
+            detail ||
+              `Git merge of ${worktree.baseBranch} into ${worktree.branch} failed without leaving conflicts`,
+          )
+        }
+        return {
+          merged: false,
+          conflictFiles,
+          stashedLocalChanges: false,
+          localChangeConflicts: [],
+          localChangeError: null,
+          baseAheadBy,
+          baseCommit,
+        }
+      }
+    }
     const stashedLocalChanges = await stashLocalChanges(
       worktree.repoRoot,
       message,
@@ -669,6 +720,9 @@ export async function mergeWorktree(
         "MERGE_HEAD",
       ])
       await tryGit(worktree.repoRoot, ["merge", "--abort"])
+      if (existsSync(worktree.path)) {
+        await tryGit(worktree.path, ["merge", "--abort"])
+      }
       if (stashedLocalChanges) restored = await restoreLocalChanges(worktree.repoRoot)
       if (conflictFiles.length === 0 && !mergeHead?.stdout.trim()) {
         const detail = (error as GitFailure).stderr?.trim()
@@ -684,6 +738,8 @@ export async function mergeWorktree(
         stashedLocalChanges,
         localChangeConflicts: restored.conflicts,
         localChangeError: restored.error,
+        baseAheadBy,
+        baseCommit,
       }
     }
     if (stashedLocalChanges) restored = await restoreLocalChanges(worktree.repoRoot)
@@ -693,6 +749,8 @@ export async function mergeWorktree(
       stashedLocalChanges,
       localChangeConflicts: restored.conflicts,
       localChangeError: restored.error,
+      baseAheadBy,
+      baseCommit,
     }
   })
 }

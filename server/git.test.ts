@@ -120,6 +120,8 @@ test("merges a committed job branch into the checked-out base branch", async () 
 
     const result = await mergeWorktree(worktree, "merge task")
     assert.equal(result.merged, true)
+    assert.equal(result.baseAheadBy, 0)
+    assert.equal(result.baseCommit, baseHead)
     assert.deepEqual(result.conflictFiles, [])
     assert.equal(await isMerged(worktree), true)
     assert.notEqual((await git(root, "rev-parse", "HEAD")).trim(), baseHead)
@@ -534,7 +536,7 @@ test("reports a path that is not a git repository", async () => {
   }
 })
 
-test("reports merge conflicts and aborts the merge in the base checkout", async () => {
+test("reports merge conflicts and aborts the base advance merge in the job worktree", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-git-conflict-"))
   try {
     await git(root, "init", "-b", "main")
@@ -553,19 +555,248 @@ test("reports merge conflicts and aborts the merge in the base checkout", async 
       await writeFile(join(root, "a.txt"), "base branch\n", "utf8")
       await git(root, "add", "-A")
       await git(root, "commit", "-m", "base change")
+      const baseAdvanceHead = (await git(root, "rev-parse", "HEAD")).trim()
       await writeFile(join(root, "local.txt"), "local work\n", "utf8")
 
       const result = await mergeWorktree(worktree, "merge task")
       assert.equal(result.merged, false)
       assert.deepEqual(result.conflictFiles, ["a.txt"])
-      assert.equal(result.stashedLocalChanges, true)
+      assert.equal(result.baseAheadBy, 1)
+      assert.equal(result.baseCommit, baseAdvanceHead)
+      assert.equal(result.stashedLocalChanges, false)
       assert.equal(await isMerged(worktree), false)
+      assert.equal((await git(worktree.workspace, "status", "--porcelain")).trim(), "")
 
       await abortMerge(root)
       assert.equal((await readFile(join(root, "local.txt"), "utf8")).trim(), "local work")
       assert.equal((await git(root, "status", "--porcelain")).trim(), "?? local.txt")
       assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base branch")
       await rm(join(root, "local.txt"), { force: true })
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("merges a clean base advance into the job branch before the final merge", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-ahead-clean-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_ahead_clean")
+    try {
+      await writeFile(join(worktree.workspace, "b.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      await writeFile(join(root, "c.txt"), "advance one\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "advance one")
+      await writeFile(join(root, "d.txt"), "advance two\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "advance two")
+      const baseAdvanceHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.equal(result.baseAheadBy, 2)
+      assert.equal(result.baseCommit, baseAdvanceHead)
+      assert.deepEqual(result.conflictFiles, [])
+      assert.equal(await isMerged(worktree), true)
+      await git(root, "merge-base", "--is-ancestor", baseAdvanceHead, worktree.branch)
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base")
+      assert.equal((await git(root, "show", "HEAD:b.txt")).trim(), "task")
+      assert.equal((await git(root, "show", "HEAD:c.txt")).trim(), "advance one")
+      assert.equal((await git(root, "show", "HEAD:d.txt")).trim(), "advance two")
+      assert.equal((await git(worktree.workspace, "show", "HEAD:c.txt")).trim(), "advance one")
+      assert.equal((await git(root, "status", "--porcelain")).trim(), "")
+      assert.equal((await git(worktree.workspace, "status", "--porcelain")).trim(), "")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("reports a conflict base advance without a stash or a final merge", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-ahead-conflict-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_ahead_conflict")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      const taskTip = (await git(root, "rev-parse", worktree.branch)).trim()
+
+      await writeFile(join(root, "a.txt"), "base branch\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "advance")
+      const baseAdvanceHead = (await git(root, "rev-parse", "HEAD")).trim()
+      await writeFile(join(root, "a.txt"), "local\n", "utf8")
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, false)
+      assert.equal(result.baseAheadBy, 1)
+      assert.equal(result.baseCommit, baseAdvanceHead)
+      assert.deepEqual(result.conflictFiles, ["a.txt"])
+      assert.equal(result.stashedLocalChanges, false)
+      assert.deepEqual(result.localChangeConflicts, [])
+      assert.equal(result.localChangeError, null)
+      assert.equal(await isMerged(worktree), false)
+      assert.equal((await git(root, "rev-parse", "HEAD")).trim(), baseAdvanceHead)
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base branch")
+      assert.equal((await git(root, "rev-parse", worktree.branch)).trim(), taskTip)
+      assert.equal((await git(worktree.workspace, "show", "HEAD:a.txt")).trim(), "task")
+      assert.equal((await git(worktree.workspace, "status", "--porcelain")).trim(), "")
+      assert.equal((await readFile(join(root, "a.txt"), "utf8")).trim(), "local")
+      assert.equal((await git(root, "stash", "list")).trim(), "")
+      await assert.rejects(
+        run("git", ["rev-parse", "-q", "--verify", "MERGE_HEAD"], {
+          cwd: worktree.path,
+        }),
+      )
+    } finally {
+      await git(root, "checkout", "--", "a.txt").catch(() => "")
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("merges a clean base advance over uncommitted base changes and restores them", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-ahead-dirty-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_ahead_dirty")
+    try {
+      await writeFile(join(worktree.workspace, "b.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+
+      await writeFile(join(root, "c.txt"), "advance\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "advance base")
+      await writeFile(join(root, "a.txt"), "local\n", "utf8")
+      await writeFile(join(root, "untracked.txt"), "local untracked\n", "utf8")
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.equal(result.baseAheadBy, 1)
+      assert.equal(result.stashedLocalChanges, true)
+      assert.deepEqual(result.localChangeConflicts, [])
+      assert.equal(await isMerged(worktree), true)
+      assert.equal((await git(root, "show", "HEAD:b.txt")).trim(), "task")
+      assert.equal((await git(root, "show", "HEAD:c.txt")).trim(), "advance")
+      assert.equal((await readFile(join(root, "a.txt"), "utf8")).trim(), "local")
+      assert.equal(
+        (await readFile(join(root, "untracked.txt"), "utf8")).trim(),
+        "local untracked",
+      )
+      assert.equal((await git(root, "stash", "list")).trim(), "")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("merges the committed branch after the base advances when the job worktree folder is gone", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-ahead-gone-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_ahead_gone")
+    try {
+      await writeFile(join(worktree.workspace, "b.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      await removeWorktree(worktree)
+      assert.equal(existsSync(worktree.path), false)
+
+      await writeFile(join(root, "c.txt"), "advance\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "advance base")
+      const baseAdvanceHead = (await git(root, "rev-parse", "HEAD")).trim()
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.equal(result.baseAheadBy, 1)
+      assert.equal(result.baseCommit, baseAdvanceHead)
+      assert.equal(await isMerged(worktree), true)
+      assert.equal((await git(root, "show", "HEAD:b.txt")).trim(), "task")
+      assert.equal((await git(root, "show", "HEAD:c.txt")).trim(), "advance")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("skips the base advance merge in a dirty job worktree and merges the committed branch", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-ahead-workdirty-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_ahead_workdirty")
+    try {
+      await writeFile(join(worktree.workspace, "b.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      await writeFile(join(worktree.workspace, "a.txt"), "uncommitted task\n", "utf8")
+
+      await writeFile(join(root, "c.txt"), "advance\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "advance base")
+
+      const result = await mergeWorktree(worktree, "merge task")
+      assert.equal(result.merged, true)
+      assert.equal(result.baseAheadBy, 1)
+      assert.equal(await isMerged(worktree), true)
+      assert.equal((await git(root, "show", "HEAD:b.txt")).trim(), "task")
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "base")
+      assert.equal(
+        (await readFile(join(worktree.workspace, "a.txt"), "utf8")).trim(),
+        "uncommitted task",
+      )
     } finally {
       await deleteWorktree(worktree)
     }

@@ -2477,7 +2477,7 @@ export class Engine {
         addLog(
           task,
           "warn",
-          `Could not merge ${worktree.branch} into ${worktree.baseBranch}: conflicts in ${files}. The branch is left for review.`,
+          `Could not merge ${worktree.branch} into ${worktree.baseBranch}: conflicts in ${files}.${result.baseAheadBy > 0 ? ` ${worktree.baseBranch} was ${result.baseAheadBy} commit(s) ahead of ${worktree.branch}.` : ""} The branch is left for review.`,
         )
         if (result.localChangeError) {
           addLog(
@@ -2496,6 +2496,14 @@ export class Engine {
       merged = true
       worktree.status = "merged"
       worktree.error = null
+      if (result.baseAheadBy > 0) {
+        worktree.baseCommit = result.baseCommit
+        addLog(
+          task,
+          "info",
+          `Integrated ${worktree.baseBranch} into ${worktree.branch}: ${worktree.baseBranch} was ${result.baseAheadBy} commit(s) ahead of ${worktree.branch}`,
+        )
+      }
       addLog(
         task,
         "success",
