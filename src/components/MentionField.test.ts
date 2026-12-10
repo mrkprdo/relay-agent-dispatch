@@ -101,15 +101,15 @@ test("menu rows show kind and description text for each control", () => {
   assert.ok(html.includes('role="listbox"'), "the menu must announce role listbox")
   assert.ok(html.includes('id="mention-list"'), "the menu must carry the listbox id")
   assert.ok(html.includes('<span class="mention-menu__kind">skill</span>'))
-  assert.ok(html.includes('<span class="mention-menu__name">@impeccable</span>'))
+  assert.ok(html.includes('<span class="mention-menu__name" title="@impeccable">@impeccable</span>'))
   assert.ok(
     html.includes('<span class="mention-menu__description">Design polished interfaces</span>'),
   )
   assert.ok(html.includes('<span class="mention-menu__kind">agent</span>'))
-  assert.ok(html.includes('<span class="mention-menu__name">@build</span>'))
+  assert.ok(html.includes('<span class="mention-menu__name" title="@build">@build</span>'))
   assert.ok(html.includes('<span class="mention-menu__description">Build the thing</span>'))
   assert.ok(html.includes('<span class="mention-menu__kind">command</span>'))
-  assert.ok(html.includes('<span class="mention-menu__name">@init</span>'))
+  assert.ok(html.includes('<span class="mention-menu__name" title="@init">@init</span>'))
 })
 
 test("menu marks only the highlighted row as active and selected", () => {
@@ -141,6 +141,36 @@ test("menu shows the name when the description is empty and the name differs", (
     ],
   })
   assert.ok(html.includes('<span class="mention-menu__description">Build agent</span>'))
+})
+
+test("menu shows full long name and title with a long description", () => {
+  const html = renderMenu({
+    controls: [
+      {
+        kind: "agent",
+        id: "general-purpose",
+        name: "general-purpose",
+        description:
+          "General-purpose agent for researching complex questions and executing multi-step tasks",
+      },
+      {
+        kind: "skill",
+        id: "browser-automation-tools",
+        name: "browser-automation-tools",
+        description: "Use the in-app browser to open and read pages and take screenshots",
+      },
+    ],
+  })
+  assert.ok(
+    html.includes(
+      '<span class="mention-menu__name" title="@general-purpose">@general-purpose</span>',
+    ),
+  )
+  assert.ok(
+    html.includes(
+      '<span class="mention-menu__name" title="@browser-automation-tools">@browser-automation-tools</span>',
+    ),
+  )
 })
 
 test("menu renders nothing for an empty control list", () => {

@@ -56,7 +56,7 @@ export function MentionMenu({
             onClick={() => onSelect(control)}
           >
             <span className="mention-menu__kind">{control.kind}</span>
-            <span className="mention-menu__name">@{control.id}</span>
+            <span className="mention-menu__name" title={`@${control.id}`}>@{control.id}</span>
             <span className="mention-menu__description">{detail}</span>
           </li>
         )

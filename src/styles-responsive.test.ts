@@ -1133,3 +1133,32 @@ test("dialog entrance uses opacity and translate only and diff load state shares
     )
   }
 })
+
+test("mention name keeps full text with flex 0 0 auto and max-width 60%", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const names = ruleBodies([base], ".mention-menu__name")
+  assert.ok(
+    names.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "mention name must keep full text with flex 0 0 auto",
+  )
+  assert.ok(
+    names.some((body) => hasDecl(body, "max-width", "60%")),
+    "mention name must cap width at max-width 60%",
+  )
+})
+
+test("mention name has no min-width 0 and description has flex 1 1 0px", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const names = ruleBodies([base], ".mention-menu__name")
+  assert.ok(
+    names.every((body) => !hasDecl(body, "min-width", "0")),
+    "mention name must not shrink below full text with min-width 0",
+  )
+  const descriptions = ruleBodies([base], ".mention-menu__description")
+  assert.ok(
+    descriptions.some((body) => hasDecl(body, "flex", "1 1 0px")),
+    "mention description must shrink with flex 1 1 0px",
+  )
+})
