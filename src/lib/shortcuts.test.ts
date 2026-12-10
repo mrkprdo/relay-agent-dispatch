@@ -3,6 +3,7 @@ import test from "node:test"
 import {
   SHORTCUT_HELP,
   cycledProjectPath,
+  newJobEnterAction,
   sameProjectPaths,
   shortcutForKey,
   type ShortcutAction,
@@ -146,6 +147,79 @@ test("documents both terminal toggles and the plain n shortcut", () => {
   assert.ok(keys.includes("Ctrl+Tab"))
   assert.ok(keys.includes("Ctrl+Shift+Tab"))
   assert.ok(keys.includes("n"))
+})
+
+test("maps Ctrl+Enter and Meta+Enter to start-now in a new job", () => {
+  assert.equal(
+    newJobEnterAction(keyEvent({ ctrlKey: true, key: "Enter", code: "Enter" })),
+    "start-now",
+  )
+  assert.equal(
+    newJobEnterAction(keyEvent({ metaKey: true, key: "Enter", code: "Enter" })),
+    "start-now",
+  )
+})
+
+test("maps Alt+Enter to queue in a new job", () => {
+  assert.equal(
+    newJobEnterAction(keyEvent({ altKey: true, key: "Enter", code: "Enter" })),
+    "queue",
+  )
+})
+
+test("gives null for plain Enter and shifted Enter in a new job", () => {
+  assert.equal(
+    newJobEnterAction(keyEvent({ key: "Enter", code: "Enter" })),
+    null,
+  )
+  assert.equal(
+    newJobEnterAction(
+      keyEvent({ shiftKey: true, key: "Enter", code: "Enter" }),
+    ),
+    null,
+  )
+  assert.equal(
+    newJobEnterAction(
+      keyEvent({ ctrlKey: true, shiftKey: true, key: "Enter", code: "Enter" }),
+    ),
+    null,
+  )
+  assert.equal(
+    newJobEnterAction(
+      keyEvent({ altKey: true, shiftKey: true, key: "Enter", code: "Enter" }),
+    ),
+    null,
+  )
+})
+
+test("gives null for Ctrl+Alt+Enter and Meta+Alt+Enter in a new job", () => {
+  assert.equal(
+    newJobEnterAction(
+      keyEvent({ ctrlKey: true, altKey: true, key: "Enter", code: "Enter" }),
+    ),
+    null,
+  )
+  assert.equal(
+    newJobEnterAction(
+      keyEvent({ metaKey: true, altKey: true, key: "Enter", code: "Enter" }),
+    ),
+    null,
+  )
+})
+
+test("gives null for keys other than Enter in a new job", () => {
+  assert.equal(
+    newJobEnterAction(keyEvent({ ctrlKey: true, key: "j", code: "KeyJ" })),
+    null,
+  )
+  assert.equal(
+    newJobEnterAction(keyEvent({ altKey: true, key: "j", code: "KeyJ" })),
+    null,
+  )
+  assert.equal(
+    newJobEnterAction(keyEvent({ key: "Escape", code: "Escape" })),
+    null,
+  )
 })
 
 test("compares project path sets regardless of order", () => {

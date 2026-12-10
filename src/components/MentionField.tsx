@@ -195,7 +195,8 @@ export function MentionField({
   function handleKeyDown(
     event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
   ): void {
-    const submitKey = event.key === "Enter" && (event.ctrlKey || event.metaKey)
+    const submitKey =
+      event.key === "Enter" && (event.ctrlKey || event.metaKey || event.altKey)
     if (open && !submitKey) {
       if (event.key === "ArrowDown") {
         event.preventDefault()

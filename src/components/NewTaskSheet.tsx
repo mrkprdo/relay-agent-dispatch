@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type KeyboardEvent,
+} from "react"
 import type {
   AttachmentInput as AttachmentInputData,
   PublicSettings,
@@ -11,6 +17,7 @@ import type {
 import { api } from "../api"
 import { filesFromClipboard } from "../lib/clipboard-files"
 import { effortOptions, variantsFor } from "../lib/models"
+import { newJobEnterAction } from "../lib/shortcuts"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { DocsButton } from "./DocsButton"
 import { MentionField } from "./MentionField"
@@ -161,6 +168,27 @@ export function NewTaskSheet({
     }
   }
 
+  function handleNewJobEnterKeyDown(
+    event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ): void {
+    const action = newJobEnterAction(event)
+    if (action === null) return
+    event.preventDefault()
+    if (task) {
+      void submit(false)
+      return
+    }
+    if (action === "start-now") {
+      if (!canStartNow) {
+        setError(startNowHint ?? "Start now is not available right now.")
+        return
+      }
+      void submit(true)
+      return
+    }
+    void submit(false)
+  }
+
   const harnessVariants = variantsFor(models, settings?.harnessModel ?? null)
   const subagentVariants = variantsFor(models, settings?.subagentModel ?? null)
   const verifierVariants = variantsFor(
@@ -194,7 +222,12 @@ export function NewTaskSheet({
             <kbd className="kbd kbd--wide">Ctrl</kbd>
             <span>+</span>
             <kbd className="kbd">Enter</kbd>
-            <span>to queue</span>
+            <span>{task ? "or" : "to start now"}</span>
+            {task ? null : <span>·</span>}
+            <kbd className="kbd kbd--wide">Alt</kbd>
+            <span>+</span>
+            <kbd className="kbd">Enter</kbd>
+            <span>{task ? "to save changes" : "to add to queue"}</span>
           </span>
           <div className="sheet__actions">
             <button className="button button--ghost" onClick={onClose} type="button">
@@ -257,6 +290,7 @@ export function NewTaskSheet({
                 value={title}
                 onChange={setTitle}
                 controls={controls}
+                onKeyDown={handleNewJobEnterKeyDown}
                 placeholder="Fix the auth redirect loop"
                 autoFocus
                 maxLength={120}
@@ -280,12 +314,7 @@ export function NewTaskSheet({
                   event.preventDefault()
                   void attachmentInputRef.current?.addFiles(files)
                 }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-                    event.preventDefault()
-                    void submit(false)
-                  }
-                }}
+                onKeyDown={handleNewJobEnterKeyDown}
                 placeholder={
                   quickShot
                     ? "Example: Why does a fresh login bounce between /login and /dashboard? Point to the exact code path."
