@@ -44,14 +44,17 @@ function AnalyticsBarChart({
   heading,
   bars,
   chartClassName,
+  compact = false,
 }: {
   heading: string
   bars: BarDatum[]
   chartClassName?: string
+  compact?: boolean
 }) {
   const maxValue = Math.max(1, ...bars.map((bar) => bar.value))
-  const chartHeight = 130
-  const baseline = 150
+  const chartHeight = compact ? 64 : 112
+  const baseline = chartHeight + 20
+  const chartViewHeight = baseline + 26
   const step = 36
   const barWidth = 20
   const width = Math.max(320, bars.length * step + 40)
@@ -60,10 +63,11 @@ function AnalyticsBarChart({
       <div className="analytics-chart__scroll">
         <svg
           className="analytics-chart__svg"
-          viewBox={`0 0 ${width} 176`}
+          viewBox={`0 0 ${width} ${chartViewHeight}`}
+          width={width}
+          height={chartViewHeight}
           role="img"
           aria-label={heading}
-          preserveAspectRatio="none"
         >
           <title>{heading}</title>
           <line x1="20" y1={baseline} x2={width - 20} y2={baseline} className="analytics-chart__axis" />
@@ -83,7 +87,7 @@ function AnalyticsBarChart({
                 </rect>
                 <text
                   x={x + barWidth / 2}
-                  y={170}
+                  y={baseline + 20}
                   textAnchor="middle"
                   className="analytics-chart__label"
                 >
@@ -164,6 +168,7 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
             <AnalyticsBarChart
               heading="Jobs per day"
               chartClassName="analytics-chart--jobs"
+              compact
               bars={perDay.map((row) => ({
                 key: row.date,
                 label: row.date.slice(5),

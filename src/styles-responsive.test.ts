@@ -1162,3 +1162,28 @@ test("mention name has no min-width 0 and description has flex 1 1 0px", () => {
     "mention description must shrink with flex 1 1 0px",
   )
 })
+
+test("analytics chart svg keeps natural width centered with no stretch rules", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const svgs = ruleBodies([base], ".analytics-chart__svg")
+  assert.ok(
+    svgs.some((body) => hasDecl(body, "width", "auto")),
+    "base chart svg must give width auto",
+  )
+  assert.ok(
+    svgs.some((body) => hasDecl(body, "margin-inline", "auto")),
+    "base chart svg must give margin-inline auto",
+  )
+  const allSvgs = ruleBodies([css], ".analytics-chart__svg")
+  for (const body of allSvgs) {
+    assert.ok(!hasDecl(body, "width", "100%"), "chart svg must not give width 100%")
+    assert.ok(!hasDecl(body, "min-width", "320px"), "chart svg must not give min-width 320px")
+    assert.ok(!hasDecl(body, "min-width", "480px"), "chart svg must not give min-width 480px")
+  }
+  const mobile = mediaBlocks(860)
+  assert.ok(
+    mobile.every((block) => !block.includes(".analytics-chart__svg")),
+    "860px block must not give a chart svg stretch rule",
+  )
+})
