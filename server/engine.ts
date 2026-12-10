@@ -95,6 +95,8 @@ import {
   PREVERIFY_SUBTASK_ID,
   PROJECT_BRIEF_MAX_CHARS,
   RESULT_MAX_CHARS,
+  VERIFY_SUMMARY_MAX_CHARS,
+  preverifyCorrectivePrompt,
   preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
@@ -106,6 +108,7 @@ import {
   telegramChatPrompt,
   verifyPrompt,
   withPreverifySubtask,
+  type PreverifyResult,
   type VerificationResult,
 } from "./prompts"
 
@@ -883,7 +886,16 @@ export class Engine {
       }
       let preverifyPassed = true
       if (this.store.settings.verify && task.plan && project?.brief) {
-        await this.runPreverifyGate(task, subtask, followUp, project, signal, workspacePath, files)
+        await this.runPreverifyGate(
+          task,
+          subtask,
+          followUp,
+          project,
+          signal,
+          workspacePath,
+          files,
+          run.text || run.lastText,
+        )
         preverifyPassed =
           task.subtasks.find((item) => item.id === PREVERIFY_SUBTASK_ID)?.status === "done"
       }
@@ -1766,6 +1778,82 @@ export class Engine {
     }
   }
 
+  private async parsePreverifyWithCorrectiveRetry(
+    task: Task,
+    sessionID: string,
+    text: string,
+    signal: AbortSignal,
+    applyUsage: (cost: number, tokens: TokenUsage) => void,
+  ): Promise<{ gate: PreverifyResult; text: string; retried: boolean }> {
+    const firstGate = parsePreverify(text)
+    if (firstGate.passed || firstGate.structured) {
+      return { gate: firstGate, text, retried: false }
+    }
+    if (signal.aborted || this.cancelled.has(task.id)) {
+      return { gate: firstGate, text, retried: false }
+    }
+    addLog(
+      task,
+      "warn",
+      "Pre-verification reply was unstructured; sent one corrective prompt",
+      sessionID,
+    )
+    this.touch()
+    const usage = this.liveUsage(applyUsage)
+    try {
+      const retryRun = await this.runtime.runPrompt({
+        sessionID,
+        text: preverifyCorrectivePrompt(),
+        signal,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) => this.handleInquiries(task, sessionID, forms),
+        onUsage: usage.onUsage,
+      })
+      usage.finish(retryRun)
+      const retryText = retryRun.text || retryRun.lastText
+      if (retryRun.outcome !== "succeeded") {
+        const message = retryRun.error ?? `Session outcome: ${retryRun.outcome}`
+        addLog(task, "error", `Pre-verification corrective retry failed: ${message}`, sessionID)
+        return {
+          gate: {
+            passed: false,
+            summary: summarize(message, VERIFY_SUMMARY_MAX_CHARS),
+            issues: [...firstGate.issues, message],
+            tests: "",
+            structured: false,
+          },
+          text: retryText,
+          retried: true,
+        }
+      }
+      const gate = parsePreverify(retryText)
+      addLog(
+        task,
+        gate.passed ? "success" : "error",
+        gate.passed
+          ? "Pre-verification corrective retry passed"
+          : `Pre-verification corrective retry failed: ${summarize(gate.issues.join("\n") || gate.summary, 300)}`,
+        sessionID,
+      )
+      return { gate, text: retryText, retried: true }
+    } catch (error) {
+      if (error instanceof CancelledError || this.cancelled.has(task.id)) throw error
+      const message = formatError(error)
+      addLog(task, "error", `Pre-verification corrective retry failed: ${message}`, sessionID)
+      return {
+        gate: {
+          passed: false,
+          summary: summarize(message, VERIFY_SUMMARY_MAX_CHARS),
+          issues: [...firstGate.issues, message],
+          tests: "",
+          structured: false,
+        },
+        text,
+        retried: true,
+      }
+    }
+  }
+
   private async runPreverifyGate(
     task: Task,
     followed: Subtask,
@@ -1774,6 +1862,7 @@ export class Engine {
     signal: AbortSignal,
     workspacePath: string,
     files: PromptFileArg[],
+    followUpText?: string,
   ): Promise<void> {
     if (!task.plan) return
     task.plan = withPreverifySubtask(task.plan)
@@ -1796,7 +1885,20 @@ export class Engine {
     }
     const preverify = found
     if (followed.id === PREVERIFY_SUBTASK_ID) {
-      const gate = parsePreverify(followUp.result ?? "")
+      const { gate } = await this.parsePreverifyWithCorrectiveRetry(
+        task,
+        followUp.sessionID,
+        followUpText ?? followUp.result ?? "",
+        signal,
+        (cost, tokens) => {
+          preverify.cost += cost
+          addTokenUsage(preverify.tokens, tokens)
+          followUp.cost += cost
+          addTokenUsage(followUp.tokens, tokens)
+          task.cost += cost
+          addTokenUsage(task.tokens, tokens)
+        },
+      )
       if (gate.passed) {
         preverify.status = "done"
         preverify.error = null
@@ -1842,12 +1944,13 @@ export class Engine {
         this.touch()
       }
       const activeSessionID = sessionID
-      const usage = this.liveUsage((cost, tokens) => {
+      const applyUsage = (cost: number, tokens: TokenUsage) => {
         preverify.cost += cost
         addTokenUsage(preverify.tokens, tokens)
         task.cost += cost
         addTokenUsage(task.tokens, tokens)
-      })
+      }
+      const usage = this.liveUsage(applyUsage)
       const run = await this.runtime.runPrompt({
         sessionID: activeSessionID,
         text: preverifyPrompt(
@@ -1877,7 +1980,19 @@ export class Engine {
           activeSessionID,
         )
       } else {
-        const gate = parsePreverify(run.lastText || run.text)
+        const { gate, text: gateText, retried } = await this.parsePreverifyWithCorrectiveRetry(
+          task,
+          activeSessionID,
+          run.text || run.lastText,
+          signal,
+          applyUsage,
+        )
+        if (retried) {
+          preverify.result = summarize(
+            gateText || run.lastText || run.text || "No report was produced.",
+            RESULT_MAX_CHARS,
+          )
+        }
         if (gate.passed) {
           preverify.status = "done"
           preverify.error = null
@@ -2156,12 +2271,13 @@ export class Engine {
               profile,
             )
       if (resumedSessionID) subtask.error = null
-      const usage = this.liveUsage((cost, tokens) => {
+      const applyUsage = (cost: number, tokens: TokenUsage) => {
         subtask.cost += cost
         addTokenUsage(subtask.tokens, tokens)
         task.cost += cost
         addTokenUsage(task.tokens, tokens)
-      })
+      }
+      const usage = this.liveUsage(applyUsage)
       const run = await this.runtime.runPrompt({
         sessionID: session.id,
         text,
@@ -2175,7 +2291,19 @@ export class Engine {
       usage.finish(run)
 
       if (run.outcome === "succeeded" && isPreverify) {
-        const gate = parsePreverify(run.lastText || run.text)
+        const { gate, text: gateText, retried } = await this.parsePreverifyWithCorrectiveRetry(
+          task,
+          session.id,
+          run.text || run.lastText,
+          signal,
+          applyUsage,
+        )
+        if (retried) {
+          subtask.result = summarize(
+            gateText || run.lastText || run.text || "No report was produced.",
+            RESULT_MAX_CHARS,
+          )
+        }
         if (gate.passed) {
           subtask.status = "done"
           subtask.error = null

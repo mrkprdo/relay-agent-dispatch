@@ -13,6 +13,7 @@ import {
   parseReconBrief,
   parseVerification,
   planPrompt,
+  preverifyCorrectivePrompt,
   PLAN_CONTEXT_MAX_CHARS,
   PLAN_VERIFY_MAX_CHARS,
   PREVERIFY_SUBTASK_ID,
@@ -821,6 +822,197 @@ test("parsePreverify passes only a structured pass that reports its tests", () =
     JSON.stringify({ summary: "All good.", tests: "added src/thing.test.ts" }),
   )
   assert.equal(missingStatus.passed, false)
+  assert.equal(missingStatus.structured, false)
+  assert.ok(missingStatus.issues.some((issue) => issue.includes("did not return a structured")))
+})
+
+test("parsePreverify accepts pass aliases and a true passed field", () => {
+  for (const status of ["pass", "passed", "ok", "success", "PASS"]) {
+    const result = parsePreverify(
+      JSON.stringify({ status, summary: "Suite green.", tests: "added src/thing.test.ts" }),
+    )
+    assert.equal(result.passed, true, status)
+    assert.equal(result.structured, true, status)
+    assert.equal(result.tests, "added src/thing.test.ts", status)
+  }
+  const passedField = parsePreverify(
+    JSON.stringify({ passed: true, summary: "Suite green.", tests: "added src/thing.test.ts" }),
+  )
+  assert.equal(passedField.passed, true)
+  assert.equal(passedField.structured, true)
+  const falseField = parsePreverify(
+    JSON.stringify({
+      status: "pass",
+      passed: false,
+      summary: "Suite green.",
+      tests: "added src/thing.test.ts",
+    }),
+  )
+  assert.equal(falseField.passed, false)
+})
+
+test("parsePreverify accepts tests as a list and coverage as an alias", () => {
+  const list = parsePreverify(
+    JSON.stringify({
+      status: "ok",
+      summary: "Suite green.",
+      tests: ["added src/a.test.ts", "updated src/b.test.ts"],
+    }),
+  )
+  assert.equal(list.passed, true)
+  assert.equal(list.tests, "added src/a.test.ts, updated src/b.test.ts")
+
+  const coverage = parsePreverify(
+    JSON.stringify({ status: "success", summary: "Suite green.", coverage: "ran src/a.test.ts" }),
+  )
+  assert.equal(coverage.passed, true)
+  assert.equal(coverage.tests, "ran src/a.test.ts")
+
+  const coverageList = parsePreverify(
+    `<<<VERIFY_JSON>>>${JSON.stringify({
+      passed: true,
+      summary: "Suite green.",
+      coverage: ["ran src/a.test.ts", "ran src/b.test.ts"],
+    })}<<<END_VERIFY_JSON>>>`,
+  )
+  assert.equal(coverageList.passed, true)
+  assert.equal(coverageList.structured, true)
+  assert.equal(coverageList.tests, "ran src/a.test.ts, ran src/b.test.ts")
+})
+
+test("parsePreverify uses the last valid PREVERIFY_JSON or VERIFY_JSON block", () => {
+  const failBlock = `<<<PREVERIFY_JSON>>>${JSON.stringify({
+    status: "fail",
+    summary: "Red.",
+    tests: "added src/a.test.ts",
+    issues: ["a.test.ts failed"],
+  })}<<<END_PREVERIFY_JSON>>>`
+  const verifyPassBlock = `<<<VERIFY_JSON>>>${JSON.stringify({
+    status: "pass",
+    summary: "Green.",
+    tests: "added src/b.test.ts",
+  })}<<<END_VERIFY_JSON>>>`
+  const lastVerifyWins = parsePreverify(`${failBlock}\n${verifyPassBlock}`)
+  assert.equal(lastVerifyWins.passed, true)
+  assert.equal(lastVerifyWins.tests, "added src/b.test.ts")
+  assert.equal(lastVerifyWins.structured, true)
+
+  const lastPreverifyWins = parsePreverify(`${verifyPassBlock}\n${failBlock}`)
+  assert.equal(lastPreverifyWins.passed, false)
+
+  const firstPassBlock = `<<<PREVERIFY_JSON>>>${JSON.stringify({
+    status: "pass",
+    summary: "Green.",
+    tests: "added src/first.test.ts",
+  })}<<<END_PREVERIFY_JSON>>>`
+  const invalidLastBlock = `<<<PREVERIFY_JSON>>>{not json}<<<END_PREVERIFY_JSON>>>`
+  const earlierValid = parsePreverify(`${firstPassBlock}\n${invalidLastBlock}`)
+  assert.equal(earlierValid.passed, true)
+  assert.equal(earlierValid.tests, "added src/first.test.ts")
+})
+
+test("parsePreverify fails closed for bad statuses, empty tests, and prose", () => {
+  for (const status of ["fail", "failed", "blocked", "banana"]) {
+    const result = parsePreverify(
+      JSON.stringify({ status, summary: "Done.", tests: "added src/a.test.ts" }),
+    )
+    assert.equal(result.passed, false, status)
+    assert.equal(result.structured, true, status)
+  }
+  for (const tests of ["", "   ", []]) {
+    const result = parsePreverify(JSON.stringify({ status: "pass", summary: "Green.", tests }))
+    assert.equal(result.passed, false, JSON.stringify(tests))
+    assert.ok(result.issues.some((issue) => issue.includes("did not report")))
+  }
+  const blankList = parsePreverify(
+    JSON.stringify({ status: "passed", summary: "Green.", tests: ["", "  "] }),
+  )
+  assert.equal(blankList.passed, false)
+
+  const prose = parsePreverify("SUMMARY: all tests pass\nVERIFY: npm test green")
+  assert.equal(prose.passed, false)
+  assert.equal(prose.structured, false)
+
+  const incidentalJson = parsePreverify(
+    'SUMMARY: all tests pass\n```json\n{"total":12,"durationMs":40}\n```',
+  )
+  assert.equal(incidentalJson.passed, false)
+  assert.equal(incidentalJson.structured, false)
+  assert.ok(incidentalJson.issues.some((issue) => issue.includes("did not return a structured")))
+  assert.equal(prose.tests, "")
+  assert.ok(prose.issues.some((issue) => issue.includes("did not return a structured")))
+
+  const delimited = parsePreverify(
+    `<<<PREVERIFY_JSON>>>${JSON.stringify({ status: "ok", tests: "added src/a.test.ts" })}<<<END_PREVERIFY_JSON>>>`,
+  )
+  assert.equal(delimited.passed, true)
+  assert.equal(delimited.structured, true)
+})
+
+test("follow-up prompt for preverify demands PREVERIFY_JSON and drops SUMMARY lines", () => {
+  const prompt = followUpPrompt(
+    { seq: 68, title: "Fix pre-verifier" },
+    { id: "preverify", title: "Pre-verify and cover with tests" },
+    "Fix the failing gate.",
+  )
+  assert.match(prompt, /JOB #68/)
+  assert.match(prompt, /subtask preverify/)
+  assert.match(prompt, /Fix the failing gate\./)
+  assert.match(prompt, /Return only this delimited JSON/)
+  assert.match(prompt, /<<<PREVERIFY_JSON>>>/)
+  assert.match(prompt, /"status":"pass"/)
+  assert.match(prompt, /"tests":/)
+  assert.match(prompt, /<<<END_PREVERIFY_JSON>>>/)
+  assert.doesNotMatch(prompt, /SUMMARY:/)
+  assert.doesNotMatch(prompt, /CHANGED:/)
+  assert.doesNotMatch(prompt, /VERIFY: commands/)
+  assert.doesNotMatch(prompt, /OPEN: anything/)
+
+  const ordinary = followUpPrompt(
+    { seq: 68, title: "Fix pre-verifier" },
+    { id: "s1", title: "Harden parser" },
+    "Fix the failing gate.",
+  )
+  assert.match(ordinary, /SUMMARY: what you changed/)
+  assert.match(ordinary, /CHANGED: comma-separated paths/)
+  assert.doesNotMatch(ordinary, /<<<PREVERIFY_JSON>>>/)
+})
+
+test("corrective preverify prompt demands only PREVERIFY_JSON and forbids edits and new checks", () => {
+  const prompt = preverifyCorrectivePrompt()
+  assert.match(prompt, /corrective/)
+  assert.match(prompt, /Return only this delimited JSON/)
+  assert.match(prompt, /Return only the PREVERIFY_JSON block/)
+  assert.match(prompt, /<<<PREVERIFY_JSON>>>/)
+  assert.match(prompt, /"status":"pass"/)
+  assert.match(prompt, /"summary":/)
+  assert.match(prompt, /"tests":/)
+  assert.match(prompt, /"issues":/)
+  assert.match(prompt, /<<<END_PREVERIFY_JSON>>>/)
+  assert.match(prompt, /Do not edit files/)
+  assert.match(prompt, /Do not run new checks/)
+  assert.match(prompt, /Do not add tests/)
+  assert.match(prompt, /Do not change code/)
+  assert.doesNotMatch(prompt, /SUMMARY:/)
+  assert.doesNotMatch(prompt, /CHANGED:/)
+  assert.doesNotMatch(prompt, /<<<VERIFY_JSON>>>/)
+})
+
+test("parsePreverify scans the full text, not the last text chunk alone", () => {
+  const block = `<<<PREVERIFY_JSON>>>${JSON.stringify({
+    status: "pass",
+    summary: "Suite green.",
+    tests: "added src/thing.test.ts",
+    issues: [],
+  })}<<<END_PREVERIFY_JSON>>>`
+  const fullText = `${"x".repeat(7000)}\n${block}\nAll checks look good.`
+  const result = parsePreverify(fullText)
+  assert.equal(result.passed, true)
+  assert.equal(result.structured, true)
+  assert.equal(result.tests, "added src/thing.test.ts")
+  const lastOnly = parsePreverify("All checks look good.")
+  assert.equal(lastOnly.passed, false)
+  assert.equal(lastOnly.structured, false)
 })
 
 test("fallback plan uses the title when the brief is empty", () => {
