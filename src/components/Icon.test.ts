@@ -59,6 +59,7 @@ const names: IconName[] = [
   "restore",
   "download",
   "book",
+  "chart",
 ]
 
 function render(props: IconProps): string {
@@ -73,8 +74,8 @@ function innerMarkup(html: string): string {
 }
 
 test("the hardcoded icon name list covers every icon exactly once", () => {
-  assert.equal(names.length, 52, "the list must name all 52 icons")
-  assert.equal(new Set(names).size, 52, "the list must not duplicate a name")
+  assert.equal(names.length, 53, "the list must name all 53 icons")
+  assert.equal(new Set(names).size, 53, "the list must not duplicate a name")
 })
 
 test("every icon name renders non-empty svg markup at the default size", () => {
