@@ -3,7 +3,6 @@ import type { TaskDiff, TaskDiffFileStatus, TaskFileDiff } from "../../shared/ty
 import { api } from "../api"
 import { buildSplitRows, parsePatch, type DiffHunk } from "../lib/diff"
 import { downloadBlob } from "../lib/download"
-import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
@@ -361,7 +360,6 @@ export function JobDiffSheet({ open, taskID, title, onClose }: JobDiffSheetProps
     <>
       <span className="sheet__hint">{hint}</span>
       <div className="sheet__actions">
-        <DocsButton docs="git" />
         <button
           className="button button--ghost"
           type="button"

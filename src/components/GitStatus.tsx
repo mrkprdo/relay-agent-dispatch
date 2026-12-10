@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import type { GitStatus } from "../../shared/types"
 import { api } from "../api"
-import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
@@ -212,7 +211,6 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
           </span>
         ) : null}
       </button>
-      <DocsButton docs="git" />
 
       <Sheet
         open={open}
