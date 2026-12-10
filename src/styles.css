@@ -810,6 +810,25 @@ button.runner__now:hover {
   text-align: center;
 }
 
+.queue__tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 20px 14px;
+}
+
+.queue__tabs .segmented {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.queue__search-row {
+  margin: 0 20px 14px;
+}
+
+.queue__search-input {
+  height: 44px;
+}
+
 .queue__list {
   display: flex;
   flex: 1 1 auto;
@@ -6219,6 +6238,14 @@ button.runner__now:hover {
   }
 
   .segmented {
+    margin: 0 16px 10px;
+  }
+
+  .queue__tabs {
+    margin: 0 16px 10px;
+  }
+
+  .queue__search-row {
     margin: 0 16px 10px;
   }
 
