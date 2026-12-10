@@ -2923,6 +2923,44 @@ button.runner__now:hover {
   outline-offset: 3px;
 }
 
+.swatch--custom {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(
+    #ff0000,
+    #ffff00,
+    #00ff00,
+    #00ffff,
+    #0000ff,
+    #ff00ff,
+    #ff0000
+  ) center / cover no-repeat;
+  background-position: center;
+  cursor: pointer;
+}
+
+.swatch--custom.is-selected {
+  background-image: none;
+}
+
+.swatch--custom:focus-within {
+  outline: 3px solid var(--md-sys-color-primary);
+  outline-offset: 3px;
+}
+
+.swatch__input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
 .kbd {
   display: inline-flex;
   align-items: center;

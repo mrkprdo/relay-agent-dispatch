@@ -26,7 +26,15 @@ import {
   manualShowOnStartup,
   setManualShowOnStartup,
 } from "../lib/manual"
-import { SOURCE_COLORS, useTheme, type ThemeMode } from "../theme"
+import {
+  DEFAULT_THEME,
+  SOURCE_COLORS,
+  isCustomSourceColor,
+  normalizeSourceColor,
+  sameSourceColor,
+  useTheme,
+  type ThemeMode,
+} from "../theme"
 import { ConfirmDialog } from "./ConfirmDialog"
 import { DocsButton } from "./DocsButton"
 import { FolderPicker } from "./FolderPicker"
@@ -132,6 +140,46 @@ function fromState(state: AppState): FormState {
     telegramNotify: settings.telegramNotify,
     telegramRemoveToken: false,
   }
+}
+
+interface SourceColorSwatchesProps {
+  source: string
+  onChange: (source: string) => void
+}
+
+export function SourceColorSwatches({ source, onChange }: SourceColorSwatchesProps) {
+  const customSelected = isCustomSourceColor(source)
+  const normalizedSource = normalizeSourceColor(source)
+  return (
+    <div className="swatches" role="group" aria-label="Source color">
+      {SOURCE_COLORS.map((color) => (
+        <button
+          key={color.value}
+          className={`swatch${sameSourceColor(source, color.value) ? " is-selected" : ""}`}
+          style={{ backgroundColor: color.value }}
+          onClick={() => onChange(color.value)}
+          aria-label={color.name}
+          title={color.name}
+          aria-pressed={sameSourceColor(source, color.value)}
+        />
+      ))}
+      <label
+        className={`swatch swatch--custom${customSelected ? " is-selected" : ""}`}
+        style={customSelected ? { backgroundColor: normalizedSource ?? source } : undefined}
+        title="Custom color"
+      >
+        <input
+          className="swatch__input"
+          type="color"
+          aria-label="Custom color"
+          title="Custom color"
+          value={normalizedSource ?? DEFAULT_THEME.source}
+          onInput={(event) => onChange(event.currentTarget.value)}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+    </div>
+  )
 }
 
 export function SettingsSheet({
@@ -1402,19 +1450,7 @@ export function SettingsSheet({
                 </button>
               ))}
             </div>
-            <div className="swatches" role="group" aria-label="Source color">
-              {SOURCE_COLORS.map((color) => (
-                <button
-                  key={color.value}
-                  className={`swatch${theme.source === color.value ? " is-selected" : ""}`}
-                  style={{ backgroundColor: color.value }}
-                  onClick={() => theme.setSource(color.value)}
-                  aria-label={color.name}
-                  title={color.name}
-                  aria-pressed={theme.source === color.value}
-                />
-              ))}
-            </div>
+            <SourceColorSwatches source={theme.source} onChange={theme.setSource} />
             <div className="switch-list switch-list--spaced">
               <Switch
                 label="Show manual on startup"
