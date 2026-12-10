@@ -35,6 +35,27 @@ export function shortcutForKey(event: ShortcutKeyEvent): ShortcutAction | null {
   return null
 }
 
+export type NewJobEnterAction = "start-now" | "queue"
+
+export interface NewJobEnterKeyEvent {
+  key: string
+  ctrlKey: boolean
+  altKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+}
+
+export function newJobEnterAction(
+  event: NewJobEnterKeyEvent,
+): NewJobEnterAction | null {
+  if (event.key !== "Enter") return null
+  if (event.shiftKey) return null
+  if (event.altKey && (event.ctrlKey || event.metaKey)) return null
+  if (event.altKey) return "queue"
+  if (event.ctrlKey || event.metaKey) return "start-now"
+  return null
+}
+
 export interface ShortcutHelpEntry {
   keys: string
   label: string

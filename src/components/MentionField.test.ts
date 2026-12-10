@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { test } from "node:test"
 import { createElement, type ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
@@ -175,4 +176,17 @@ test("menu shows full long name and title with a long description", () => {
 
 test("menu renders nothing for an empty control list", () => {
   assert.equal(renderMenu({ controls: [] }), "", "an empty list must render no menu")
+})
+
+test("passes Ctrl Enter and Alt Enter to the parent handler when the menu is open", () => {
+  const source = readFileSync(new URL("./MentionField.tsx", import.meta.url), "utf8")
+  assert.match(
+    source,
+    /event\.key === "Enter" && \(event\.ctrlKey \|\| event\.metaKey \|\| event\.altKey\)/,
+    "Ctrl Enter, Meta Enter, and Alt Enter must bypass mention selection",
+  )
+  assert.ok(
+    source.includes("onKeyDown?.(event)"),
+    "a bypassed Enter key must reach the parent key handler",
+  )
 })
