@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { formatTokenCount, formatTokens, tokenBreakdown } from "./format"
+import { formatTokenCount, formatTokens, modelLabel, tokenBreakdown } from "./format"
 
 test("token total no longer double-counts cache or reasoning subsets", () => {
   assert.equal(
@@ -37,6 +37,39 @@ test("token breakdown still surfaces cache-only and reasoning-only anomalies", (
     tokenBreakdown({ input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }),
     "",
   )
+})
+
+test("modelLabel gives empty text for null and undefined model", () => {
+  assert.equal(modelLabel(null), "")
+  assert.equal(modelLabel(undefined), "")
+})
+
+test("modelLabel gives provider and model text", () => {
+  assert.equal(modelLabel({ providerID: "openai", id: "gpt-5" }), "openai/gpt-5")
+})
+
+test("modelLabel gives variant text if variant exists", () => {
+  assert.equal(
+    modelLabel({ providerID: "openai", id: "gpt-5", variant: "high" }),
+    "openai/gpt-5 · high",
+  )
+  assert.equal(
+    modelLabel({ providerID: "openai", id: "gpt-5", variant: "" }),
+    "openai/gpt-5",
+  )
+  assert.equal(
+    modelLabel({ providerID: "openai", id: "gpt-5", variant: "   " }),
+    "openai/gpt-5",
+  )
+})
+
+test("modelLabel trims provider and model text and gives empty text for blank model text", () => {
+  assert.equal(
+    modelLabel({ providerID: "  openai  ", id: "  gpt-5  ", variant: "  high  " }),
+    "openai/gpt-5 · high",
+  )
+  assert.equal(modelLabel({ providerID: "   ", id: "gpt-5" }), "")
+  assert.equal(modelLabel({ providerID: "openai", id: "   " }), "")
 })
 
 test("formatTokenCount abbreviates large counts", () => {

@@ -1920,6 +1920,15 @@ button.runner__now:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.usage-row__model {
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.625rem;
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .usage-row__side {
   display: inline-flex;
   flex: 0 0 auto;

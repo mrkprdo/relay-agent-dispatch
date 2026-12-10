@@ -3,9 +3,11 @@ import { test } from "node:test"
 import {
   addTokenUsage,
   diffTokenUsage,
+  normalizeModelChoice,
   normalizeSessionUsage,
   normalizeTokenUsage,
   tokenUsageTotal,
+  zeroSessionUsage,
   zeroTokenUsage,
 } from "./usage"
 
@@ -61,7 +63,66 @@ test("session usage normalization reads the client cache shape", () => {
     {
       cost: 0.5,
       tokens: { input: 3, output: 4, reasoning: 1, cacheRead: 8, cacheWrite: 2 },
+      model: null,
     },
   )
   assert.equal(normalizeSessionUsage(undefined), undefined)
+  assert.deepEqual(zeroSessionUsage(), {
+    cost: 0,
+    tokens: zeroTokenUsage(),
+    model: null,
+  })
+})
+
+test("model choice normalization trims provider and id and keeps variant and label", () => {
+  assert.deepEqual(
+    normalizeModelChoice({
+      providerID: "  openai  ",
+      id: "  gpt-x  ",
+      variant: "  high  ",
+      label: "  GPT X  ",
+    }),
+    { providerID: "openai", id: "gpt-x", variant: "high", label: "GPT X" },
+  )
+  assert.deepEqual(normalizeModelChoice({ providerID: "anthropic", id: "claude-y" }), {
+    providerID: "anthropic",
+    id: "claude-y",
+  })
+  assert.deepEqual(
+    normalizeModelChoice({ providerID: "anthropic", id: "claude-y", variant: " ", label: 7 }),
+    { providerID: "anthropic", id: "claude-y" },
+  )
+})
+
+test("model choice normalization gives null for bad input", () => {
+  assert.equal(normalizeModelChoice(null), null)
+  assert.equal(normalizeModelChoice(undefined), null)
+  assert.equal(normalizeModelChoice("openai/gpt-x"), null)
+  assert.equal(normalizeModelChoice(42), null)
+  assert.equal(normalizeModelChoice(["openai", "gpt-x"]), null)
+  assert.equal(normalizeModelChoice({ providerID: "  ", id: "gpt-x" }), null)
+  assert.equal(normalizeModelChoice({ providerID: "openai", id: "  " }), null)
+  assert.equal(normalizeModelChoice({ providerID: "openai" }), null)
+  assert.equal(normalizeModelChoice({ id: "gpt-x" }), null)
+  assert.equal(normalizeModelChoice({ providerID: 7, id: "gpt-x" }), null)
+})
+
+test("session usage normalization keeps a valid model and gives null for a bad or legacy model", () => {
+  assert.deepEqual(
+    normalizeSessionUsage({
+      cost: 1,
+      tokens: { input: 5, output: 2 },
+      model: { providerID: " openai ", id: " gpt-x ", variant: "high", label: "GPT X" },
+    }),
+    {
+      cost: 1,
+      tokens: { input: 5, output: 2, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+      model: { providerID: "openai", id: "gpt-x", variant: "high", label: "GPT X" },
+    },
+  )
+  assert.equal(
+    normalizeSessionUsage({ cost: 1, tokens: {}, model: { providerID: "", id: "x" } })?.model,
+    null,
+  )
+  assert.equal(normalizeSessionUsage({ cost: 1, tokens: {} })?.model, null)
 })

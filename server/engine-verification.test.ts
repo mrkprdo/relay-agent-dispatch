@@ -61,6 +61,12 @@ test("verification failures fail the job and leave the branch unmerged", async (
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1
     state.settings.maxConcurrentJobs = 1
+    state.settings.harnessModel = { providerID: "test-harness", id: "harness-model" }
+    state.settings.harnessEffort = null
+    state.settings.subagentModel = { providerID: "test-subagent", id: "subagent-model" }
+    state.settings.subagentEffort = null
+    state.settings.verifierModel = { providerID: "test-verifier", id: "verifier-model" }
+    state.settings.verifierEffort = null
   })
   const record = store.record(repoDir)
   assert.ok(record)
@@ -157,9 +163,25 @@ test("verification failures fail the job and leave the branch unmerged", async (
     const first = await engine.createTaskNow("First job", "Write artifact.txt.")
     await waitFor(() => first.status === "done", "First job did not finish")
     assert.equal(first.verification.status, "passed")
+    assert.deepEqual(first.harnessUsage?.model, {
+      providerID: "test-harness",
+      id: "harness-model",
+    })
+    assert.deepEqual(first.subtasks.find((item) => item.id === "s1")?.model, {
+      providerID: "test-subagent",
+      id: "subagent-model",
+    })
+    assert.deepEqual(first.verification.model, {
+      providerID: "test-verifier",
+      id: "verifier-model",
+    })
     assert.equal(first.worktree?.status, "merged")
     const preverify = first.subtasks.find((item) => item.id === "preverify")
     assert.ok(preverify)
+    assert.deepEqual(preverify.model, {
+      providerID: "test-subagent",
+      id: "subagent-model",
+    })
     assert.equal(preverify.status, "done")
     assert.equal(preverify.agentId, "qa")
     assert.deepEqual(preverify.dependsOn, ["s1"])
@@ -176,6 +198,10 @@ test("verification failures fail the job and leave the branch unmerged", async (
     )
     await waitFor(() => first.status === "failed", "Follow-up did not fail the job")
     assert.equal(first.followUps[0]?.status, "done")
+    assert.deepEqual(first.followUps[0]?.model, {
+      providerID: "test-subagent",
+      id: "subagent-model",
+    })
     assert.equal(first.verification.status, "failed")
     assert.equal(first.worktree?.status, "ready")
     assert.equal(first.worktree?.error, "Verification failed; left unmerged for review")

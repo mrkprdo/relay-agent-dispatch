@@ -165,6 +165,7 @@ export interface TokenUsage {
 export interface SessionUsage {
   cost: number
   tokens: TokenUsage
+  model?: ModelChoice | null
 }
 
 export interface Subtask extends PlanSubtask {
@@ -174,6 +175,7 @@ export interface Subtask extends PlanSubtask {
   error: string | null
   cost: number
   tokens: TokenUsage
+  model?: ModelChoice | null
   startedAt: number | null
   finishedAt: number | null
 }
@@ -185,6 +187,7 @@ export interface Verification {
   error: string | null
   cost: number
   tokens: TokenUsage
+  model?: ModelChoice | null
   startedAt: number | null
   finishedAt: number | null
 }
@@ -238,6 +241,7 @@ export interface FollowUp {
   error: string | null
   cost: number
   tokens: TokenUsage
+  model?: ModelChoice | null
   startedAt: number
   finishedAt: number | null
 }

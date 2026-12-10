@@ -1,11 +1,22 @@
 import type {
   FollowUpStatus,
+  ModelChoice,
   SubtaskStatus,
   TaskStatus,
   TokenUsage,
   VerificationStatus,
 } from "../../shared/types"
 import { tokenUsageTotal } from "../../shared/usage"
+
+export function modelLabel(model: ModelChoice | null | undefined): string {
+  if (!model) return ""
+  const providerID = model.providerID?.trim() ?? ""
+  const id = model.id?.trim() ?? ""
+  if (!providerID || !id) return ""
+  const base = `${providerID}/${id}`
+  const variant = model.variant?.trim() ?? ""
+  return variant ? `${base} · ${variant}` : base
+}
 
 export function formatBytes(size: number): string {
   if (size < 1024) return `${size} B`
