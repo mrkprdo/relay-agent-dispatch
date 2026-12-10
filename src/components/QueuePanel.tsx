@@ -118,6 +118,7 @@ export function QueuePanel({
             {activeTasks.length === 0
               ? "Nothing waiting"
               : `${queued} queued · ${activeTasks.length - queued} in flight`}
+            {autoRun ? " · Auto-run" : ""}
           </p>
         </div>
         <div className="queue__signals">
@@ -377,15 +378,10 @@ export function QueuePanel({
         })}
       </div>
 
-      {!live || autoRun ? (
+      {!live ? (
         <footer className="queue__foot">
-          {!live ? (
-            <>
-              <span className="signal-dot" />
-              <span>Reconnecting to the relay</span>
-            </>
-          ) : null}
-          {autoRun ? <span className="queue__auto">Auto-run</span> : null}
+          <span className="signal-dot" />
+          <span>Reconnecting to the relay</span>
         </footer>
       ) : null}
     </aside>
