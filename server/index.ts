@@ -661,6 +661,20 @@ app.get("/api/opencode/agents", async (_req, res) => {
   res.json(await runtime.listAgents(path))
 })
 
+app.get("/api/opencode/controls", async (req, res) => {
+  const kind = typeof req.query.kind === "string" ? req.query.kind : ""
+  const path = store.settings.projectPath
+  if (!path || !kind) {
+    res.json([])
+    return
+  }
+  try {
+    res.json(await runtime.listControls(path, kind))
+  } catch {
+    res.json([])
+  }
+})
+
 app.post("/api/tasks", async (req, res) => {
   const body = req.body as CreateTaskInput
   const brief = text(body.brief, 20000)

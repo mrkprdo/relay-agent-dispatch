@@ -150,6 +150,27 @@ test("unknown API route returns a JSON error envelope", async () => {
   assert.ok((body.error as string).length > 0)
 })
 
+test("GET /api/opencode/controls gives an empty array without a kind", async () => {
+  const response = await fetch(`${baseUrl}/api/opencode/controls`)
+  assert.equal(response.status, 200)
+  assert.match(response.headers.get("content-type") ?? "", /application\/json/)
+  assert.deepEqual(await response.json(), [])
+})
+
+test("GET /api/opencode/controls gives an empty array for a kind with no project path", async () => {
+  for (const kind of ["agent", "skill", "command"]) {
+    const response = await fetch(`${baseUrl}/api/opencode/controls?kind=${kind}`)
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), [])
+  }
+})
+
+test("GET /api/opencode/controls gives an empty array for an unknown kind", async () => {
+  const response = await fetch(`${baseUrl}/api/opencode/controls?kind=bogus`)
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), [])
+})
+
 test("malformed JSON body returns a JSON error envelope", async () => {
   const response = await fetch(`${baseUrl}/api/tasks/reorder`, {
     method: "POST",
