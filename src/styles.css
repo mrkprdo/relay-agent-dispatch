@@ -3342,8 +3342,9 @@ button.runner__now:hover {
   min-height: 0;
   padding: 20px 16px;
   color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.8125rem;
-  line-height: 1.45;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
 .job-diff-split,
@@ -5606,7 +5607,7 @@ button.runner__now:hover {
 @keyframes dialog-in {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.94);
+    transform: translateY(10px);
   }
 }
 

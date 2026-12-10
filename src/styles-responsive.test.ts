@@ -1061,3 +1061,46 @@ test("open sheet overlays disable the topbar drag region so their close buttons 
     "topbar drag must switch off while a sheet or preview overlay is open",
   )
 })
+
+test("dialog entrance uses opacity and translate only and diff load state shares diff font metrics", () => {
+  const dialogStart = css.indexOf("@keyframes dialog-in")
+  assert.ok(dialogStart !== -1, "dialog-in keyframes must exist")
+  const dialogEnd = css.indexOf("@keyframes", dialogStart + 1)
+  assert.ok(dialogEnd !== -1, "dialog-in keyframes must end before the next keyframes rule")
+  const dialogIn = css.slice(dialogStart, dialogEnd)
+  assert.ok(!dialogIn.includes("scale("), "dialog-in must not scale dialog content")
+  assert.ok(dialogIn.includes("opacity: 0"), "dialog-in must fade dialog content in")
+  assert.ok(
+    dialogIn.includes("translateY(10px)"),
+    "dialog-in must translate dialog content in without a scale change",
+  )
+  const sheetStart = css.indexOf("@keyframes sheet-in")
+  assert.ok(sheetStart !== -1, "sheet-in keyframes must exist")
+  const sheetEnd = css.indexOf("@keyframes", sheetStart + 1)
+  const sheetIn = css.slice(sheetStart, sheetEnd)
+  assert.ok(sheetIn.includes("translateX(28px) scale(0.99)"), "side sheet entrance must stay unchanged")
+
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const state = ruleBodies([base], ".job-diff-state")
+  const split = ruleBodies([base], ".job-diff-split")
+  const unified = ruleBodies([base], ".job-diff-unified")
+  for (const [prop, value] of [
+    ["font-family", "var(--font-mono)"],
+    ["font-size", "0.75rem"],
+    ["line-height", "1.5"],
+  ] as const) {
+    assert.ok(
+      state.some((body) => hasDecl(body, prop, value)),
+      `job diff load state must use ${prop}: ${value}`,
+    )
+    assert.ok(
+      split.some((body) => hasDecl(body, prop, value)),
+      `job diff view must use ${prop}: ${value}`,
+    )
+    assert.ok(
+      unified.some((body) => hasDecl(body, prop, value)),
+      `job diff unified view must use ${prop}: ${value}`,
+    )
+  }
+})
