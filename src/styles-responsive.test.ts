@@ -560,6 +560,16 @@ test("TaskDetail renders exactly one job actions bar after the job header", () =
     actionsBlock.includes('aria-label="Delete job"'),
     "delete action must stay in the job actions",
   )
+  assert.equal(
+    (source.match(/docs="job-detail"/g) ?? []).length,
+    0,
+    "job-detail DocsButton must stay removed from TaskDetail",
+  )
+  assert.equal(
+    (source.match(/docs="follow-up-retry-fork"/g) ?? []).length,
+    1,
+    "follow-up-retry-fork DocsButton must appear exactly once in TaskDetail",
+  )
 })
 
 test("context strip sits next to the harness transcript chip inside the job header", () => {

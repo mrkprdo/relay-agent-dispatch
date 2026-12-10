@@ -348,7 +348,6 @@ export function TaskDetail({
 
         {showJobActions ? (
           <div className="job-header__actions job-actions">
-            <DocsButton docs="job-detail" />
             {hasTranscriptSessions ? (
               <button
                 className="button button--outlined"
