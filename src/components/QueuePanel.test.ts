@@ -4,7 +4,12 @@ import { test } from "node:test"
 import { createElement, type ComponentProps } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import type { RunnerState, Task } from "../../shared/types"
-import { filterQueueTasks, QueuePanel } from "./QueuePanel"
+import {
+  filterQueueTasks,
+  QueuePanel,
+  scrollJobCardIntoView,
+  selectJobCard,
+} from "./QueuePanel"
 
 type QueuePanelProps = ComponentProps<typeof QueuePanel>
 
@@ -257,4 +262,213 @@ test("queue search styles exist", () => {
   assert.ok(queueStyles.includes(".queue__tabs {"), "queue__tabs style must exist")
   assert.ok(queueStyles.includes(".queue__search-row {"), "queue__search-row style must exist")
   assert.ok(queueStyles.includes(".queue__search-input {"), "queue__search-input style must exist")
+})
+
+test("selectJobCard clears applied filter, sets scroll target, and calls onSelect", () => {
+  const calls: string[] = []
+  let appliedQuery = "dashboard"
+  let scrollTargetID: string | null = null
+  let selectedID: string | null = null
+  selectJobCard("t2", {
+    setAppliedQuery: (value) => {
+      appliedQuery = value
+      calls.push(`applied:${value}`)
+    },
+    setScrollTargetID: (taskID) => {
+      scrollTargetID = taskID
+      calls.push(`target:${taskID}`)
+    },
+    onSelect: (taskID) => {
+      selectedID = taskID
+      calls.push(`select:${taskID}`)
+    },
+  })
+  assert.deepEqual(calls, ["applied:", "target:t2", "select:t2"])
+  assert.equal(appliedQuery, "")
+  assert.equal(scrollTargetID, "t2")
+  assert.equal(selectedID, "t2")
+  assert.deepEqual(
+    filterQueueTasks(filterTasks, appliedQuery).map((task) => task.id),
+    ["t1", "t2", "t3"],
+    "cleared applied filter must show all tasks",
+  )
+})
+
+test("selectJobCard does not clear query text", () => {
+  const start = queuePanelSource.indexOf("export function selectJobCard")
+  const end = queuePanelSource.indexOf("\n}\n", start)
+  assert.ok(start !== -1 && end !== -1, "selectJobCard helper must exist")
+  const body = queuePanelSource.slice(start, end)
+  assert.equal(body.includes("setQuery("), false, "selectJobCard must not call setQuery")
+  assert.equal(body.includes("actions.setAppliedQuery"), true, "selectJobCard must clear appliedQuery")
+  const queryClears = queuePanelSource.match(/setQuery\(""\)/g) ?? []
+  assert.equal(queryClears.length, 1, "only closeSearch must clear query text")
+})
+
+test("closeSearch clears query and appliedQuery and hides search row", () => {
+  const start = queuePanelSource.indexOf("function closeSearch()")
+  const end = queuePanelSource.indexOf("\n  }", start)
+  assert.ok(start !== -1 && end !== -1, "closeSearch helper must exist")
+  const body = queuePanelSource.slice(start, end)
+  assert.ok(body.includes('setQuery("")'), "closeSearch must clear query")
+  assert.ok(body.includes('setAppliedQuery("")'), "closeSearch must clear appliedQuery")
+  assert.ok(body.includes("setSearchOpen(false)"), "closeSearch must hide search row")
+})
+
+test("search change sets query and appliedQuery", () => {
+  assert.ok(
+    queuePanelSource.includes("setQuery(event.target.value)"),
+    "search change must set query",
+  )
+  assert.ok(
+    queuePanelSource.includes("setAppliedQuery(event.target.value)"),
+    "search change must set appliedQuery",
+  )
+})
+
+test("visible list and empty checks use appliedQuery", () => {
+  assert.ok(
+    /filterQueueTasks\([\s\S]*?appliedQuery,/.test(queuePanelSource),
+    "visible list must use appliedQuery",
+  )
+  assert.ok(queuePanelSource.includes("appliedQuery.trim()"), "empty checks must use appliedQuery")
+  assert.equal(queuePanelSource.includes("query.trim()"), false, "empty checks must not use query")
+})
+
+test("card mouse down handler calls preventDefault only", () => {
+  assert.ok(
+    queuePanelSource.includes("onMouseDown={(event) => event.preventDefault()}"),
+    "card must prevent default on mouse down",
+  )
+})
+
+test("card click Enter and Space use selectJobCard", () => {
+  assert.ok(
+    queuePanelSource.includes("onClick={() => selectJobCard(task.id, jobCardSelectionActions)}"),
+    "card click must use selectJobCard",
+  )
+  const keyStart = queuePanelSource.indexOf('event.key === "Enter"')
+  assert.ok(keyStart !== -1, "card must check Enter and Space")
+  const body = queuePanelSource.slice(keyStart, keyStart + 300)
+  assert.ok(
+    body.includes("selectJobCard(task.id, jobCardSelectionActions)"),
+    "Enter and Space must use selectJobCard",
+  )
+})
+
+test("job cards render data-job-id and set card refs", () => {
+  const html = render(true, false, [makeTask({ id: "t9" })])
+  assert.ok(html.includes('data-job-id="t9"'), "card must render data-job-id")
+  assert.ok(queuePanelSource.includes("data-job-id={task.id}"), "card must set data-job-id")
+  assert.ok(
+    queuePanelSource.includes("cardRefs.current.set(task.id, element)"),
+    "card must set card ref callback",
+  )
+  assert.ok(
+    queuePanelSource.includes("cardRefs.current.delete(task.id)"),
+    "card ref callback must remove stale card refs",
+  )
+})
+
+test("scrollJobCardIntoView scrolls with block nearest and clears target after call", () => {
+  const calls: string[] = []
+  const card = {
+    scrollIntoView: (options: ScrollIntoViewOptions) => {
+      calls.push(`scroll:${options.block ?? ""}`)
+    },
+  }
+  const result = scrollJobCardIntoView(card, () => {
+    calls.push("clear")
+  })
+  assert.equal(result, true)
+  assert.deepEqual(calls, ["scroll:nearest", "clear"])
+})
+
+test("scrollJobCardIntoView does not clear target without card", () => {
+  let cleared = false
+  const clear = () => {
+    cleared = true
+  }
+  assert.equal(scrollJobCardIntoView(null, clear), false)
+  assert.equal(scrollJobCardIntoView(undefined, clear), false)
+  assert.equal(cleared, false, "target must stay set without card")
+})
+
+test("selectJobCard still sets scroll target and calls onSelect with empty applied query", () => {
+  const calls: string[] = []
+  selectJobCard("t1", {
+    setAppliedQuery: (value) => calls.push(`applied:${value}`),
+    setScrollTargetID: (taskID) => calls.push(`target:${taskID}`),
+    onSelect: (taskID) => calls.push(`select:${taskID}`),
+  })
+  assert.deepEqual(calls, ["applied:", "target:t1", "select:t1"])
+})
+
+test("card mouse down handler does not select close search or clear query", () => {
+  const at = queuePanelSource.indexOf("onMouseDown={(event) => event.preventDefault()}")
+  assert.ok(at !== -1, "card mouse down handler must exist")
+  const body = queuePanelSource.slice(at, at + 80)
+  assert.equal(body.includes("selectJobCard"), false, "mouse down must not select")
+  assert.equal(body.includes("closeSearch"), false, "mouse down must not close search")
+  assert.equal(body.includes("setQuery"), false, "mouse down must not clear query")
+})
+
+test("blur and Escape handlers call closeSearch", () => {
+  assert.ok(queuePanelSource.includes("onBlur={closeSearch}"), "blur must call closeSearch")
+  const escapeAt = queuePanelSource.indexOf('event.key === "Escape"')
+  assert.ok(escapeAt !== -1, "input must check Escape")
+  const body = queuePanelSource.slice(escapeAt, escapeAt + 120)
+  assert.ok(body.includes("closeSearch()"), "Escape block must call closeSearch")
+})
+
+test("search change block sets query then appliedQuery from same value", () => {
+  const at = queuePanelSource.indexOf("onChange={(event) => {")
+  assert.ok(at !== -1, "search change block must exist")
+  const body = queuePanelSource.slice(at, at + 160)
+  const queryAt = body.indexOf("setQuery(event.target.value)")
+  const appliedAt = body.indexOf("setAppliedQuery(event.target.value)")
+  assert.ok(queryAt !== -1 && appliedAt !== -1, "change block must set query and appliedQuery")
+  assert.ok(queryAt < appliedAt, "change block must set query before appliedQuery")
+})
+
+test("job card selection actions pass onSelect prop to selectJobCard", () => {
+  const at = queuePanelSource.indexOf("const jobCardSelectionActions")
+  assert.ok(at !== -1, "selection actions object must exist")
+  const body = queuePanelSource.slice(at, at + 240)
+  assert.ok(body.includes("setAppliedQuery,"), "selection actions must use setAppliedQuery state setter")
+  assert.ok(body.includes("onSelect,"), "selection actions must pass onSelect prop")
+  assert.ok(body.includes("scrollTargetIDRef.current = taskID"), "selection actions must set scroll target ref")
+})
+
+test("move buttons stop propagation before move call", () => {
+  const stops = [...queuePanelSource.matchAll(/event\.stopPropagation\(\)/g)]
+  assert.equal(stops.length, 2, "move up and move down buttons must stop propagation")
+  assert.ok(queuePanelSource.includes("move(task.id, -1)"), "move up button must call move up")
+  assert.ok(queuePanelSource.includes("move(task.id, 1)"), "move down button must call move down")
+})
+
+test("runner button keeps direct onSelect handler", () => {
+  assert.ok(
+    queuePanelSource.includes("onClick={() => onSelect(currentTask.id)}"),
+    "runner button must keep direct onSelect handler",
+  )
+})
+
+test("scroll effect uses selectedID tab appliedQuery and visible list", () => {
+  assert.ok(
+    queuePanelSource.includes("[selectedID, tab, appliedQuery, visible]"),
+    "scroll effect must use selectedID tab appliedQuery and visible list",
+  )
+  assert.ok(
+    queuePanelSource.includes("scrollJobCardIntoView(card"),
+    "scroll effect must call scrollJobCardIntoView",
+  )
+  const start = queuePanelSource.indexOf("export function scrollJobCardIntoView")
+  const end = queuePanelSource.indexOf("\n}\n", start)
+  assert.ok(start !== -1 && end !== -1, "scroll helper must exist")
+  const body = queuePanelSource.slice(start, end)
+  const scrollAt = body.indexOf('card.scrollIntoView({ block: "nearest" })')
+  const clearAt = body.indexOf("clearScrollTarget()")
+  assert.ok(scrollAt !== -1 && clearAt !== -1, "scroll helper must scroll and clear")
+  assert.ok(scrollAt < clearAt, "scroll helper must clear target after scroll call")
 })

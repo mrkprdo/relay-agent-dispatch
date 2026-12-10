@@ -42,6 +42,32 @@ export function filterQueueTasks(tasks: Task[], query: string): Task[] {
   })
 }
 
+export interface JobCardSelectionActions {
+  setAppliedQuery: (value: string) => void
+  setScrollTargetID: (taskID: string) => void
+  onSelect: (taskID: string) => void
+}
+
+export function selectJobCard(taskID: string, actions: JobCardSelectionActions): void {
+  actions.setAppliedQuery("")
+  actions.setScrollTargetID(taskID)
+  actions.onSelect(taskID)
+}
+
+export interface JobCardScrollTarget {
+  scrollIntoView: (options: ScrollIntoViewOptions) => void
+}
+
+export function scrollJobCardIntoView(
+  card: JobCardScrollTarget | null | undefined,
+  clearScrollTarget: () => void,
+): boolean {
+  if (!card) return false
+  card.scrollIntoView({ block: "nearest" })
+  clearScrollTarget()
+  return true
+}
+
 function statusToneClass(status: TaskStatus): string {
   if (status === "done") return "done"
   if (status === "failed") return "failed"
@@ -92,6 +118,9 @@ export function QueuePanel({
   const [tab, setTab] = useState<"active" | "history">("active")
   const [searchOpen, setSearchOpen] = useState(false)
   const [query, setQuery] = useState("")
+  const [appliedQuery, setAppliedQuery] = useState("")
+  const scrollTargetIDRef = useRef<string | null>(null)
+  const cardRefs = useRef(new Map<string, HTMLDivElement | null>())
   const inputRef = useRef<HTMLInputElement>(null)
   const lastSelection = useRef("")
   const activeTasks = tasks.filter(isActive)
@@ -105,7 +134,7 @@ export function QueuePanel({
   ).length
   const visible = filterQueueTasks(
     tab === "active" ? activeTasks : [...historyTasks].reverse(),
-    query,
+    appliedQuery,
   )
   const currentTask = tasks.find((task) => task.id === runner.currentTaskID) ?? null
 
@@ -119,14 +148,32 @@ export function QueuePanel({
   }, [tasks, selectedID])
 
   useEffect(() => {
+    const targetID = scrollTargetIDRef.current
+    if (!targetID) return
+    const card = cardRefs.current.get(targetID) ?? null
+    scrollJobCardIntoView(card, () => {
+      scrollTargetIDRef.current = null
+    })
+  }, [selectedID, tab, appliedQuery, visible])
+
+  useEffect(() => {
     if (searchOpen) {
       inputRef.current?.focus()
     }
   }, [searchOpen])
 
   function closeSearch() {
-    setSearchOpen(false)
     setQuery("")
+    setAppliedQuery("")
+    setSearchOpen(false)
+  }
+
+  const jobCardSelectionActions: JobCardSelectionActions = {
+    setAppliedQuery,
+    setScrollTargetID: (taskID) => {
+      scrollTargetIDRef.current = taskID
+    },
+    onSelect,
   }
 
   function move(taskID: string, direction: -1 | 1) {
@@ -313,7 +360,10 @@ export function QueuePanel({
             aria-label="Search jobs"
             placeholder="Search jobs"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setAppliedQuery(event.target.value)
+            }}
             onBlur={closeSearch}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
@@ -331,13 +381,13 @@ export function QueuePanel({
               <Icon name={tab === "active" ? "inbox" : "clock"} size={26} />
             </span>
             <p>
-              {query.trim()
+              {appliedQuery.trim()
                 ? "No matching jobs. Try a different search."
                 : tab === "active"
                   ? "No active jobs."
                   : "Finished jobs land here."}
             </p>
-            {tab === "active" && !query.trim() ? (
+            {tab === "active" && !appliedQuery.trim() ? (
               <button
                 className="button button--tonal button--small"
                 onClick={onNew}
@@ -364,15 +414,24 @@ export function QueuePanel({
           return (
             <div
               key={task.id}
+              ref={(element) => {
+                if (element) {
+                  cardRefs.current.set(task.id, element)
+                } else {
+                  cardRefs.current.delete(task.id)
+                }
+              }}
+              data-job-id={task.id}
               role="option"
               aria-selected={selected}
               tabIndex={0}
               className={`job-card job-card--${tone}${selected ? " is-selected" : ""}`}
-              onClick={() => onSelect(task.id)}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => selectJobCard(task.id, jobCardSelectionActions)}
               onKeyDown={(event) => {
                 if (event.key === "Enter" || event.key === " ") {
                   event.preventDefault()
-                  onSelect(task.id)
+                  selectJobCard(task.id, jobCardSelectionActions)
                 }
               }}
             >
