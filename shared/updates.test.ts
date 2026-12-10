@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  formatDisplayVersion,
   friendlyUpdateError,
   parseLatestVersion,
   shortHash,
@@ -42,6 +43,15 @@ test("shortHash abbreviates long hashes and placeholders missing ones", () => {
   assert.equal(shortHash(undefined), "—")
 })
 
+test("formatDisplayVersion changes date-hash form and keeps legacy versions", () => {
+  assert.equal(formatDisplayVersion("2026.12.10-43ca27"), "2026-12-10-43ca27")
+  assert.equal(formatDisplayVersion("2026.12.10-43CA27"), "2026-12-10-43CA27")
+  assert.equal(formatDisplayVersion("2026-12-10-43ca27"), "2026-12-10-43ca27")
+  assert.equal(formatDisplayVersion("0.1.0"), "0.1.0")
+  assert.equal(formatDisplayVersion("0.0.0-unknown"), "0.0.0-unknown")
+  assert.equal(formatDisplayVersion(""), "")
+})
+
 test("shouldOfferHashUpdate only fires for same version with a different hash", () => {
   const base = {
     latestVersion: "0.1.0",
@@ -56,4 +66,67 @@ test("shouldOfferHashUpdate only fires for same version with a different hash", 
   assert.equal(shouldOfferHashUpdate({ ...base, latestVersion: null }), false)
   assert.equal(shouldOfferHashUpdate({ ...base, embeddedHash: null }), false)
   assert.equal(shouldOfferHashUpdate({ ...base, feedHash: null }), false)
+})
+
+test("shouldOfferHashUpdate offers same-date builds and rejects other dates", () => {
+  const base = {
+    latestVersion: "2026.12.10-bbbbbb",
+    currentVersion: "2026.12.10-aaaaaa",
+    embeddedHash: "aaa",
+    feedHash: "bbb",
+  }
+  assert.equal(shouldOfferHashUpdate(base), true)
+  assert.equal(
+    shouldOfferHashUpdate({ ...base, currentVersion: "2026-12-10-aaaaaa" }),
+    true,
+  )
+  assert.equal(shouldOfferHashUpdate({ ...base, feedHash: "aaa" }), false)
+  assert.equal(
+    shouldOfferHashUpdate({ ...base, latestVersion: "2026.12.09-bbbbbb" }),
+    false,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({ ...base, latestVersion: "2026.12.11-bbbbbb" }),
+    false,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({ ...base, latestVersion: "2026-12-09-bbbbbb" }),
+    false,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({
+      ...base,
+      latestVersion: "2026-12-10-bbbbbb",
+      currentVersion: "2026.12.10-aaaaaa",
+    }),
+    true,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({
+      ...base,
+      latestVersion: "2026.13.10-bbbbbb",
+      currentVersion: "2026.13.10-aaaaaa",
+    }),
+    false,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({
+      ...base,
+      latestVersion: "2026.12.00-bbbbbb",
+      currentVersion: "2026.12.00-aaaaaa",
+    }),
+    false,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({
+      ...base,
+      latestVersion: "2026.12.32-bbbbbb",
+      currentVersion: "2026.12.32-aaaaaa",
+    }),
+    false,
+  )
+  assert.equal(
+    shouldOfferHashUpdate({ ...base, latestVersion: "0.2.0", currentVersion: "2026.12.10-aaaaaa" }),
+    false,
+  )
 })

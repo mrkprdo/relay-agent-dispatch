@@ -384,16 +384,23 @@ function setupAutoUpdate(port: number): void {
     console.log(`[update] feed ${url}`)
     return true
   }
-  const embeddedHash = ((): string | null => {
+  const buildInfo = ((): { payloadSha256: string | null; version: string | null } => {
     try {
       const parsed = JSON.parse(
         readFileSync(join(APP_ROOT, "dist-electron", "build-info.json"), "utf8"),
-      ) as { payloadSha256?: unknown }
-      return typeof parsed.payloadSha256 === "string" ? parsed.payloadSha256 : null
+      ) as { payloadSha256?: unknown; version?: unknown }
+      return {
+        payloadSha256:
+          typeof parsed.payloadSha256 === "string" ? parsed.payloadSha256 : null,
+        version:
+          typeof parsed.version === "string" && parsed.version ? parsed.version : null,
+      }
     } catch {
-      return null
+      return { payloadSha256: null, version: null }
     }
   })()
+  const embeddedHash = buildInfo.payloadSha256
+  const currentVersion = buildInfo.version ?? app.getVersion()
   const fetchFeedText = async (path: string): Promise<string | null> => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 5000)
@@ -434,7 +441,7 @@ function setupAutoUpdate(port: number): void {
       if (
         shouldOfferHashUpdate({
           latestVersion,
-          currentVersion: app.getVersion(),
+          currentVersion,
           embeddedHash,
           feedHash,
         })

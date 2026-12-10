@@ -76,7 +76,7 @@ npm run install   # silently install the newest installer from release/
 
 Or run without installing: `npm run electron`. For desktop development with hot reload, run `npm run dev` in one terminal and `npm run electron:dev` in another. The top-level `Makefile` provides `make test`, `make build`, and `make package`; `make build` and `make package` run `npm test` before `npm run build`/`npm run package`.
 
-The packaged app keeps its state in `%APPDATA%\Relay\data`; dev runs use `./data`. It checks for updates on startup and every six hours and prompts before downloading. Point **Settings → App updates** at a local folder or a URL serving `latest.yml`, the installer, and its `.blockmap` to publish updates: bump `version` in `package.json`, run `make package`, copy those files plus `build-hash.json` from `release/` into the feed, and running apps will offer the update. **Settings → App updates → Check now** checks immediately.
+The packaged app keeps its state in `%APPDATA%\Relay\data`; dev runs use `./data`. It checks for updates on startup and every six hours and prompts before downloading. Point **Settings → App updates** at a local folder or a URL serving `latest.yml`, the installer, and its `.blockmap` to publish updates. Run `make package`. The package step gives the version automatically. The version uses the UTC date plus the first six HEAD hash characters. The app shows the version as `YYYY-MM-DD-HHHHHH`. Electron-builder stores the version as `YYYY.MM.DD-HHHHHH`. No manual version bump in `package.json` is needed. Copy those files plus `build-hash.json` from `release/` into the feed. Running apps then offer the update. **Settings → App updates → Check now** checks immediately.
 
 ### Web app
 
@@ -94,7 +94,7 @@ State lives in `./data` by default; set `RELAY_DATA_DIR` to place it elsewhere, 
 
 Official releases and nightly builds are published by `.github/workflows/release.yml` ("Release (nightly + tagged)") on `windows-latest` with `npm ci` followed by the `npm run package` steps.
 
-- **Official release** — push a `vX.Y.Z` tag (for example `v1.2.3`). The workflow packages the app and publishes the installer to a Release named after the tag with generated notes.
+- **Official release** — push a `vYYYY-MM-DD-HHHHHH` date-hash tag (for example `v2026-12-10-43ca27`) or a `vX.Y.Z` tag (for example `v1.2.3`). The workflow packages the app and publishes the installer to a Release named after the tag with generated notes.
 - **Nightly** — runs daily at `03:17 UTC` (`17 3 * * *`) and publishes to the `nightly` prerelease tag, overwriting the same tag and assets on each run. The notes list commits since the last version tag.
 - **Get the installer** — find the unsigned NSIS `.exe` (plus `latest.yml`, `.blockmap`, and `build-hash.json`) under the `nightly` prerelease or the version Release on the GitHub Releases page. Each run also keeps a `relay-windows-installer` artifact on its Actions run.
 - **Manual run** — trigger it from **Actions → Release (nightly + tagged) → Run workflow** (defaults to the `nightly` channel).

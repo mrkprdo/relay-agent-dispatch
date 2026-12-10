@@ -18,12 +18,25 @@ test("payload hash is stable and ignores build-info.json itself", async () => {
   const root = await fixture()
   const first = await payloadHash(root)
   assert.equal(await payloadHash(root), first)
-  await writeBuildInfo(root)
+  await writeBuildInfo(root, { RELAY_BUILD_VERSION: "2026-01-02-ABCDEF123456" })
   assert.equal(await payloadHash(root), first)
   const info = JSON.parse(
     await readFile(join(root, "dist-electron", "build-info.json"), "utf8"),
   )
   assert.equal(info.payloadSha256, first)
+  assert.equal(info.version, "2026.01.02-abcdef")
+  assert.equal(info.displayVersion, "2026-01-02-abcdef")
+})
+
+test("writeBuildInfo adds version fields from a fixed semver env version", async () => {
+  const root = await fixture()
+  await writeBuildInfo(root, { RELAY_BUILD_VERSION: "2026.01.02-abcdef" })
+  const info = JSON.parse(
+    await readFile(join(root, "dist-electron", "build-info.json"), "utf8"),
+  )
+  assert.match(info.payloadSha256, /^[0-9a-f]{64}$/)
+  assert.equal(info.version, "2026.01.02-abcdef")
+  assert.equal(info.displayVersion, "2026-01-02-abcdef")
 })
 
 test("payload hash changes when shipped content changes", async () => {
