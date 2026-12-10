@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { shortHash } from "../../shared/updates"
+import { formatDisplayVersion, shortHash } from "../../shared/updates"
 import { useRelayUpdates } from "../lib/useRelayUpdates"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
@@ -65,7 +65,7 @@ export function UpdatePrompt() {
         }
       >
         <p className="confirm-copy">
-          Downloading Relay {prompt.version}…
+          Downloading Relay {formatDisplayVersion(prompt.version)}…
           {prompt.percent !== null ? ` ${Math.round(prompt.percent)}%` : ""}
         </p>
         <span className="progress update-progress" aria-hidden="true">
@@ -102,7 +102,7 @@ export function UpdatePrompt() {
         }
       >
         <p className="confirm-copy">
-          Relay {prompt.version} is ready to install. Restart now to finish updating, or it will
+          Relay {formatDisplayVersion(prompt.version)} is ready to install. Restart now to finish updating, or it will
           install when you quit Relay.
         </p>
       </Sheet>
@@ -134,7 +134,7 @@ export function UpdatePrompt() {
       }
     >
       <p className="confirm-copy">
-        Relay {prompt.version} is available. Download it now? It will install when you restart
+        Relay {formatDisplayVersion(prompt.version)} is available. Download it now? It will install when you restart
         Relay.
       </p>
       {prompt.currentHash && prompt.feedHash ? (

@@ -19,7 +19,11 @@ import {
 } from "../lib/models"
 import { defaultSpecialtyAgents, slugifyAgentID } from "../../shared/agents"
 import { isTelegramToken } from "../../shared/telegram"
-import { shortHash, type UpdateHashPayload } from "../../shared/updates"
+import {
+  formatDisplayVersion,
+  shortHash,
+  type UpdateHashPayload,
+} from "../../shared/updates"
 import { useRelayUpdates } from "../lib/useRelayUpdates"
 import {
   browserManualStorage,
@@ -936,7 +940,7 @@ export function SettingsSheet({
                   role="status"
                 >
                   <Icon name="check-circle" size={14} />
-                  You’re up to date{updateCheck.version ? ` (Relay ${updateCheck.version})` : ""}.
+                  You’re up to date{updateCheck.version ? ` (Relay ${formatDisplayVersion(updateCheck.version)})` : ""}.
                 </span>
               ) : updateCheck.kind === "available" ? (
                 <span
@@ -944,7 +948,7 @@ export function SettingsSheet({
                   role="status"
                 >
                   <Icon name="check-circle" size={14} />
-                  Relay {updateCheck.version} is available — use the prompt to download it.
+                  Relay {formatDisplayVersion(updateCheck.version)} is available — use the prompt to download it.
                 </span>
               ) : updateCheck.kind === "error" ? (
                 <span

@@ -43,14 +43,36 @@ export interface HashUpdateInput {
   feedHash: string | null
 }
 
+export function formatDisplayVersion(version: string): string {
+  const match = /^(\d{4})\.(\d{2})\.(\d{2})-(.+)$/.exec(version)
+  if (!match) return version
+  return `${match[1]}-${match[2]}-${match[3]}-${match[4] ?? ""}`
+}
+
+function versionDatePrefix(version: string | null): string | null {
+  if (!version) return null
+  const match =
+    /^(\d{4})\.(\d{2})\.(\d{2})-/.exec(version) ?? /^(\d{4})-(\d{2})-(\d{2})-/.exec(version)
+  if (!match) return null
+  const month = Number(match[2])
+  const day = Number(match[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  return `${match[1]}${match[2]}${match[3]}`
+}
+
 export function shouldOfferHashUpdate(input: HashUpdateInput): boolean {
-  return Boolean(
-    input.latestVersion &&
-      input.latestVersion === input.currentVersion &&
-      input.embeddedHash &&
-      input.feedHash &&
-      input.embeddedHash !== input.feedHash,
-  )
+  if (
+    !input.latestVersion ||
+    !input.embeddedHash ||
+    !input.feedHash ||
+    input.embeddedHash === input.feedHash
+  ) {
+    return false
+  }
+  if (input.latestVersion === input.currentVersion) return true
+  const latestDate = versionDatePrefix(input.latestVersion)
+  const currentDate = versionDatePrefix(input.currentVersion)
+  return latestDate !== null && latestDate === currentDate
 }
 
 export function friendlyUpdateError(message: string): string {

@@ -6,6 +6,7 @@ on:
   push:
     tags:
       - "v*.*.*"
+      - "v*-*-*"
   workflow_dispatch:
     inputs:
       channel:
@@ -62,14 +63,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Package app
-        # Mirrors `npm run package` (build + electron-builder + copy-build-hash)
-        # step by step so electron-builder always runs with --publish never:
-        # electron-builder.yml keeps its generic local-updater publish config
-        # untouched, and publishing to GitHub Releases is done explicitly below.
+        # Mirrors `npm run package`: build, then package-app applies the
+        # date-hash version from scripts/version.mjs as an electron-builder
+        # extraMetadata override (and temporarily in package.json, restored
+        # after), runs electron-builder with --publish never, and copies
+        # build-hash.json. electron-builder.yml keeps its generic
+        # local-updater publish config untouched, and publishing to GitHub
+        # Releases is done explicitly below.
         run: |
           npm run build
-          npx electron-builder --publish never
-          node scripts/copy-build-hash.mjs
+          node scripts/package-app.mjs
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: List release output

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import { pathToFileURL } from "node:url"
+import { currentBuildVersion, displayVersion } from "./version.mjs"
 
 const HASH_DIRS = ["dist/client", "dist-electron"]
 const EXCLUDED = new Set(["dist-electron/build-info.json"])
@@ -36,10 +37,12 @@ export async function payloadHash(rootDir) {
   return hash.digest("hex")
 }
 
-export async function writeBuildInfo(rootDir) {
+export async function writeBuildInfo(rootDir, env = process.env) {
   const payloadSha256 = await payloadHash(rootDir)
+  const version = currentBuildVersion(rootDir, env)
+  const info = { payloadSha256, version, displayVersion: displayVersion(version) }
   const target = join(rootDir, "dist-electron", "build-info.json")
-  await writeFile(target, `${JSON.stringify({ payloadSha256 }, null, 2)}\n`)
+  await writeFile(target, `${JSON.stringify(info, null, 2)}\n`)
   return payloadSha256
 }
 

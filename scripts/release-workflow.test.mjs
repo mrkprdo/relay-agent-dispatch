@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
 const workflow = readFileSync(new URL("../.github/workflows/release.yml", import.meta.url), "utf8")
+const packageApp = readFileSync(new URL("./package-app.mjs", import.meta.url), "utf8")
 
 function stepSection(name) {
   const start = workflow.indexOf(`- name: ${name}`)
@@ -27,6 +28,7 @@ test("nightly runs on a single daily off-peak cron", () => {
 test("push tags and manual dispatch triggers are present", () => {
   assert.ok(workflow.includes("push:"), "workflow must keep the push trigger")
   assert.ok(workflow.includes(`"v*.*.*"`), "workflow must publish version releases for v*.*.* tags")
+  assert.ok(workflow.includes(`"v*-*-*"`), "workflow must publish date-hash releases for v*-*-* tags")
   assert.ok(workflow.includes("workflow_dispatch:"), "workflow must keep manual dispatch")
 })
 
@@ -48,7 +50,19 @@ test("both jobs survive the SHA-256 remote checkout", () => {
 
 test("packaging never publishes from electron-builder and fails on missing artifacts", () => {
   assert.ok(
-    workflow.includes("electron-builder --publish never"),
+    workflow.includes("node scripts/package-app.mjs"),
+    "workflow package step must use scripts/package-app.mjs so local and CI packaging share the version override",
+  )
+  assert.ok(
+    packageApp.includes("currentBuildVersion"),
+    "package-app must take the build version from scripts/version.mjs",
+  )
+  assert.ok(
+    packageApp.includes("extraMetadata.version="),
+    "package-app must pass the build version as an electron-builder extraMetadata override",
+  )
+  assert.ok(
+    packageApp.includes('"--publish"') && packageApp.includes('"never"'),
     "electron-builder must run with --publish never so publishing stays explicit",
   )
   const upload = stepSection("Upload installer artifact")
