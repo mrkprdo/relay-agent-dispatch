@@ -9,6 +9,7 @@ import {
   tokenBreakdown,
 } from "../lib/format"
 import { Icon, type IconName } from "./Icon"
+import { MarkdownText } from "./MarkdownText"
 
 interface SubtaskCardProps {
   subtask: Subtask
@@ -100,7 +101,7 @@ export function SubtaskCard({
         ) : null}
       </div>
 
-      <p className="subtask__instructions">{subtask.instructions}</p>
+      <MarkdownText text={subtask.instructions} className="subtask__instructions" />
 
       {subtask.acceptance ? (
         <p className="subtask__acceptance">
@@ -124,7 +125,11 @@ export function SubtaskCard({
             </span>
           </summary>
           {subtask.error ? <div className="inline-error">{subtask.error}</div> : null}
-          {subtask.result ? <pre className="subtask__result">{subtask.result}</pre> : null}
+          {subtask.result ? (
+            <div className="subtask__result">
+              <MarkdownText text={subtask.result} />
+            </div>
+          ) : null}
         </details>
       ) : null}
 

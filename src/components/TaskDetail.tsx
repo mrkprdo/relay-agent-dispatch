@@ -40,6 +40,7 @@ import { InquiryCard } from "./InquiryCard"
 import { JobDiffSheet } from "./JobDiffSheet"
 import { RetrySheet } from "./RetrySheet"
 import { SubtaskCard } from "./SubtaskCard"
+import { MarkdownText } from "./MarkdownText"
 
 const ACTIVE: TaskStatus[] = ["planning", "running", "reviewing"]
 
@@ -616,9 +617,11 @@ export function TaskDetail({
                 <h2 className="card__title">Brief</h2>
                 <span className="card__meta">{plural(task.brief.length, "character")}</span>
               </header>
-              <div className="brief">
-                {task.brief.trim() ? task.brief : "No brief — this job runs on its prompt alone."}
-              </div>
+              {task.brief.trim() ? (
+                <MarkdownText text={task.brief} className="brief" />
+              ) : (
+                <div className="brief">{"No brief — this job runs on its prompt alone."}</div>
+              )}
               {task.attachments && task.attachments.length > 0 ? (
                 <ul className="attachment-list attachment-list--detail">
                   {task.attachments.map((attachment) => (
@@ -812,7 +815,7 @@ export function TaskDetail({
                           </div>
                         ) : null}
 
-                        <p className="subtask__instructions">{followUp.text}</p>
+                        <MarkdownText text={followUp.text} className="subtask__instructions" />
 
                         {followUp.error ? (
                           <div className="inline-error">{followUp.error}</div>
@@ -825,7 +828,9 @@ export function TaskDetail({
                               Follow-up report
                               <span className="subtask__report-hint">open</span>
                             </summary>
-                            <pre className="subtask__result">{followUp.result}</pre>
+                            <div className="subtask__result">
+                              <MarkdownText text={followUp.result} />
+                            </div>
                           </details>
                         ) : null}
 
@@ -883,7 +888,7 @@ export function TaskDetail({
                   </span>
                 </header>
                 {task.verification.summary ? (
-                  <p className="body-copy">{task.verification.summary}</p>
+                  <MarkdownText text={task.verification.summary} className="body-copy" />
                 ) : task.verification.status === "running" ? (
                   <div className="skeleton" aria-hidden="true">
                     <span />
@@ -927,7 +932,7 @@ export function TaskDetail({
                     </span>
                   ) : null}
                 </header>
-                <p className="body-copy">{task.summary}</p>
+                <MarkdownText text={task.summary} className="body-copy" />
                 {finished && followUpTargets.length > 0 ? (
                   <div className="card__actions">
                     <button

@@ -36,6 +36,16 @@ function render(defaultReportOpen?: boolean, agentLabel?: string | null): string
   )
 }
 
+function renderSubtask(subtask: Subtask): string {
+  return renderToStaticMarkup(
+    createElement(SubtaskCard, {
+      subtask,
+      now: 2000,
+      onTranscript: () => {},
+    }),
+  )
+}
+
 function reportTag(html: string): string {
   const tag = html.match(/<details[^>]*subtask__report[^>]*>/)?.[0]
   assert.ok(tag, "expected a Subagent report <details> element")
@@ -66,6 +76,31 @@ test("agent chip appears when agentLabel is provided", () => {
     "the agent chip must show the assigned agent label",
   )
   assert.match(html, /class="dep-chip"[^>]*>Agent · Investigator/)
+})
+
+test("instructions markdown list renders list elements", () => {
+  const html = renderSubtask({
+    ...quickShot,
+    instructions: "- First step\n- Second step",
+  })
+  assert.ok(
+    html.includes('class="markdown-text subtask__instructions"'),
+    html,
+  )
+  assert.ok(html.includes("<ul>"), html)
+  assert.ok(html.includes("<li>First step</li>"), html)
+  assert.ok(html.includes("<li>Second step</li>"), html)
+})
+
+test("result markdown list renders list elements in subtask result div", () => {
+  const html = renderSubtask({
+    ...quickShot,
+    result: "- Alpha result\n- Beta result",
+  })
+  assert.ok(html.includes('class="subtask__result"'), html)
+  assert.ok(html.includes("<ul>"), html)
+  assert.ok(html.includes("<li>Alpha result</li>"), html)
+  assert.ok(html.includes("<li>Beta result</li>"), html)
 })
 
 test("agent chip is absent by default", () => {
