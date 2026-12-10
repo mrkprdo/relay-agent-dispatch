@@ -2824,8 +2824,8 @@ button.runner__now:hover {
 }
 
 .mention-menu__name {
-  flex: 0 1 auto;
-  min-width: 0;
+  flex: 0 0 auto;
+  max-width: 60%;
   overflow: hidden;
   font-family: var(--font-mono);
   font-size: 0.8125rem;
@@ -2836,7 +2836,7 @@ button.runner__now:hover {
 }
 
 .mention-menu__description {
-  flex: 1 1 auto;
+  flex: 1 1 0px;
   min-width: 0;
   overflow: hidden;
   color: var(--md-sys-color-on-surface-variant);
