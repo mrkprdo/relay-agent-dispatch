@@ -1072,11 +1072,6 @@ button.runner__now:hover {
   background: var(--md-sys-color-outline);
 }
 
-.signal-dot.is-on {
-  background: var(--md-sys-color-success);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--md-sys-color-success) 14%, transparent);
-}
-
 /* ---------- Detail ---------- */
 
 .detail {
