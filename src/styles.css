@@ -280,6 +280,10 @@ body:has(.topbar.is-electron) {
   -webkit-app-region: no-drag;
 }
 
+body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
+  -webkit-app-region: no-drag;
+}
+
 .window-controls {
   display: flex;
   align-items: center;

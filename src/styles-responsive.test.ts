@@ -1043,3 +1043,21 @@ test("860px new job form stacks main first and efforts second in one column", ()
     "main area must come first and efforts area second at 860px",
   )
 })
+
+test("open sheet overlays disable the topbar drag region so their close buttons stay clickable", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const drag = ruleBodies([base], ".topbar.is-electron")
+  assert.ok(
+    drag.some((body) => hasDecl(body, "-webkit-app-region", "drag")),
+    "frameless topbar must stay draggable when no overlay is open",
+  )
+  const overlay = ruleBodies(
+    [base],
+    "body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron",
+  )
+  assert.ok(
+    overlay.some((body) => hasDecl(body, "-webkit-app-region", "no-drag")),
+    "topbar drag must switch off while a sheet or preview overlay is open",
+  )
+})
