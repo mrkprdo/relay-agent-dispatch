@@ -43,6 +43,24 @@ export const DEFAULT_THEME: ThemePreferences = {
   source: SOURCE_COLORS[0]?.value ?? "#006A6A",
 }
 
+export function normalizeSourceColor(value: unknown): string | null {
+  if (typeof value !== "string") return null
+  const hex = value.trim().replace(/^#/, "")
+  if (!/^[0-9a-f]{6}$/i.test(hex)) return null
+  return `#${hex.toLowerCase()}`
+}
+
+export function sameSourceColor(a: unknown, b: unknown): boolean {
+  const normalizedA = normalizeSourceColor(a)
+  return normalizedA !== null && normalizedA === normalizeSourceColor(b)
+}
+
+export function isCustomSourceColor(source: unknown): boolean {
+  const normalized = normalizeSourceColor(source)
+  if (!normalized) return false
+  return !SOURCE_COLORS.some((preset) => sameSourceColor(preset.value, normalized))
+}
+
 const STORAGE_KEY = "relay.theme"
 const themeCache = new Map<string, Record<string, string>>()
 
@@ -174,14 +192,10 @@ function readPreferences(): ThemePreferences {
           ? parsed.mode
           : DEFAULT_THEME.mode
     const querySource = query.get("source")
-    const source =
-      typeof parsed.source === "string" && /^#[0-9a-f]{6}$/i.test(parsed.source)
-        ? parsed.source
-        : DEFAULT_THEME.source
+    const source = normalizeSourceColor(parsed.source) ?? DEFAULT_THEME.source
     return {
       mode,
-      source:
-        querySource && /^[0-9a-f]{6}$/i.test(querySource) ? `#${querySource}` : source,
+      source: normalizeSourceColor(querySource) ?? source,
     }
   } catch {
     return DEFAULT_THEME
@@ -222,7 +236,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const setSource = useCallback((source: string) => {
-    setPreferences((current) => ({ ...current, source }))
+    const normalized = normalizeSourceColor(source)
+    if (!normalized) return
+    setPreferences((current) => ({ ...current, source: normalized }))
   }, [])
 
   const toggle = useCallback(() => {
