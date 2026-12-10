@@ -1030,7 +1030,12 @@ export class Store {
     if (this.saveTimer) return
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
-      void this.flush()
+      void this.flush().catch((error: unknown) => {
+        this.dirty = true
+        console.error(
+          `Failed to save Relay state: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      })
     }, 250)
   }
 

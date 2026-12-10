@@ -304,7 +304,12 @@ export class Engine {
     if (this.queueRunning || runner.paused) return
     if (!this.record.path || !this.store.state.connection.ok) return
     if (!this.record.tasks.some((task) => task.status === "queued")) return
-    void this.startQueue()
+    void this.startQueue().catch((error: unknown) => {
+      console.error(`Relay queue did not start: ${formatError(error)}`)
+      this.updateRunner((runner) => {
+        runner.paused = true
+      })
+    })
   }
 
   private registerRun(task: Task): AbortSignal {
@@ -537,7 +542,18 @@ export class Engine {
       previousError,
       signal,
       prepared.map(toPromptFile),
-    ).finally(() => this.finishRun(task))
+    )
+      .catch((error: unknown) => {
+        if (followUp.status === "running") {
+          followUp.status = "failed"
+          followUp.error = formatError(error)
+          task.status = previousStatus
+          task.finishedAt = previousFinishedAt
+          task.error = previousError
+          addLog(task, "error", `Follow-up failed: ${followUp.error}`, followUp.sessionID)
+        }
+      })
+      .finally(() => this.finishRun(task))
   }
 
   async forkTask(
@@ -1570,7 +1586,15 @@ export class Engine {
       task.worktree.status !== "ready" &&
       task.worktree.status !== "merged"
     ) {
-      await this.commitTaskWorktree(task, true)
+      try {
+        await this.commitTaskWorktree(task, true)
+      } catch (cleanupError) {
+        addLog(
+          task,
+          "warn",
+          `Cleanup after failure did not finish: ${formatError(cleanupError)}`,
+        )
+      }
     }
     if (error instanceof CancelledError || this.cancelled.has(task.id)) {
       task.status = "cancelled"

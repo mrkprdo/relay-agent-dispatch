@@ -366,7 +366,7 @@ export class TelegramBot {
       botUsername: null,
       lastError: null,
     })
-    void this.loop(api, this.generation)
+    void this.loop(api, this.generation).catch((error: unknown) => this.noteError(error))
     queueMicrotask(() => this.onStateChange())
   }
 
@@ -1555,7 +1555,9 @@ export class TelegramBot {
       if (!canNotify) continue
       this.seenInquiries.add(inquiry.id)
       const location = this.findTaskLocation(inquiry.taskID)
-      void this.notifyInquiry(inquiry, location?.task ?? null, location?.path ?? null)
+      void this.notifyInquiry(inquiry, location?.task ?? null, location?.path ?? null).catch(
+        (error: unknown) => this.noteError(error),
+      )
     }
     for (const id of this.seenInquiries) {
       if (!inquiryIDs.has(id)) this.seenInquiries.delete(id)

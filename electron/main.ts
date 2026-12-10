@@ -8,10 +8,18 @@ import {
   type IpcMainInvokeEvent,
 } from "electron"
 import { spawn, type ChildProcess } from "node:child_process"
-import { readFileSync } from "node:fs"
+import {
+  createWriteStream,
+  mkdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+  type WriteStream,
+} from "node:fs"
 import { get } from "node:http"
 import { join } from "node:path"
 import { selectServerPort } from "./server-port"
+import { restartDelayForAttempt } from "./restart-backoff"
 import { autoUpdater } from "electron-updater"
 import { WINDOW_CONTROL_CHANNELS } from "../shared/window-controls"
 import {
@@ -27,6 +35,10 @@ let serverPort: number | null = null
 let serverStarting: Promise<string> | null = null
 let serverQuitStarted = false
 let serverFailure: string | null = null
+let serverSupervisorArmed = false
+let serverRestartTimer: NodeJS.Timeout | null = null
+let serverRestartAttempts = 0
+let serverLogStreamInstance: WriteStream | null = null
 let mainWindow: BrowserWindow | null = null
 let lastURL: string | null = null
 
@@ -73,6 +85,50 @@ function updatesDir(): string {
   return override ? override : join(app.getPath("userData"), "updates")
 }
 
+function serverLogStream(): WriteStream | null {
+  if (serverLogStreamInstance) return serverLogStreamInstance
+  try {
+    const dir = join(app.getPath("userData"), "logs")
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, "server.log")
+    try {
+      if (statSync(file).size > 10 * 1024 * 1024) writeFileSync(file, "")
+    } catch {
+      // No existing log file yet.
+    }
+    serverLogStreamInstance = createWriteStream(file, { flags: "a" })
+    return serverLogStreamInstance
+  } catch {
+    return null
+  }
+}
+
+function scheduleServerRestart(): void {
+  if (!serverSupervisorArmed || serverQuitStarted || serverRestartTimer) return
+  const delay = restartDelayForAttempt(serverRestartAttempts)
+  serverRestartAttempts += 1
+  serverRestartTimer = setTimeout(() => {
+    serverRestartTimer = null
+    if (serverQuitStarted) return
+    const previousURL = lastURL
+    console.error(`[server] restarting after ${delay}ms (attempt ${serverRestartAttempts})`)
+    void startServer()
+      .then((url) => {
+        serverRestartAttempts = 0
+        if (mainWindow && !mainWindow.isDestroyed() && url !== previousURL) {
+          void mainWindow.loadURL(url)
+        }
+      })
+      .catch((error) => {
+        console.error(
+          `[server] restart failed: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        scheduleServerRestart()
+      })
+  }, delay)
+  serverRestartTimer.unref()
+}
+
 function serverAlive(): boolean {
   return (
     serverProcess !== null &&
@@ -107,16 +163,31 @@ async function startServer(): Promise<string> {
       windowsHide: true,
     })
     serverProcess = child
-    child.stdout?.on("data", (chunk: Buffer) => process.stdout.write(`[server] ${chunk}`))
-    child.stderr?.on("data", (chunk: Buffer) => process.stderr.write(`[server] ${chunk}`))
+    const logStream = serverLogStream()
+    logStream?.write(`\n--- Relay server spawned ${new Date().toISOString()} ---\n`)
+    child.stdout?.on("data", (chunk: Buffer) => {
+      process.stdout.write(`[server] ${chunk}`)
+      logStream?.write(chunk)
+    })
+    child.stderr?.on("data", (chunk: Buffer) => {
+      process.stderr.write(`[server] ${chunk}`)
+      logStream?.write(chunk)
+    })
+    let departureHandled = false
+    const onDeparture = (message: string): void => {
+      if (departureHandled) return
+      departureHandled = true
+      if (serverProcess === child) serverProcess = null
+      serverFailure = message
+      logStream?.write(`--- Relay server ${message} ${new Date().toISOString()} ---\n`)
+      scheduleServerRestart()
+    }
     child.on("error", (error) => {
-      serverFailure = `Could not start the Relay server: ${error.message}`
+      onDeparture(`Could not start the Relay server: ${error.message}`)
     })
     child.on("exit", (code, signal) => {
       if (serverProcess === child) serverProcess = null
-      if (!serverFailure) {
-        serverFailure = `Relay server exited (${signal ?? `code ${code ?? "unknown"}`})`
-      }
+      onDeparture(`Relay server exited (${signal ?? `code ${code ?? "unknown"}`})`)
     })
     const url = `http://127.0.0.1:${port}`
     await waitForHttp(`${url}/api/state`, 30_000, () => serverProcess === null)
@@ -418,6 +489,7 @@ async function bootstrap(): Promise<void> {
     }
   }
   const url = await startServer()
+  serverSupervisorArmed = true
   createWindow(url, true)
   setupAutoUpdate(Number(new URL(url).port))
 }
@@ -471,6 +543,10 @@ if (!app.requestSingleInstanceLock()) {
     app.quit()
   })
   app.on("before-quit", (event) => {
+    if (serverRestartTimer) {
+      clearTimeout(serverRestartTimer)
+      serverRestartTimer = null
+    }
     const child = serverProcess
     if (!child || serverQuitStarted) return
     if (child.exitCode !== null || child.signalCode !== null) {

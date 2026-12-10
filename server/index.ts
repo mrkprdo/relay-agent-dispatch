@@ -471,8 +471,16 @@ app.get("/api/terminal/events", (req, res) => {
     Connection: "keep-alive",
     "X-Accel-Buffering": "no",
   })
+  const write = (text: string): void => {
+    if (res.writableEnded || res.destroyed) return
+    try {
+      res.write(text)
+    } catch {
+      return
+    }
+  }
   const send = (event: unknown): void => {
-    res.write(`data: ${JSON.stringify(event)}\n\n`)
+    write(`data: ${JSON.stringify(event)}\n\n`)
   }
   send({
     type: "replay",
@@ -483,7 +491,7 @@ app.get("/api/terminal/events", (req, res) => {
     running: session.running,
   })
   const unsubscribe = session.subscribe(send)
-  const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000)
+  const heartbeat = setInterval(() => write(": keep-alive\n\n"), 20000)
   req.on("close", () => {
     clearInterval(heartbeat)
     unsubscribe()
@@ -541,12 +549,20 @@ app.get("/api/events", (req, res) => {
     Connection: "keep-alive",
     "X-Accel-Buffering": "no",
   })
+  const write = (text: string): void => {
+    if (res.writableEnded || res.destroyed) return
+    try {
+      res.write(text)
+    } catch {
+      return
+    }
+  }
   const send = (state: unknown): void => {
-    res.write(`data: ${JSON.stringify(state)}\n\n`)
+    write(`data: ${JSON.stringify(state)}\n\n`)
   }
   send(store.toPublic())
   const unsubscribe = store.subscribe(send)
-  const heartbeat = setInterval(() => res.write(": keep-alive\n\n"), 20000)
+  const heartbeat = setInterval(() => write(": keep-alive\n\n"), 20000)
   req.on("close", () => {
     clearInterval(heartbeat)
     unsubscribe()
@@ -912,7 +928,9 @@ app.post("/api/attachments/cleanup", async (_req, res) => {
 
 app.post("/api/runner/start", (_req, res) => {
   const engine = engines.requireActive()
-  void engine.startQueue()
+  void engine.startQueue().catch((error: unknown) => {
+    console.error(`Relay queue did not start: ${formatError(error)}`)
+  })
   res.status(202).json(store.toPublic())
 })
 
@@ -1128,4 +1146,14 @@ process.on("exit", () => terminals.terminateAll())
 
 process.on("SIGINT", () => void shutdown("SIGINT"))
 process.on("SIGTERM", () => void shutdown("SIGTERM"))
+
+process.on("unhandledRejection", (error) => {
+  console.error("Unhandled rejection in Relay server (staying up):", error)
+})
+
+process.on("uncaughtException", (error) => {
+  console.error("Uncaught exception in Relay server, shutting down:", error)
+  setTimeout(() => process.exit(1), 5000).unref()
+  void shutdown("uncaughtException")
+})
 
