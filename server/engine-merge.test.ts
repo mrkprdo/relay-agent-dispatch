@@ -483,3 +483,134 @@ test("retry can continue previous sessions or start from scratch", async () => {
     await rm(dataDir, { recursive: true, force: true })
   }
 })
+
+test("a job merges after the base branch advances with a clean file", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-merge-ahead-"))
+  const repoDir = join(dataDir, "repo")
+  process.env.RELAY_DATA_DIR = dataDir
+  const { Store, projectKey } = await import("./store")
+  const { Engine } = await import("./engine")
+  const { deleteWorktree } = await import("./git")
+
+  await mkdir(repoDir, { recursive: true })
+  await git(repoDir, "init", "-b", "main")
+  await git(repoDir, "config", "user.email", "relay@example.com")
+  await git(repoDir, "config", "user.name", "Relay Test")
+  await writeFile(join(repoDir, "README.md"), "relay\n", "utf8")
+  await git(repoDir, "add", "-A")
+  await git(repoDir, "commit", "-m", "base")
+
+  const store = await Store.load()
+  store.activateProject(repoDir)
+  store.update((state) => {
+    state.settings.autoRun = false
+    state.settings.verify = true
+    state.settings.maxParallel = 1
+    state.settings.maxSubtasks = 1
+  })
+  const record = store.record(repoDir)
+  assert.ok(record)
+  store.update(() => {
+    record.project = {
+      path: repoDir,
+      brief: "Tiny test repository.",
+      scannedAt: Date.now(),
+      reconSessionID: null,
+      scanning: false,
+      error: null,
+    }
+  })
+
+  let session = 0
+  let baseAdvanceHead = ""
+  const plan = {
+    task: "Write the artifact",
+    context: "",
+    subtasks: [
+      {
+        id: "s1",
+        title: "Write artifact.txt",
+        instructions: "Write artifact.txt.",
+        acceptance: "The file exists.",
+        files: ["artifact.txt"],
+        dependsOn: [],
+      },
+    ],
+    verify: null,
+  }
+  const runtime = {
+    health: async () => ({
+      ok: true,
+      url: "http://127.0.0.1:1",
+      version: "2.4.5",
+      source: "manual",
+      error: null,
+    }),
+    interrupt: async () => undefined,
+    createSession: async () => ({ id: `ses_engine_merge_ahead_${++session}` }),
+    runPrompt: async (options: { text: string }) => {
+      if (options.text.includes("<<<PLAN_JSON>>>")) {
+        return result(
+          `<<<PLAN_JSON>>>\n${JSON.stringify(plan)}\n<<<END_PLAN_JSON>>>`,
+        )
+      }
+      if (options.text.includes("You are subagent s1")) {
+        const task = engine.tasks[0]
+        assert.ok(task?.worktree)
+        await writeFile(join(task.worktree.workspace, "artifact.txt"), "job artifact\n", "utf8")
+        await writeFile(join(repoDir, "base.txt"), "base advance\n", "utf8")
+        await git(repoDir, "add", "base.txt")
+        await git(repoDir, "commit", "-m", "advance base")
+        baseAdvanceHead = (await git(repoDir, "rev-parse", "HEAD")).trim()
+        return result("SUMMARY: wrote artifact.txt")
+      }
+      if (options.text.includes("<<<VERIFY_JSON>>>")) {
+        return result(
+          '<<<VERIFY_JSON>>>\n{"status":"pass","summary":"artifact exists","issues":[]}\n<<<END_VERIFY_JSON>>>',
+        )
+      }
+      if (options.text.includes("<<<PREVERIFY_JSON>>>")) {
+        return result(
+          '<<<PREVERIFY_JSON>>>\n{"status":"pass","summary":"artifact checked","tests":"added artifact.test.txt","issues":[]}\n<<<END_PREVERIFY_JSON>>>',
+        )
+      }
+      throw new Error(`Unexpected prompt: ${options.text.slice(0, 80)}`)
+    },
+  } as unknown as Runtime
+
+  const engine = new Engine(store, runtime, projectKey(repoDir))
+  try {
+    const task = await engine.createTaskNow("Base ahead job", "Write artifact.txt.")
+    const deadline = Date.now() + 15000
+    while (!["done", "failed", "cancelled"].includes(task.status)) {
+      if (Date.now() > deadline) throw new Error("Job did not finish")
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
+
+    assert.ok(baseAdvanceHead)
+    assert.equal(task.status, "done")
+    assert.equal(task.error, null)
+    assert.equal(task.verification.status, "passed")
+    assert.equal(task.worktree?.status, "merged")
+    assert.equal(task.worktree?.baseCommit, baseAdvanceHead)
+    assert.equal((await git(repoDir, "show", "HEAD:base.txt")).trim(), "base advance")
+    assert.equal((await git(repoDir, "show", "HEAD:artifact.txt")).trim(), "job artifact")
+    assert.ok(
+      task.logs.some(
+        (entry) =>
+          entry.level === "info" &&
+          entry.message ===
+            `Integrated main into relay/${task.id}: main was 1 commit(s) ahead of relay/${task.id}`,
+      ),
+    )
+  } finally {
+    await engine.shutdown()
+    for (const task of engine.tasks) {
+      if (task.worktree) await deleteWorktree(task.worktree)
+    }
+    await store.flush()
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    delete process.env.RELAY_DATA_DIR
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})

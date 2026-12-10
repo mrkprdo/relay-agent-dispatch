@@ -264,7 +264,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       "Git is not installed or not on PATH: Relay cannot find the git executable, so it cannot check, initialize, or use a repository. Install Git or put it on PATH, then retry. This is distinct from Not a git repository, which the git status chip shows for a folder that simply is not inside a repository.",
       "Telegram bot is silent: check the token in Settings, confirm your chat ID is allowed, and that the machine can reach api.telegram.org. Test bot shows the exact API error.",
       "Limitations: single-user and local-only, with no cloud sync, multi-user auth, or remote deployment.",
-      "Jobs are isolated per job, not per subtask, so subtasks of one job share its worktree and the planner is told to avoid same-file parallelism. Concurrent jobs branch from the same HEAD, so overlapping changes can conflict at merge time and the later branch is left for review.",
+      "Jobs are isolated per job, not per subtask, so subtasks of one job share its worktree and the planner is told to avoid same-file parallelism. Concurrent jobs branch from the same HEAD. Relay checks the base branch at merge time. Relay merges an advanced base branch into the job branch before Relay merges the job branch into the base branch. Changes to the same files can conflict at merge time, and Relay leaves the later job branch unmerged for review.",
       "Relay does not push and does not wait for remote CI. Fork carries text context and copies attachments only, and quick shots are not forkable.",
     ],
   },
