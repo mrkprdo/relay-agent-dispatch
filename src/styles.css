@@ -1055,16 +1055,6 @@ button.runner__now:hover {
   line-height: 1rem;
 }
 
-.queue__auto {
-  margin-left: auto;
-  padding: 2px 8px;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: var(--md-sys-color-surface-container-high);
-  font-size: 0.625rem;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-}
-
 .signal-dot {
   width: 7px;
   height: 7px;
