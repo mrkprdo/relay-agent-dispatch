@@ -11,6 +11,7 @@ interface TopbarProps {
   onProjects: () => void
   onScan: () => void
   onManual: () => void
+  onAnalytics: () => void
 }
 
 function projectName(path: string): string {
@@ -19,7 +20,15 @@ function projectName(path: string): string {
   return parts.at(-1) ?? path
 }
 
-export function Topbar({ state, scanning, onSettings, onProjects, onScan, onManual }: TopbarProps) {
+export function Topbar({
+  state,
+  scanning,
+  onSettings,
+  onProjects,
+  onScan,
+  onManual,
+  onAnalytics,
+}: TopbarProps) {
   const connection = state.connection
   const theme = useTheme()
   const active = state.tasks.some((task) =>
@@ -92,6 +101,15 @@ export function Topbar({ state, scanning, onSettings, onProjects, onScan, onManu
       </div>
 
       <div className="topbar__actions">
+        <button
+          className="button button--tonal button--small"
+          onClick={onAnalytics}
+          title="Analytics"
+          aria-label="Analytics"
+        >
+          <Icon name="chart" size={20} />
+          Analytics
+        </button>
         {state.settings.projectPath ? (
           <button
             className="icon-button"

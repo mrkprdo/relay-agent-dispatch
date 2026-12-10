@@ -25,6 +25,7 @@ import {
   shouldAutoShowManual,
 } from "./lib/manual"
 import { manualSectionById } from "./manual/content"
+import { AnalyticsSheet } from "./components/AnalyticsSheet"
 import { FollowUpSheet } from "./components/FollowUpSheet"
 import { ManualSheet } from "./components/ManualSheet"
 import { NewTaskSheet } from "./components/NewTaskSheet"
@@ -81,6 +82,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [projectsOpen, setProjectsOpen] = useState(false)
   const [manualOpen, setManualOpen] = useState(false)
+  const [analyticsOpen, setAnalyticsOpen] = useState(false)
   const [manualTopic, setManualTopic] = useState<string | null>(null)
   const [showOnStartup, setShowOnStartup] = useState(() =>
     manualShowOnStartup(browserManualStorage()),
@@ -138,6 +140,7 @@ export default function App() {
     if (sheet === "projects") setProjectsOpen(true)
     if (sheet === "new") setNewOpen(true)
     if (sheet === "manual") openManual(validatedManualTopic(params.get("manual")))
+    if (sheet === "analytics") setAnalyticsOpen(true)
   }, [])
 
   useEffect(() => {
@@ -397,6 +400,7 @@ export default function App() {
         settingsOpen ||
         projectsOpen ||
         manualOpen ||
+        analyticsOpen ||
         transcript !== null ||
         deleteTarget !== null ||
         document.querySelector(".sheet-backdrop") !== null
@@ -436,6 +440,7 @@ export default function App() {
     settingsOpen,
     projectsOpen,
     manualOpen,
+    analyticsOpen,
     transcript,
     deleteTarget,
     toggleTerminal,
@@ -516,6 +521,7 @@ export default function App() {
         onProjects={() => setProjectsOpen(true)}
         onScan={() => void rescan()}
         onManual={() => openManual(null)}
+        onAnalytics={() => setAnalyticsOpen(true)}
       />
 
       <main className={`layout${state.tasks.length === 0 ? " layout--empty" : ""}`}>
@@ -710,6 +716,12 @@ export default function App() {
         showOnStartup={showOnStartup}
         onShowOnStartupChange={handleShowOnStartupChange}
         onClose={() => setManualOpen(false)}
+      />
+
+      <AnalyticsSheet
+        open={analyticsOpen}
+        tasks={state.tasks}
+        onClose={() => setAnalyticsOpen(false)}
       />
 
       <UpdatePrompt />
