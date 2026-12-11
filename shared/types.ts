@@ -484,7 +484,6 @@ export interface ProjectSummary {
   failed: number
   pendingPermissions: number
   pendingInquiries: number
-  lastStatus?: "running" | "done" | "failed" | "none"
   paused: boolean
   scannedAt: number | null
   lastActiveAt: number
