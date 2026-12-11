@@ -40,6 +40,12 @@ function shortModelLabel(model: string): string {
   return last.length > 14 ? `${last.slice(0, 14)}…` : last
 }
 
+function formatPercent(ratio: number): string {
+  return `${Math.round(ratio * 100)}%`
+}
+
+const GRID_FRACTIONS = [0.25, 0.5, 0.75, 1]
+
 function AnalyticsBarChart({
   heading,
   bars,
@@ -70,6 +76,19 @@ function AnalyticsBarChart({
           aria-label={heading}
         >
           <title>{heading}</title>
+          {GRID_FRACTIONS.map((fraction) => {
+            const y = baseline - chartHeight * fraction
+            return (
+              <line
+                key={fraction}
+                x1="20"
+                y1={y}
+                x2={width - 20}
+                y2={y}
+                className="analytics-chart__grid"
+              />
+            )
+          })}
           <line x1="20" y1={baseline} x2={width - 20} y2={baseline} className="analytics-chart__axis" />
           {bars.map((bar, index) => {
             const height = (bar.value / maxValue) * chartHeight
@@ -85,6 +104,14 @@ function AnalyticsBarChart({
                 >
                   <title>{bar.title}</title>
                 </rect>
+                <text
+                  x={x + barWidth / 2}
+                  y={baseline - height - 6}
+                  textAnchor="middle"
+                  className="analytics-chart__value"
+                >
+                  {formatTokenCount(bar.value)}
+                </text>
                 <text
                   x={x + barWidth / 2}
                   y={baseline + 20}
@@ -104,7 +131,7 @@ function AnalyticsBarChart({
 
 export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheetBodyProps) {
   const analytics = buildAnalytics(tasks)
-  const { totals, perDay, perJob, perModel } = analytics
+  const { totals, insights, perDay, perJob, perModel } = analytics
   const empty = tasks.length === 0
 
   return (
@@ -144,12 +171,57 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
 
       {empty ? (
         <div className="analytics__empty" role="status">
+          <svg
+            className="analytics__empty-icon"
+            viewBox="0 0 48 48"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path className="analytics__empty-axis" d="M8 8v32h32" />
+            <polyline className="analytics__empty-spark" points="13,32 21,24 28,28 38,15" />
+            <circle className="analytics__empty-dot" cx="13" cy="32" r="2.5" />
+            <circle className="analytics__empty-dot" cx="21" cy="24" r="2.5" />
+            <circle className="analytics__empty-dot" cx="28" cy="28" r="2.5" />
+            <circle className="analytics__empty-dot" cx="38" cy="15" r="2.5" />
+          </svg>
           <h3 className="analytics__empty-title">No analytics yet</h3>
           <p className="analytics__empty-copy">
             No jobs yet. Token usage and job counts will show here after a job runs.
           </p>
+          <p className="analytics__empty-hint">
+            Run a job to see token and cost totals, cache hit rate, and per-model usage.
+          </p>
         </div>
-      ) : view === "day" ? (
+      ) : (
+        <div className="analytics__insights" aria-label="Usage insights">
+          <div className="analytics__insight">
+            <span className="analytics__insight-label">Cache hit</span>
+            <span className="analytics__insight-value">{formatPercent(insights.cacheHitRate)}</span>
+          </div>
+          <div className="analytics__insight">
+            <span className="analytics__insight-label">Avg tokens per job</span>
+            <span className="analytics__insight-value">
+              {formatTokenCount(insights.averageTokensPerJob)}
+            </span>
+          </div>
+          <div className="analytics__insight">
+            <span className="analytics__insight-label">Avg cost per job</span>
+            <span className="analytics__insight-value">{formatCost(insights.averageCostPerJob)}</span>
+          </div>
+          <div className="analytics__insight">
+            <span className="analytics__insight-label">Busiest day</span>
+            <span className="analytics__insight-value">{insights.busiestDate ?? "—"}</span>
+          </div>
+          <div className="analytics__insight">
+            <span className="analytics__insight-label">Top model</span>
+            <span className="analytics__insight-value" title={insights.topModel ?? undefined}>
+              {insights.topModel ? shortModelLabel(insights.topModel) : "—"}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {empty ? null : view === "day" ? (
         <>
           <section className="analytics__section" aria-label="Tokens per day">
             <h3 className="analytics__heading">Tokens per day</h3>
@@ -200,9 +272,9 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
                   <tr>
                     <th scope="col">Job</th>
                     <th scope="col">Status</th>
-                    <th scope="col">Tokens</th>
-                    <th scope="col">Cost</th>
-                    <th scope="col">Events</th>
+                    <th scope="col" className="analytics__numeric">Tokens</th>
+                    <th scope="col" className="analytics__numeric">Cost</th>
+                    <th scope="col" className="analytics__numeric">Events</th>
                     <th scope="col">Models</th>
                   </tr>
                 </thead>
@@ -213,11 +285,11 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
                         #{row.seq} {row.title}
                       </td>
                       <td>{statusLabel(row.status)}</td>
-                      <td title={String(row.totalTokens)}>
+                      <td className="analytics__numeric" title={String(row.totalTokens)}>
                         {formatTokenCount(row.totalTokens)}
                       </td>
-                      <td>{formatCost(row.cost)}</td>
-                      <td>{row.eventCount}</td>
+                      <td className="analytics__numeric">{formatCost(row.cost)}</td>
+                      <td className="analytics__numeric">{row.eventCount}</td>
                       <td>{row.models.length > 0 ? row.models.join(", ") : "—"}</td>
                     </tr>
                   ))}
@@ -252,22 +324,22 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
                   <thead>
                     <tr>
                       <th scope="col">Model</th>
-                      <th scope="col">Tokens</th>
-                      <th scope="col">Cost</th>
-                      <th scope="col">Jobs</th>
-                      <th scope="col">Events</th>
+                      <th scope="col" className="analytics__numeric">Tokens</th>
+                      <th scope="col" className="analytics__numeric">Cost</th>
+                      <th scope="col" className="analytics__numeric">Jobs</th>
+                      <th scope="col" className="analytics__numeric">Events</th>
                     </tr>
                   </thead>
                   <tbody>
                     {perModel.map((row) => (
                       <tr key={row.model}>
                         <td title={row.model}>{row.model}</td>
-                        <td title={String(row.totalTokens)}>
+                        <td className="analytics__numeric" title={String(row.totalTokens)}>
                           {formatTokenCount(row.totalTokens)}
                         </td>
-                        <td>{formatCost(row.cost)}</td>
-                        <td>{row.jobCount}</td>
-                        <td>{row.eventCount}</td>
+                        <td className="analytics__numeric">{formatCost(row.cost)}</td>
+                        <td className="analytics__numeric">{row.jobCount}</td>
+                        <td className="analytics__numeric">{row.eventCount}</td>
                       </tr>
                     ))}
                   </tbody>

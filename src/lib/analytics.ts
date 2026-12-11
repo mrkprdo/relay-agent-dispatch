@@ -69,8 +69,18 @@ export interface AnalyticsEvent {
   residual: boolean
 }
 
+export interface AnalyticsInsights {
+  cacheHitRate: number
+  averageTokensPerJob: number
+  averageCostPerJob: number
+  busiestDate: string | null
+  topModel: string | null
+  residualShare: number
+}
+
 export interface Analytics {
   totals: AnalyticsTotals
+  insights: AnalyticsInsights
   perDay: AnalyticsPerDay[]
   perJob: AnalyticsPerJob[]
   perModel: AnalyticsPerModel[]
@@ -407,5 +417,29 @@ export function buildAnalytics(tasks: readonly Task[]): Analytics {
     return 0
   })
 
-  return { totals, perDay, perJob, perModel, events }
+  let residualTokens = 0
+  for (const event of events) {
+    if (event.residual) residualTokens += event.totalTokens
+  }
+  let busiestDate: string | null = null
+  let busiestTokens = -1
+  for (const [date, day] of byDate) {
+    const dayTokens = tokenUsageTotal(day.tokens)
+    if (dayTokens > busiestTokens) {
+      busiestTokens = dayTokens
+      busiestDate = date
+    }
+  }
+  const cacheableTokens = totalsTokens.input + totalsTokens.cacheRead
+  const insights: AnalyticsInsights = {
+    cacheHitRate: cacheableTokens > 0 ? totalsTokens.cacheRead / cacheableTokens : 0,
+    averageTokensPerJob:
+      tasks.length > 0 ? Math.round(totals.totalTokens / tasks.length) : 0,
+    averageCostPerJob: tasks.length > 0 ? totals.cost / tasks.length : 0,
+    busiestDate,
+    topModel: perModel[0]?.model ?? null,
+    residualShare: totals.totalTokens > 0 ? residualTokens / totals.totalTokens : 0,
+  }
+
+  return { totals, insights, perDay, perJob, perModel, events }
 }
