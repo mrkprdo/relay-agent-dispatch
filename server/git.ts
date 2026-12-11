@@ -26,7 +26,11 @@ interface GitFailure extends Error {
   code?: number | string
 }
 
-function git(cwd: string, args: string[]): Promise<GitResult> {
+function git(
+  cwd: string,
+  args: string[],
+  timeoutMs?: number,
+): Promise<GitResult> {
   return new Promise((resolvePromise, reject) => {
     execFile(
       "git",
@@ -35,6 +39,7 @@ function git(cwd: string, args: string[]): Promise<GitResult> {
         cwd,
         windowsHide: true,
         maxBuffer: 20 * 1024 * 1024,
+        timeout: timeoutMs,
         env: {
           ...process.env,
           GIT_TERMINAL_PROMPT: "0",
@@ -99,8 +104,8 @@ export async function repoIdentity(path: string): Promise<RepoIdentity | null> {
       "HEAD",
     ])
     const branch = branchResult?.stdout.trim() || "HEAD"
-    const [url, roots] = await Promise.all([
-      remoteUrl(root, branch),
+    const [remote, roots] = await Promise.all([
+      remoteForBranch(root, branch),
       tryGit(projectPath, ["rev-list", "--max-parents=0", "HEAD"]),
     ])
     const rootCommit =
@@ -111,7 +116,7 @@ export async function repoIdentity(path: string): Promise<RepoIdentity | null> {
     return {
       root,
       relative: rel === "" ? "" : rel,
-      remoteUrl: url,
+      remoteUrl: remote ? redactRemoteUrl(remote.url) : null,
       rootCommit,
     }
   } catch {
@@ -781,9 +786,6 @@ export async function isMerged(worktree: TaskWorktree): Promise<boolean> {
   return Boolean(result)
 }
 
-const SHA256_OBJECT_FORMAT_ERROR =
-  "This repository uses the SHA-256 object format, which GitHub does not support. Convert the repository to SHA-1 before fetching or pushing."
-
 const HASH_ALGORITHM_FAILURE = /hash algorithm|mismatched algorithm|object[- ]format/i
 
 function failureDetail(error: unknown): string | null {
@@ -791,11 +793,17 @@ function failureDetail(error: unknown): string | null {
   return failure.stderr?.trim() || failure.stdout?.trim() || null
 }
 
-function hashAlgorithmError(detail: string | null): Error | null {
-  if (detail && HASH_ALGORITHM_FAILURE.test(detail)) {
-    return new Error(`${SHA256_OBJECT_FORMAT_ERROR}: ${detail}`)
-  }
-  return null
+async function hashAlgorithmError(
+  repoRoot: string,
+  detail: string | null,
+): Promise<Error | null> {
+  if (!detail || !HASH_ALGORITHM_FAILURE.test(detail)) return null
+  const local = await objectFormat(repoRoot)
+  const message =
+    local === "sha256"
+      ? "This repository uses the SHA-256 object format, but the remote does not accept it. Convert the repository to SHA-1 or use a remote that supports SHA-256."
+      : "This repository uses the SHA-1 object format, but the remote expects SHA-256. Use a remote that supports SHA-1."
+  return new Error(`${message}: ${detail}`)
 }
 
 async function objectFormat(repoRoot: string): Promise<string> {
@@ -808,6 +816,56 @@ async function objectFormat(repoRoot: string): Promise<string> {
     "extensions.objectformat",
   ])
   return configured?.stdout.trim().toLowerCase() || "sha1"
+}
+
+const REMOTE_HASH_TTL_MS = 5 * 60_000
+const REMOTE_HASH_PROBE_TIMEOUT_MS = 15_000
+
+interface RemoteHashProbe {
+  compatible: boolean | null
+  checkedAt: number
+}
+
+const remoteHashProbes = new Map<string, RemoteHashProbe>()
+const remoteHashProbesInFlight = new Map<string, Promise<boolean | null>>()
+
+async function probeRemoteHash(
+  repoRoot: string,
+  remote: RemoteRef,
+): Promise<boolean | null> {
+  const cached = remoteHashProbes.get(remote.url)
+  if (cached && Date.now() - cached.checkedAt < REMOTE_HASH_TTL_MS) {
+    return cached.compatible
+  }
+  const pending = remoteHashProbesInFlight.get(remote.url)
+  if (pending) return pending
+  const probe = (async (): Promise<boolean | null> => {
+    try {
+      await git(
+        repoRoot,
+        [
+          "fetch",
+          "--dry-run",
+          "--no-tags",
+          remote.name,
+          `+refs/heads/*:refs/remotes/relay-probe/${remote.name}/*`,
+        ],
+        REMOTE_HASH_PROBE_TIMEOUT_MS,
+      )
+      return true
+    } catch (error) {
+      const detail = failureDetail(error)
+      return detail && HASH_ALGORITHM_FAILURE.test(detail) ? false : null
+    }
+  })()
+  remoteHashProbesInFlight.set(remote.url, probe)
+  try {
+    const compatible = await probe
+    remoteHashProbes.set(remote.url, { compatible, checkedAt: Date.now() })
+    return compatible
+  } finally {
+    remoteHashProbesInFlight.delete(remote.url)
+  }
 }
 
 async function upstreamName(repoRoot: string): Promise<string | null> {
@@ -871,24 +929,36 @@ function parseChanges(text: string): { changes: GitChange[]; count: number } {
   return { changes, count }
 }
 
-async function remoteUrl(repoRoot: string, branch: string): Promise<string | null> {
+interface RemoteRef {
+  name: string
+  url: string
+}
+
+async function remoteForBranch(
+  repoRoot: string,
+  branch: string,
+): Promise<RemoteRef | null> {
   const configured = await tryGit(repoRoot, [
     "config",
     "--get",
     `branch.${branch}.remote`,
   ])
-  let remote = configured?.stdout.trim()
-  if (!remote || remote === ".") {
+  let name = configured?.stdout.trim()
+  if (!name || name === ".") {
     const names = await tryGit(repoRoot, ["remote"])
-    remote = names?.stdout
+    name = names?.stdout
       .split(/\r?\n/)
       .map((line) => line.trim())
       .find(Boolean)
   }
-  if (!remote) return null
-  const url = await tryGit(repoRoot, ["remote", "get-url", remote])
+  if (!name) return null
+  const url = await tryGit(repoRoot, ["remote", "get-url", name])
   const value = url?.stdout.trim()
   if (!value) return null
+  return { name, url: value }
+}
+
+function redactRemoteUrl(value: string): string {
   try {
     const parsed = new URL(value)
     if (parsed.username || parsed.password) {
@@ -920,10 +990,16 @@ export async function projectGitStatus(path: string): Promise<GitStatus> {
         ? "Not a git repository"
         : GIT_NOT_INSTALLED_MESSAGE,
       objectFormat: "sha1",
+      remoteHashCompatible: null,
       checkedAt,
     }
   }
   const format = await objectFormat(repo.root)
+  const remote = await remoteForBranch(repo.root, repo.branch)
+  const remoteHash =
+    format === "sha256" && remote
+      ? probeRemoteHash(repo.root, remote)
+      : Promise.resolve(null)
   const statusResult = await tryGit(repo.root, [
     "status",
     "--porcelain=v1",
@@ -953,9 +1029,10 @@ export async function projectGitStatus(path: string): Promise<GitStatus> {
     behind,
     changeCount: parsed.count,
     changes: parsed.changes,
-    remoteUrl: await remoteUrl(repo.root, repo.branch),
+    remoteUrl: remote ? redactRemoteUrl(remote.url) : null,
     error: statusResult ? null : "Could not read git status",
     objectFormat: format,
+    remoteHashCompatible: await remoteHash,
     checkedAt,
   }
 }
@@ -1010,7 +1087,7 @@ export async function pushCurrentBranch(
   } catch (error) {
     const detail = failureDetail(error)
     throw (
-      hashAlgorithmError(detail) ??
+      (await hashAlgorithmError(repo.root, detail)) ??
       new Error(
         `Could not push ${repo.branch} to ${upstream}${detail ? `: ${detail}` : ""}`,
         { cause: error },
@@ -1042,7 +1119,7 @@ export async function fetchProject(path: string): Promise<void> {
   } catch (error) {
     const detail = failureDetail(error)
     throw (
-      hashAlgorithmError(detail) ??
+      (await hashAlgorithmError(repo.root, detail)) ??
       new Error(`Could not fetch from the remote${detail ? `: ${detail}` : ""}`, {
         cause: error,
       })

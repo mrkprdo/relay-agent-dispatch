@@ -44,9 +44,9 @@ export interface HashUpdateInput {
 }
 
 export function formatDisplayVersion(version: string): string {
-  const match = /^(\d{4})\.(\d{2})\.(\d{2})-(.+)$/.exec(version)
+  const match = /^(\d{4})-(\d{2})-(\d{2})-(.+)$/.exec(version)
   if (!match) return version
-  return `${match[1]}-${match[2]}-${match[3]}-${match[4] ?? ""}`
+  return `${match[1]}.${match[2]}.${match[3]}-${match[4]}`
 }
 
 function versionDatePrefix(version: string | null): string | null {

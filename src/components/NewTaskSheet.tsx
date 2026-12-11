@@ -3,7 +3,7 @@ import {
   useRef,
   useState,
   type FormEvent,
-  type KeyboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
 } from "react"
 import type {
   AttachmentInput as AttachmentInputData,
@@ -17,7 +17,7 @@ import type {
 import { api } from "../api"
 import { filesFromClipboard } from "../lib/clipboard-files"
 import { effortOptions, variantsFor } from "../lib/models"
-import { newJobEnterAction } from "../lib/shortcuts"
+import { newJobEnterAction, shortcutForKey } from "../lib/shortcuts"
 import { AttachmentInput, toAttachmentInput, type AttachmentInputHandle, type StagedAttachment } from "./AttachmentInput"
 import { DocsButton } from "./DocsButton"
 import { MentionField } from "./MentionField"
@@ -134,6 +134,18 @@ export function NewTaskSheet({
     }
   }, [open, settings?.projectPath])
 
+  useEffect(() => {
+    if (!open) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.repeat) return
+      if (shortcutForKey(event) !== "new-quick-shot") return
+      event.preventDefault()
+      setQuickShot((value) => !value)
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [open])
+
   async function submit(startNow: boolean, event?: FormEvent) {
     event?.preventDefault()
     if (submitting) return
@@ -169,7 +181,7 @@ export function NewTaskSheet({
   }
 
   function handleNewJobEnterKeyDown(
-    event: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    event: ReactKeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
   ): void {
     const action = newJobEnterAction(event)
     if (action === null) return
@@ -281,20 +293,34 @@ export function NewTaskSheet({
       <form className="form" onSubmit={(event) => void submit(false, event)}>
         <div className="new-task-form">
           <div className="new-task-form__main">
-            <label className="field">
-              <span className="field__label">Title (optional)</span>
-              <MentionField
-                mode="input"
-                ariaLabel="Title"
-                className="input"
-                value={title}
-                onChange={setTitle}
-                controls={controls}
-                onKeyDown={handleNewJobEnterKeyDown}
-                placeholder="Fix the auth redirect loop"
-                maxLength={120}
-              />
-            </label>
+            <div className="new-task-form__top">
+              <label className="field">
+                <span className="field__label">Title (optional)</span>
+                <MentionField
+                  mode="input"
+                  ariaLabel="Title"
+                  className="input"
+                  value={title}
+                  onChange={setTitle}
+                  controls={controls}
+                  onKeyDown={handleNewJobEnterKeyDown}
+                  placeholder="Fix the auth redirect loop"
+                  maxLength={120}
+                />
+              </label>
+              <div className="check-row check-row--compact">
+                <label className="check-row__toggle">
+                  <input
+                    type="checkbox"
+                    checked={quickShot}
+                    aria-keyshortcuts="Control+Shift+N"
+                    onChange={(event) => setQuickShot(event.target.checked)}
+                  />
+                  <span className="check-row__label">Quick shot</span>
+                </label>
+                <DocsButton docs="new-job" className="mini-button" />
+              </div>
+            </div>
             <label className="field">
               <span className="field__label">
                 Prompt
@@ -333,16 +359,6 @@ export function NewTaskSheet({
               onStagedChange={setStagedAttachments}
               disabled={submitting}
             />
-            <label className="check-row">
-              <input
-                type="checkbox"
-                checked={quickShot}
-                onChange={(event) => setQuickShot(event.target.checked)}
-              />
-              <span className="check-row__text">
-                <span className="check-row__label">Quick shot</span>
-              </span>
-            </label>
           </div>
           <div className="new-task-form__efforts">
             <label className="field">

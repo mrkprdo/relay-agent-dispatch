@@ -29,6 +29,13 @@ test("creates AGENTS.md with auto-generated header and timestamp when neither fi
   assert.match(text, /## Planning \(harness role\)/)
   assert.match(text, /## Subagent execution/)
   assert.match(text, /## Verification/)
+  assert.match(text, /## Writing style/)
+  assert.match(text, /ASD-STE100 style/)
+  assert.match(text, /Obey the character limit/)
+  assert.match(text, /Judge size first/)
+  assert.match(text, /Relay adds preverify after the plan/)
+  assert.match(text, /merges into the base branch on success/)
+  assert.match(text, /Relay never pushes/)
 })
 
 test("appends the block to existing AGENTS.md and preserves user content", () => {

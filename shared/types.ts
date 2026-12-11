@@ -335,6 +335,7 @@ export interface GitStatus {
   remoteUrl: string | null
   error: string | null
   objectFormat: string
+  remoteHashCompatible: boolean | null
   checkedAt: number
 }
 

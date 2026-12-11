@@ -30,16 +30,6 @@ export const TASK_TITLE_MAX_CHARS = 120
 export const TITLE_PROMPT_BRIEF_MAX_CHARS = 4000
 const REPORT_MAX_CHARS = 500
 
-export const STE100_STYLE_BLOCK = [
-  "ASD-STE100 style: one fact or one step per sentence.",
-  "Step sentences: 20 words or less. Description sentences: 25 words or less.",
-  "Use active voice. Start step sentences with an imperative verb.",
-  "Repeat the noun. Do not use a pronoun if the noun is not clear.",
-  "Do not use contractions. Do not use -ing verb forms as nouns.",
-  "Use simple verbs only: add, change, check, do, give, make, remove, run, show.",
-  "Obey the character limit for each field.",
-].join("\n")
-
 export function jobText(task: Pick<Task, "title" | "brief">): string {
   return task.brief.trim() ? task.brief : task.title
 }
@@ -191,12 +181,6 @@ const PREVERIFY_START = "<<<PREVERIFY_JSON>>>"
 const PREVERIFY_END = "<<<END_PREVERIFY_JSON>>>"
 export const PREVERIFY_SUBTASK_ID = "preverify"
 
-export const HARNESS_SYSTEM_NOTE = [
-  "You are part of Relay, a local dispatch queue for OpenCode agents.",
-  "You plan and review work but never implement it in the harness role.",
-  "Be concrete, terse, and grounded in the actual repository.",
-].join(" ")
-
 export function questionRule(allowQuestions: boolean): string {
   return allowQuestions
     ? "- If a decision only the user can make blocks you, ask one focused question and wait for the answer. Otherwise make the most reasonable decision and note it under OPEN."
@@ -240,18 +224,11 @@ export function mentionLines(task: Pick<Task, "title" | "brief">): string[] {
   ]
 }
 
-export function handoffRule(): string {
-  return "- Relay never pushes. Do not push, open a pull request, or claim that the base branch was pushed. Pushing and remote CI are manual actions from the project git chip after the job finishes. Verify the working tree only."
-}
-
 export function reconPrompt(projectPath: string): string {
   return [
-    HARNESS_SYSTEM_NOTE,
-    "",
     `Inspect the repository at ${projectPath}.`,
     "Do not modify files. Do not run mutating commands.",
     "Do not ask questions. Record assumptions in the brief.",
-    STE100_STYLE_BLOCK,
     "",
     "Write a short project brief for later prompts.",
     "Read the README, manifests, config, entry points, and source files.",
@@ -283,17 +260,12 @@ function isQuestionJob(
 
 function questionPlanPrompt(task: Task, catalog?: AgentCatalogEntry[]): string {
   return [
-    STE100_STYLE_BLOCK,
-    "",
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
     jobText(task),
     ...mentionLines(task),
     "",
-    "This job looks like a question, not a code change. If it is, do not split it.",
-    "Return exactly 1 subtask. The subtask answers the question directly, or reads the repository with targeted checks when the answer needs repo facts.",
-    "If the job is actually a code change, ignore this section and return a normal plan.",
-    "Set context to one short line about the question. Set verify to null.",
+    "This job is a question. Return exactly 1 subtask that answers it.",
     ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
@@ -327,11 +299,7 @@ export function planPrompt(
 ): string {
   if (isQuestionJob(task)) return questionPlanPrompt(task, catalog)
   return [
-    STE100_STYLE_BLOCK,
-    "",
     `Repository: ${workspacePath}`,
-    "This job runs in an isolated git worktree. Relay commits the worktree after verification and merges the branch into the base branch on success.",
-    "Relay does not push. Do not plan a push or a pull request. If the brief requires remote publication or CI, record an OPEN blocker.",
     "",
     `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
     summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
@@ -342,26 +310,14 @@ export function planPrompt(
     ...mentionLines(task),
     "",
     ...attachmentLines(task.attachments),
-    "Plan this job for fresh coding subagents. Use the cached brief first. Read or search the repository only with targeted checks to confirm exact paths, entry points, and acceptance commands. Do not broadly re-explore the repository. Do not edit files. Do not complete the job.",
-    "",
-    "Rules:",
-    `- Return 1 to ${maxSubtasks} subtasks. First judge the size of the job and write the size judgement as the first sentence of context.`,
-    "- Keep one subtask when the job is small or sequential: one area, about 1 to 3 files. Split a large job across subagents only.",
-    "- Prefer one parallel wave of 2 to 4 subtasks. Keep parallel subtasks on disjoint files. Use dependsOn only for an artifact an earlier subtask produces, at most 2 levels deep.",
-    "- If split parts must connect, add one small final integration subtask that depends on them.",
-    "- Every subtask is self-contained: exact files, instructions, and an objective acceptance check. Put shared facts in context so fresh sessions do not re-derive them.",
-    "- Give every code-editing subtask a non-empty files list with exact relative paths.",
-    "- Never plan an investigation-only subtask. Implementation subtasks must add or update tests for changed behavior.",
-    "- Relay adds preverify after your subtasks; do not plan a QA or review subtask.",
-    "- Use ids s1, s2, ... in dependsOn. Do not ask questions. Plan from the brief and state assumptions.",
-    "- If the job only asks a question, return 1 subtask that answers it instead of a code plan.",
+    `Return 1 to ${maxSubtasks} subtasks.`,
     ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
     PLAN_START,
     JSON.stringify({
       task: "restated goal",
-      context: `first sentence: size judgement (areas, files, split or no split, reason). then repo context every subagent needs (${PLAN_CONTEXT_MAX_CHARS} chars max)`,
+      context: `first sentence: size judgement. then repo context every subagent needs (${PLAN_CONTEXT_MAX_CHARS} chars max)`,
       subtasks: [
         {
           id: "s1",
@@ -410,12 +366,7 @@ export function subtaskPrompt(
       : formatReportsBlock(upstream)
 
   return [
-    STE100_STYLE_BLOCK,
     `Repository: ${workspacePath}`,
-    "This is the job's isolated git worktree.",
-    "Relay commits the worktree after this subtask.",
-    "Relay merges the branch into the base branch on success.",
-    "Relay does not push the branch.",
     "",
     "Overall job brief:",
     jobText(task),
@@ -440,11 +391,7 @@ export function subtaskPrompt(
     upstreamText,
     "",
     "Operating rules:",
-    "- Work directly in this job's worktree. Do not touch other worktrees.",
-    "- Touch only files for this subtask. Do not reset other changes. Do not clean other changes. Do not revert other changes.",
-    "- Do not create worktrees, switch branches, run destructive commands, rewrite git history, or push.",
     questionRule(allowQuestions),
-    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     "",
     ...reportLines(),
   ].join("\n")
@@ -458,7 +405,6 @@ export function retrySubtaskPrompt(
 ): string {
   return [
     `This is a retry of subtask ${subtask.id} — ${subtask.title} for JOB #${task.seq}: ${task.title}.`,
-    STE100_STYLE_BLOCK,
     "Your last attempt did not complete:",
     summarize(subtask.error?.trim() || "No error was recorded.", UPSTREAM_RESULT_MAX_CHARS),
     "",
@@ -478,9 +424,7 @@ export function retrySubtaskPrompt(
     `Files you own: ${subtask.files.length ? subtask.files.join(", ") : "choose the smallest set needed"}`,
     `Acceptance: ${subtask.acceptance || "The subtask is complete and the repository is consistent."}`,
     "",
-    "Do not create worktrees, switch branches, rewrite git history, or push.",
     questionRule(allowQuestions),
-    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     "",
     ...reportLines(),
   ].join("\n")
@@ -493,7 +437,6 @@ export function quickShotPrompt(
   return [
     `You are answering a direct question for JOB #${task.seq}: ${task.title}.`,
     ...(workspacePath ? [`Repository: ${workspacePath}`] : []),
-    STE100_STYLE_BLOCK,
     "Reply directly, like a normal conversation with the user.",
     "Read and edit files and run commands in the repository when the request needs it.",
     "Ask a question when you need information that is not in the repository or the request.",
@@ -511,7 +454,6 @@ export function quickFollowUpPrompt(
 ): string {
   return [
     "This is a quick follow-up.",
-    STE100_STYLE_BLOCK,
     "Reply directly, like a normal conversation with the user.",
     "Use the context of this session if the context helps.",
     "Read and edit files and run commands when the request needs it.",
@@ -525,7 +467,6 @@ export function quickFollowUpPrompt(
 export function telegramChatPrompt(text: string, snapshot: string, projectPath = ""): string {
   return [
     "You are the Relay Telegram assistant. You are a conversational partner for the user in a private Telegram chat.",
-    STE100_STYLE_BLOCK,
     ...(projectPath ? [`Repository: ${projectPath}`] : []),
     "This chat is read-only. Do not edit files. Never edit files. Do not run commands. Never run commands.",
     "You may read files in the repository to answer code questions.",
@@ -574,7 +515,6 @@ export function followUpPrompt(
 ): string {
   return [
     `This is a follow-up on JOB #${task.seq}: ${task.title}, subtask ${subtask.id} — ${subtask.title}.`,
-    STE100_STYLE_BLOCK,
     "The job is finished. The user checked the result.",
     "The user asks for this change:",
     "",
@@ -584,12 +524,7 @@ export function followUpPrompt(
     "You still have this session's full history and this job's worktree.",
     "Apply the change now. Do not redo complete work.",
     "Do not revert changes from other agents.",
-    "Do not create worktrees. Do not switch branches. Do not rewrite git history. Do not push.",
-    "Relay commits the worktree after the follow-up.",
-    "Relay merges the branch into the base branch when the follow-up succeeds.",
-    "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
-    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     ...(subtask.id === PREVERIFY_SUBTASK_ID
       ? [
           "",
@@ -617,7 +552,6 @@ export function promotedFollowUpPrompt(
 ): string {
   return [
     `This is a follow-up on JOB #${task.seq}: ${task.title}, subtask ${subtask.id} — ${subtask.title}.`,
-    STE100_STYLE_BLOCK,
     "This job was promoted from a read-only quick shot to a full worktree follow-up.",
     "This is a fresh session continuing a read-only quick-shot conversation whose Q&A is included below because the original session cannot edit files.",
     "",
@@ -645,14 +579,7 @@ export function promotedFollowUpPrompt(
     text,
     "",
     "Operating rules:",
-    "- Work in this worktree. Do not touch other worktrees.",
-    "- Touch only files for this subtask. Do not reset other changes. Do not clean other changes. Do not revert other changes.",
-    "- Do not create worktrees, switch branches, rewrite git history, or push.",
-    "Relay commits the worktree after the follow-up.",
-    "Relay merges the branch into the base branch when the follow-up succeeds.",
-    "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
-    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     "",
     ...reportLines("When finished, reply with the same short report shape:"),
   ].join("\n")
@@ -671,15 +598,10 @@ export function preverifyPrompt(
 
   return [
     `You are subagent ${PREVERIFY_SUBTASK_ID} for JOB #${task.seq}: ${task.title}.`,
-    STE100_STYLE_BLOCK,
     "You are the pre-verification pass for Relay.",
     "Implementation subtasks are finished. Prove the result works.",
     "Close test gaps before the final verifier runs.",
     `Repository: ${workspacePath}`,
-    "This is the job's isolated git worktree.",
-    "Relay commits the worktree only after pre-verification passes.",
-    "Relay commits the worktree only after the final verifier passes.",
-    "Relay merges the branch into the base branch without pushing it.",
     "",
     ...(previousError
       ? [
@@ -727,7 +649,6 @@ export function preverifyPrompt(
     "Give the exact failing command and case in issues.",
     "Take enough steps to be confident.",
     "Return a structured pass only if the checks pass.",
-    handoffRule(),
     questionRule(allowQuestions),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
@@ -774,12 +695,7 @@ export function verifyPrompt(
 
   return [
     "You are the fresh verification pass for a completed relay job.",
-    STE100_STYLE_BLOCK,
     `Repository: ${workspacePath}`,
-    "This is the job's isolated git worktree.",
-    "Relay commits the worktree after verification.",
-    "Relay merges the branch into the base branch after verification.",
-    "Relay does not push. Push is a manual action in the app after the job finishes.",
     "",
     `JOB #${task.seq}: ${task.title}`,
     "Brief:",
@@ -797,7 +713,6 @@ export function verifyPrompt(
     "Fix only small in-scope gaps that you find.",
     "Do not undo complete work. Do not start unrelated refactors.",
     "Take enough steps to be confident.",
-    handoffRule(),
     questionRule(allowQuestions),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",

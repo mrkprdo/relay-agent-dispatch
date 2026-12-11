@@ -43,10 +43,10 @@ test("shortHash abbreviates long hashes and placeholders missing ones", () => {
   assert.equal(shortHash(undefined), "—")
 })
 
-test("formatDisplayVersion changes date-hash form and keeps legacy versions", () => {
-  assert.equal(formatDisplayVersion("2026.12.10-43ca27"), "2026-12-10-43ca27")
-  assert.equal(formatDisplayVersion("2026.12.10-43CA27"), "2026-12-10-43CA27")
-  assert.equal(formatDisplayVersion("2026-12-10-43ca27"), "2026-12-10-43ca27")
+test("formatDisplayVersion keeps the dotted date-hash form and converts the dashed form", () => {
+  assert.equal(formatDisplayVersion("2026.12.10-43ca27"), "2026.12.10-43ca27")
+  assert.equal(formatDisplayVersion("2026.12.10-43CA27"), "2026.12.10-43CA27")
+  assert.equal(formatDisplayVersion("2026-12-10-43ca27"), "2026.12.10-43ca27")
   assert.equal(formatDisplayVersion("0.1.0"), "0.1.0")
   assert.equal(formatDisplayVersion("0.0.0-unknown"), "0.0.0-unknown")
   assert.equal(formatDisplayVersion(""), "")

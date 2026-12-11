@@ -146,9 +146,12 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
   const statusErrorIsHashNotice = status?.error
     ? isHashFormatNotice(status.error)
     : false
+  const remoteHashMismatch =
+    isSha256 && status?.remoteHashCompatible === false
   const blockingError =
     status?.error && !statusErrorIsHashNotice ? status.error : null
-  const showShaNotice = Boolean(status) && (isSha256 || statusErrorIsHashNotice)
+  const showShaNotice =
+    Boolean(status) && (remoteHashMismatch || statusErrorIsHashNotice)
   const canPush = Boolean(
     status &&
       !blockingError &&
@@ -299,9 +302,9 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
               {showShaNotice ? (
                 <div className="inline-warn">
                   <Icon name="alert" size={15} />
-                  This repository uses the SHA-256 object format. Fetch and
-                  push are attempted normally; whether the remote accepts them
-                  is determined by the actual fetch or push result.
+                  {statusErrorIsHashNotice && status?.error
+                    ? status.error
+                    : "This repository uses the SHA-256 object format, but the remote does not accept it. Fetch and push will fail until the repository is converted to SHA-1 or the remote supports SHA-256."}
                 </div>
               ) : null}
               <div className="git-facts">
@@ -325,6 +328,17 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
                   <span className="git-fact__label">Remote</span>
                   <span className="git-fact__value git-fact__url">
                     {status.remoteUrl ?? "None"}
+                  </span>
+                </div>
+                <div className="git-fact">
+                  <span className="git-fact__label">Object format</span>
+                  <span className="git-fact__value">
+                    {isSha256 ? "SHA-256" : "SHA-1"}
+                    {status.remoteHashCompatible === true
+                      ? " · remote compatible"
+                      : status.remoteHashCompatible === false
+                        ? " · remote incompatible"
+                        : ""}
                   </span>
                 </div>
               </div>

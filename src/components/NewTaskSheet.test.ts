@@ -56,6 +56,26 @@ test("Sheet keeps the autoFocus target instead of focus on the first field", () 
   assert.ok(sheet.includes("panel.contains(active)"), "Sheet must keep focus inside the panel")
 })
 
+test("toggles quick shot with Ctrl+Shift+N while the sheet is open", () => {
+  assert.ok(source.includes("shortcutForKey(event)"), "the sheet must use the shared shortcut mapping")
+  assert.ok(source.includes('"new-quick-shot"'), "Ctrl+Shift+N must map to the quick-shot action")
+  assert.ok(source.includes("setQuickShot((value) => !value)"), "the shortcut must toggle quick shot")
+  assert.ok(
+    source.includes('aria-keyshortcuts="Control+Shift+N"'),
+    "the Quick shot checkbox must advertise its shortcut",
+  )
+})
+
+test("quick shot shows a help button instead of the shortcut keys and description", () => {
+  const start = source.indexOf("check-row--compact")
+  const end = source.indexOf("</div>", start)
+  assert.ok(start >= 0 && end > start, "the quick shot row must exist")
+  const row = source.slice(start, end)
+  assert.ok(row.includes("<DocsButton"), "the quick shot row must show a help button")
+  assert.ok(!row.includes("<kbd"), "the quick shot row must not show the shortcut keys")
+  assert.ok(!row.includes("check-row__desc"), "the quick shot row must not show the description")
+})
+
 test("shows Ctrl Enter and Alt Enter hints in the footer", () => {
   assert.ok(source.includes('"to start now"'), "the footer must name the Ctrl Enter action")
   assert.ok(source.includes('"to add to queue"'), "the footer must name the Alt Enter action")

@@ -354,6 +354,7 @@ test("reports SHA-256 status without blocking and pushes to a matching remote", 
     const unpushed = await projectGitStatus(repoDir)
     assert.equal(unpushed.error, null)
     assert.equal(unpushed.objectFormat, "sha256")
+    assert.equal(unpushed.remoteHashCompatible, null)
     await assert.rejects(pushCurrentBranch(repoDir), /No upstream is configured/)
 
     await git(root, "init", "--bare", "--object-format=sha256", remote)
@@ -367,6 +368,7 @@ test("reports SHA-256 status without blocking and pushes to a matching remote", 
     const status = await projectGitStatus(repoDir)
     assert.equal(status.error, null)
     assert.equal(status.objectFormat, "sha256")
+    assert.equal(status.remoteHashCompatible, true)
     assert.equal(status.branch, "main")
     assert.equal(status.upstream, "origin/main")
     assert.equal(status.ahead, 1)
@@ -428,6 +430,7 @@ test("reports a friendly hash-algorithm error only when a SHA-256 push or fetch 
     const status = await projectGitStatus(repoDir)
     assert.equal(status.error, null)
     assert.equal(status.objectFormat, "sha256")
+    assert.equal(status.remoteHashCompatible, false)
     assert.equal(status.upstream, "origin/main")
 
     await assert.rejects(pushCurrentBranch(repoDir), /SHA-256/)

@@ -1074,11 +1074,11 @@ test("860px breakpoint stacks the job diff popup", () => {
   )
 })
 
-test("new job form is xl wide with effort fields in the left column on desktop", () => {
+test("new job form is xl wide with a prompt-first column and a three-up effort row", () => {
   const source = readFileSync(new URL("./components/NewTaskSheet.tsx", import.meta.url), "utf8")
   assert.ok(source.includes('size="xl"'), "new job form must use the xl sheet size")
   assert.ok(!source.includes('size="lg"'), "new job form must not use the lg sheet size")
-  assert.ok(source.includes('className="new-task-form"'), "new job form must carry the grid class")
+  assert.ok(source.includes('className="new-task-form"'), "new job form must carry the form class")
   assert.ok(
     source.includes('className="new-task-form__main"'),
     "new job form must carry the main area class",
@@ -1110,40 +1110,56 @@ test("new job form is xl wide with effort fields in the left column on desktop",
   const base = css.slice(0, firstMedia)
   const form = ruleBodies([base], ".new-task-form")
   assert.ok(
-    form.some((body) => hasDecl(body, "display", "grid")),
-    "new job form must be a grid on desktop",
+    form.some((body) => hasDecl(body, "display", "flex")),
+    "new job form must flow as a column on desktop",
   )
   assert.ok(
-    form.some((body) => hasDecl(body, "grid-template-columns", "240px minmax(0, 1fr)")),
-    "new job form must keep a 240px left column beside a shrinkable right column",
-  )
-  assert.ok(
-    form.some((body) => body.includes('"efforts main"')),
-    "efforts area must sit in the left column on desktop",
+    form.some((body) => hasDecl(body, "flex-direction", "column")),
+    "new job form fields must read top to bottom",
   )
   const main = ruleBodies([base], ".new-task-form__main")
   assert.ok(
-    main.some((body) => hasDecl(body, "grid-area", "main")),
-    "main area must map to the main grid area",
+    main.some((body) => hasDecl(body, "flex-direction", "column")),
+    "main area must stack its fields",
+  )
+  const top = ruleBodies([base], ".new-task-form__top")
+  assert.ok(
+    top.some((body) => hasDecl(body, "display", "grid")),
+    "title and quick shot must share a compact row",
+  )
+  assert.ok(
+    top.some((body) => hasDecl(body, "align-items", "end")),
+    "the quick shot row must align with the title input",
+  )
+  const quickRow = ruleBodies([base], ".check-row--compact")
+  assert.ok(
+    quickRow.some((body) => hasDecl(body, "height", "44px")),
+    "quick shot must match the title input height",
+  )
+  const titleInput = ruleBodies([base], ".new-task-form .input")
+  assert.ok(
+    titleInput.some((body) => hasDecl(body, "height", "44px")),
+    "the title input must be 44px so quick shot matches it",
   )
   const efforts = ruleBodies([base], ".new-task-form__efforts")
   assert.ok(
-    efforts.some((body) => hasDecl(body, "grid-area", "efforts")),
-    "efforts area must map to the efforts grid area",
+    efforts.some((body) => hasDecl(body, "grid-template-columns", "repeat(3, minmax(0, 1fr))")),
+    "effort fields must sit three-up under the prompt",
   )
 })
 
-test("860px new job form stacks main first and efforts second in one column", () => {
+test("860px new job form stacks the top row and effort row into one column", () => {
   const mobile = mediaBlocks(860)
   assert.equal(mobile.length, 1, "860px rules must live in one consolidated block")
-  const form = ruleBodies(mobile, ".new-task-form")
+  const top = ruleBodies(mobile, ".new-task-form__top")
   assert.ok(
-    form.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
-    "new job form must collapse to one column at 860px",
+    top.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
+    "title and quick shot must stack at 860px",
   )
+  const efforts = ruleBodies(mobile, ".new-task-form__efforts")
   assert.ok(
-    form.some((body) => body.includes('"main" "efforts"')),
-    "main area must come first and efforts area second at 860px",
+    efforts.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
+    "effort fields must stack at 860px",
   )
 })
 

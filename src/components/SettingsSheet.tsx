@@ -10,6 +10,7 @@ import type {
   UpdateSettingsInput,
 } from "../../shared/types"
 import { api } from "../api"
+import { APP_VERSION } from "../lib/appVersion"
 import { formatBytes, formatCost, formatRelative, plural } from "../lib/format"
 import {
   effortOptions,
@@ -1517,6 +1518,7 @@ export function SettingsSheet({
               <div>
                 <h3>About</h3>
               </div>
+              <span className="meta-chip">v{APP_VERSION}</span>
             </header>
             <p className="section-note">
               Created by Mark Prado. Relay is a local dispatch queue for OpenCode agents.
