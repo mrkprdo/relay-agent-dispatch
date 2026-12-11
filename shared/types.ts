@@ -570,7 +570,7 @@ export interface DirectoryListing {
 }
 
 export interface CreateTaskInput {
-  title: string
+  title?: string
   brief?: string
   attachments?: AttachmentInput[]
   startNow?: boolean

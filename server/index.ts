@@ -678,10 +678,11 @@ app.get("/api/opencode/controls", async (req, res) => {
 app.post("/api/tasks", async (req, res) => {
   const body = req.body as CreateTaskInput
   const brief = text(body.brief, 20000)
-  const title = text(body.title, 120) || brief.split(/\r?\n/)[0]?.slice(0, 120) || ""
-  if (!title) fail("A job prompt is required")
+  if (!brief) fail("A job prompt is required")
+  let title = text(body.title, 120)
   const attachments = attachmentsInput(body.attachments)
   const engine = engines.requireActive()
+  if (!title) title = await engine.generateTitle(brief)
   const effort = normalizeEffort(body.effort)
   const task =
     body.startNow === true
@@ -693,7 +694,7 @@ app.post("/api/tasks", async (req, res) => {
 app.patch("/api/tasks/:taskID", async (req, res) => {
   const found = engines.findTask(req.params.taskID)
   if (!found) fail("Job not found", 404)
-  const { task } = found
+  const { engine, task } = found
   if (task.status !== "queued") fail("Only queued jobs can be edited", 409)
   const body = req.body as UpdateTaskInput
   const prepared = attachmentsInput(body.attachments)
@@ -725,11 +726,17 @@ app.patch("/api/tasks/:taskID", async (req, res) => {
   let nextTitle: string | undefined
   if (body.title !== undefined) {
     nextTitle = text(body.title, 120)
-    if (!nextTitle) fail("A job prompt is required")
   }
   let nextBrief: string | undefined
   if (body.brief !== undefined) {
     nextBrief = text(body.brief, 20000)
+    if (!nextBrief) fail("A job prompt is required")
+  }
+  if (body.title !== undefined && !nextTitle) {
+    const briefForTitle = nextBrief ?? task.brief
+    nextTitle = briefForTitle
+      ? ((await engine.generateTitle(briefForTitle)) || task.title)
+      : task.title
   }
   await saveAttachments(task.id, prepared)
   if (nextTitle !== undefined) task.title = nextTitle

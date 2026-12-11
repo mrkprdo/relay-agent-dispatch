@@ -67,10 +67,14 @@ export function Sheet({
     const previous = document.body.style.overflow
     document.body.style.overflow = "hidden"
     const frame = window.requestAnimationFrame(() => {
-      const field = panelRef.current?.querySelector<HTMLElement>(
+      const panel = panelRef.current
+      if (!panel) return
+      const active = document.activeElement
+      if (active instanceof HTMLElement && active !== panel && panel.contains(active)) return
+      const field = panel.querySelector<HTMLElement>(
         'input:not([type="hidden"]), textarea, select',
       )
-      ;(field ?? panelRef.current)?.focus()
+      ;(field ?? panel).focus()
     })
     return () => {
       window.cancelAnimationFrame(frame)

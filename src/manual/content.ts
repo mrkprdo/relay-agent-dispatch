@@ -76,8 +76,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "NewTaskSheet",
     file: "src/components/NewTaskSheet.tsx",
     paragraphs: [
-      "Add a job with New job (Ctrl+N, or n when you are not typing): give it a prompt, which is required and enough on its own, plus an optional brief that states the outcome, the constraints, and how to know it is done. Good briefs name the files and checks that matter; leaving the brief empty runs the prompt alone.",
-      "Choose Start now to dispatch immediately or Add to queue to wait its turn. You can override the effort for this job alone, and you can attach files or paste a screenshot straight into the brief if you use one.",
+      "Add a job with New job (Ctrl+N, or n when you are not typing): give the job a prompt in the required Prompt field. The Prompt field states the outcome, the constraints, and how to know the job is done. Good prompts name the files and checks that matter. The Title field is optional. Leave the Title field blank and the server makes a title from the Prompt field.",
+      "Choose Start now to dispatch immediately or Add to queue to wait its turn. You can override the effort for this job alone, and you can attach files or paste a screenshot straight into the prompt field if you use one.",
       "Press Ctrl+Enter to start now. Press Alt+Enter to add the job to the queue.",
       "Tick Quick shot for a one-off read-only question. A quick shot records the reply with no scan, plan, or worktree.",
     ],
@@ -212,7 +212,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/components/NewTaskSheet.tsx",
     paragraphs: [
       "Add screenshots, documents, or logs to a job, up to 10 files, 10 MB each, and 20 MB in total. The planner, subagents, and verifier all see them.",
-      "Image attachments and pasted screenshots show previews, with a thumbnail plus an enlarged view, and you can paste a screenshot straight into the brief box.",
+      "Image attachments and pasted screenshots show previews, with a thumbnail plus an enlarged view, and you can paste a screenshot straight into the prompt box.",
       "Files are stored locally under data/attachments/<job id>/. Settings, under Attachment files, has Clear unused attachment files, which removes only unreferenced leftovers and never touches files used by existing jobs.",
     ],
   },

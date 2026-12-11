@@ -12,11 +12,24 @@ function handlerSource(): string {
   return source.slice(start, end)
 }
 
-test("wires the Enter key handler to the Prompt field and the Brief field", () => {
+test("wires the Enter key handler to the Title field and the Prompt field", () => {
   const wiring = source.match(/onKeyDown=\{handleNewJobEnterKeyDown\}/g) ?? []
-  assert.equal(wiring.length, 2, "Prompt and Brief must both use handleNewJobEnterKeyDown")
+  assert.equal(wiring.length, 2, "Title and Prompt must both use handleNewJobEnterKeyDown")
+  assert.ok(source.includes('ariaLabel="Title"'), "the handler wiring must sit in the Title field")
   assert.ok(source.includes('ariaLabel="Prompt"'), "the handler wiring must sit in the Prompt field")
-  assert.ok(source.includes('ariaLabel="Brief"'), "the handler wiring must sit in the Brief field")
+})
+
+test("gives focus to the Prompt textarea and not to the Title input", () => {
+  const titleIndex = source.indexOf('ariaLabel="Title"')
+  const promptIndex = source.indexOf('ariaLabel="Prompt"')
+  assert.ok(titleIndex !== -1, "Title field must exist in the new job form")
+  assert.ok(promptIndex !== -1, "Prompt field must exist in the new job form")
+  const titleBlock = source.slice(titleIndex, promptIndex)
+  assert.ok(!titleBlock.includes("autoFocus"), "Title field must not use autoFocus")
+  const promptEnd = source.indexOf("/>", promptIndex)
+  assert.ok(promptEnd > promptIndex, "Prompt field must end after the Prompt ariaLabel")
+  const promptBlock = source.slice(promptIndex, promptEnd)
+  assert.ok(promptBlock.includes("autoFocus"), "Prompt textarea must use autoFocus")
 })
 
 test("maps the start-now action to submit true and the queue action to submit false", () => {
@@ -35,6 +48,12 @@ test("shows an error and makes no submit call when Start now is not available", 
   const handler = handlerSource()
   assert.ok(handler.includes("if (!canStartNow)"), "the handler must check canStartNow")
   assert.ok(handler.includes("setError(startNowHint"), "the handler must show startNowHint as the error")
+})
+
+test("Sheet keeps the autoFocus target instead of focus on the first field", () => {
+  const sheet = readFileSync(new URL("./Sheet.tsx", import.meta.url), "utf8")
+  assert.ok(sheet.includes("document.activeElement"), "Sheet must check the current focus target")
+  assert.ok(sheet.includes("panel.contains(active)"), "Sheet must keep focus inside the panel")
 })
 
 test("shows Ctrl Enter and Alt Enter hints in the footer", () => {
