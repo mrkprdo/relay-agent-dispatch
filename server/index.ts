@@ -28,6 +28,7 @@ import {
   commitInstructionFile,
 } from "./git"
 import { formatError, Runtime } from "./opencode"
+import { provisionalTitle } from "./prompts"
 import { ensureRelayInstructions, relayInstructionsStatus } from "./relay-instructions"
 import { listTerminalCompletions, listTerminalShells, TerminalSessions } from "./terminal"
 import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
@@ -681,15 +682,16 @@ app.post("/api/tasks", async (req, res) => {
   const body = req.body as CreateTaskInput
   const brief = text(body.brief, 20000)
   if (!brief) fail("A job prompt is required")
-  let title = text(body.title, 120)
+  const title = text(body.title, 120)
   const attachments = attachmentsInput(body.attachments)
   const engine = engines.requireActive()
-  if (!title) title = await engine.generateTitle(brief)
+  const provisional = title || provisionalTitle(brief)
   const effort = normalizeEffort(body.effort)
   const task =
     body.startNow === true
-      ? await engine.createTaskNow(title, brief, effort, body.quickShot === true, attachments)
-      : await engine.createQueuedTask(title, brief, effort, body.quickShot === true, attachments)
+      ? await engine.createTaskNow(provisional, brief, effort, body.quickShot === true, attachments)
+      : await engine.createQueuedTask(provisional, brief, effort, body.quickShot === true, attachments)
+  if (!title) void engine.fillTitle(task, brief)
   res.status(201).json({ state: store.toPublic(), taskID: task.id })
 })
 
@@ -726,6 +728,7 @@ app.patch("/api/tasks/:taskID", async (req, res) => {
     fail(`Attachments total more than ${formatBytes(MAX_TOTAL_ATTACHMENT_BYTES)}; remove some files`)
   }
   let nextTitle: string | undefined
+  let regenerateTitle: string | null = null
   if (body.title !== undefined) {
     nextTitle = text(body.title, 120)
   }
@@ -736,13 +739,13 @@ app.patch("/api/tasks/:taskID", async (req, res) => {
   }
   if (body.title !== undefined && !nextTitle) {
     const briefForTitle = nextBrief ?? task.brief
-    nextTitle = briefForTitle
-      ? ((await engine.generateTitle(briefForTitle)) || task.title)
-      : task.title
+    nextTitle = briefForTitle ? provisionalTitle(briefForTitle) : task.title
+    regenerateTitle = briefForTitle || null
   }
   await saveAttachments(task.id, prepared)
   if (nextTitle !== undefined) task.title = nextTitle
   if (nextBrief !== undefined) task.brief = nextBrief
+  if (regenerateTitle) void engine.fillTitle(task, regenerateTitle)
   if (body.attachments !== undefined || removeIDs.length > 0) {
     task.attachments = [...kept, ...prepared.map((attachment) => attachment.meta)]
   }

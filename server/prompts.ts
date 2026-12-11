@@ -86,6 +86,12 @@ export function parseGeneratedTitle(raw: string, brief: string): string {
   return cleanGeneratedTitle(firstNonEmptyLine(brief))
 }
 
+export const PROVISIONAL_TITLE_MAX_CHARS = 60
+
+export function provisionalTitle(brief: string): string {
+  return summarize(firstNonEmptyLine(brief), PROVISIONAL_TITLE_MAX_CHARS)
+}
+
 function agentPromptLines(agent: SubtaskAgentInfo | undefined): string[] {
   if (!agent) return []
   return [
@@ -260,6 +266,58 @@ export function reconPrompt(projectPath: string): string {
   ].join("\n")
 }
 
+const CODE_INTENT_PATTERN =
+  /```|@[A-Za-z0-9_]|\b(?:add|api|bug|build|change|class|code|component|config|create|db|delete|deploy|edit|endpoint|error|feature|file|fix|function|implement|install|issue|log|make|migrate|module|move|package|page|patch|perf|refactor|release|remove|rename|replace|route|screen|script|server|setup|style|test|type|ui|update|upgrade|write)\b|[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,5}\b/i
+const QUESTION_START_PATTERN =
+  /^(?:who|what|when|where|why|how|which|explain|describe|summari[sz]e|tell me)\b/i
+
+function isQuestionJob(
+  task: Pick<Task, "title" | "brief" | "attachments">,
+): boolean {
+  if ((task.attachments?.length ?? 0) > 0) return false
+  const text = jobText(task).trim()
+  if (text.length > 200) return false
+  if (CODE_INTENT_PATTERN.test(`${task.title}\n${text}`)) return false
+  return /\?\s*$/.test(text) || QUESTION_START_PATTERN.test(text)
+}
+
+function questionPlanPrompt(task: Task, catalog?: AgentCatalogEntry[]): string {
+  return [
+    STE100_STYLE_BLOCK,
+    "",
+    `JOB #${task.seq}: ${task.title}`,
+    "Brief:",
+    jobText(task),
+    ...mentionLines(task),
+    "",
+    "This job looks like a question, not a code change. If it is, do not split it.",
+    "Return exactly 1 subtask. The subtask answers the question directly, or reads the repository with targeted checks when the answer needs repo facts.",
+    "If the job is actually a code change, ignore this section and return a normal plan.",
+    "Set context to one short line about the question. Set verify to null.",
+    ...(catalog ? availableSubagentsLines(catalog) : []),
+    "",
+    "Return only this delimited JSON, with no prose outside the delimiters:",
+    PLAN_START,
+    JSON.stringify({
+      task: "restated goal",
+      context: "Question job: answer directly. Read the repository only if the answer needs repo facts.",
+      subtasks: [
+        {
+          id: "s1",
+          title: `short imperative title (${SUBTASK_TITLE_MAX_CHARS} chars max)`,
+          instructions: `answer the question, with exact files to read when needed (${SUBTASK_INSTRUCTIONS_MAX_CHARS} chars max)`,
+          files: [],
+          acceptance: `the question is answered (${SUBTASK_ACCEPTANCE_MAX_CHARS} chars max)`,
+          dependsOn: [],
+          ...(catalog ? { agent: "subagent" } : {}),
+        },
+      ],
+      verify: null,
+    }),
+    PLAN_END,
+  ].join("\n")
+}
+
 export function planPrompt(
   task: Task,
   project: ProjectContext,
@@ -267,6 +325,7 @@ export function planPrompt(
   workspacePath = project.path,
   catalog?: AgentCatalogEntry[],
 ): string {
+  if (isQuestionJob(task)) return questionPlanPrompt(task, catalog)
   return [
     STE100_STYLE_BLOCK,
     "",
@@ -295,6 +354,7 @@ export function planPrompt(
     "- Never plan an investigation-only subtask. Implementation subtasks must add or update tests for changed behavior.",
     "- Relay adds preverify after your subtasks; do not plan a QA or review subtask.",
     "- Use ids s1, s2, ... in dependsOn. Do not ask questions. Plan from the brief and state assumptions.",
+    "- If the job only asks a question, return 1 subtask that answers it instead of a code plan.",
     ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",

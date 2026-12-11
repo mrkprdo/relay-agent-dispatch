@@ -477,6 +477,15 @@ export class Engine {
     }
   }
 
+  async fillTitle(task: Task, brief: string): Promise<void> {
+    const provisional = task.title
+    const title = await this.generateTitle(brief)
+    if (!title || title === provisional || task.title !== provisional) return
+    if (!this.record.tasks.includes(task)) return
+    task.title = title
+    this.touch()
+  }
+
   async retryTask(
     taskID: string,
     startNow = false,

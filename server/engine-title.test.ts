@@ -114,6 +114,36 @@ test("generateTitle parses the model title from a small read-only session", asyn
   }
 })
 
+test("fillTitle replaces the provisional title once the model answers", async () => {
+  const harness = await makeHarness("success")
+  try {
+    const task = await harness.engine.createQueuedTask(
+      "Fix the login",
+      "Fix the login redirect bug\nAdd a regression test.",
+    )
+    await harness.engine.fillTitle(task, task.brief)
+    assert.equal(task.title, "Fix the login redirect")
+  } finally {
+    await harness.cleanup()
+  }
+})
+
+test("fillTitle keeps a title the user changed while generation ran", async () => {
+  const harness = await makeHarness("success")
+  try {
+    const task = await harness.engine.createQueuedTask(
+      "Fix the login",
+      "Fix the login redirect bug\nAdd a regression test.",
+    )
+    const pending = harness.engine.fillTitle(task, task.brief)
+    task.title = "User edit"
+    await pending
+    assert.equal(task.title, "User edit")
+  } finally {
+    await harness.cleanup()
+  }
+})
+
 test("generateTitle falls back to the brief first line when the model run fails", async () => {
   const harness = await makeHarness("failed")
   try {

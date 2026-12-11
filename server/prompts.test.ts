@@ -19,6 +19,8 @@ import {
   PLAN_VERIFY_MAX_CHARS,
   PREVERIFY_SUBTASK_ID,
   PROJECT_BRIEF_MAX_CHARS,
+  PROVISIONAL_TITLE_MAX_CHARS,
+  provisionalTitle,
   preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
@@ -539,6 +541,29 @@ test("plan prompt keeps the old text when no catalog is provided", () => {
   const prompt = planPrompt(task, project, 3, "C:/tmp/relay/tsk_12")
   assert.doesNotMatch(prompt, /Available subagents:/)
   assert.doesNotMatch(prompt, /"agent":"subagent"/)
+})
+
+test("question jobs plan one answering subtask without repo or split boilerplate", () => {
+  const project = {
+    path: "C:/repo",
+    brief: "A tiny repo.",
+    scannedAt: 1,
+    reconSessionID: null,
+    scanning: false,
+    error: null,
+  } satisfies ProjectContext
+  const question = { seq: 13, title: "Who are you", brief: "who are you" } as Task
+  const prompt = planPrompt(question, project, 6, "C:/tmp/relay/tsk_13")
+  assert.match(prompt, /JOB #13: Who are you/)
+  assert.match(prompt, /Return exactly 1 subtask/)
+  assert.doesNotMatch(prompt, /Cached project brief/)
+  assert.doesNotMatch(prompt, /Prefer one parallel wave/)
+  assert.doesNotMatch(prompt, /Repository:/)
+
+  const code = { seq: 14, title: "Fix login", brief: "fix the login bug" } as Task
+  const codePrompt = planPrompt(code, project, 6, "C:/tmp/relay/tsk_14")
+  assert.match(codePrompt, /Cached project brief/)
+  assert.match(codePrompt, /Prefer one parallel wave/)
 })
 
 test("parsePlan keeps allowed agents and maps unknown or missing agents to null", () => {
@@ -1371,6 +1396,14 @@ test("parseGeneratedTitle removes surrounding quotes and backticks", () => {
   assert.equal(parseGeneratedTitle("'Fix the login'", "Brief"), "Fix the login")
   assert.equal(parseGeneratedTitle("`Fix the login`", "Brief"), "Fix the login")
   assert.equal(parseGeneratedTitle("```Fix the login```", "Brief"), "Fix the login")
+})
+
+test("provisionalTitle uses the first brief line capped at 60 characters", () => {
+  assert.equal(provisionalTitle("  Fix the login redirect\nMore text"), "Fix the login redirect")
+  assert.equal(provisionalTitle("\n\n"), "")
+  const long = provisionalTitle("x".repeat(200))
+  assert.equal(long.length, PROVISIONAL_TITLE_MAX_CHARS)
+  assert.equal(long, `${"x".repeat(PROVISIONAL_TITLE_MAX_CHARS - 1)}…`)
 })
 
 test("parseGeneratedTitle limits the result to 120 characters", () => {

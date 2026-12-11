@@ -10,6 +10,7 @@ import {
 import { tokenUsageTotal } from "../../shared/usage"
 import { DocsButton } from "./DocsButton"
 import { Icon, type IconName } from "./Icon"
+import { ScrambleText } from "./ScrambleText"
 
 const ACTIVE: TaskStatus[] = ["queued", "planning", "running", "reviewing"]
 
@@ -266,7 +267,9 @@ export function QueuePanel({
                         ? `${activeRuns} jobs finishing`
                         : "Finishing current job"}
                 </span>
-                <span className="runner__title">{currentTask.title}</span>
+                <span className="runner__title">
+                  <ScrambleText text={currentTask.title} />
+                </span>
               </span>
             </button>
           ) : (
@@ -448,7 +451,9 @@ export function QueuePanel({
               <span className="job-card__body">
                 <span className="job-card__top">
                   <span className="job-card__seq">{String(task.seq).padStart(2, "0")}</span>
-                  <span className="job-card__title">{task.title}</span>
+                  <span className="job-card__title">
+                    <ScrambleText text={task.title} />
+                  </span>
                 </span>
                 <span className="job-card__meta">
                   <span className={`job-card__status tone-${tone}`}>

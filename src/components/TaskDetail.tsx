@@ -41,6 +41,7 @@ import { JobDiffSheet } from "./JobDiffSheet"
 import { RetrySheet } from "./RetrySheet"
 import { SubtaskCard } from "./SubtaskCard"
 import { MarkdownText } from "./MarkdownText"
+import { ScrambleText } from "./ScrambleText"
 
 const ACTIVE: TaskStatus[] = ["planning", "running", "reviewing"]
 
@@ -232,7 +233,9 @@ export function TaskDetail({
               <span aria-hidden="true">·</span>
               <span>Added {formatRelative(task.createdAt, now)}</span>
             </div>
-            <h1 className="job-header__title">{task.title}</h1>
+            <h1 className="job-header__title">
+              <ScrambleText text={task.title} />
+            </h1>
             <div className="job-header__chips">
               <span className={`status-chip status-chip--${tone}`}>
                 <Icon
