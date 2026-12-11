@@ -524,3 +524,98 @@ test("buildAnalytics uses task createdAt for a leaf event when task finishedAt i
   assert.equal(analytics.events[0]?.source, "harness")
   assert.equal(analytics.events[0]?.date, "2026-01-02")
 })
+
+test("buildAnalytics gives zero insights for an empty task list", () => {
+  const analytics = buildAnalytics([])
+  assert.deepEqual(analytics.insights, {
+    cacheHitRate: 0,
+    averageTokensPerJob: 0,
+    averageCostPerJob: 0,
+    busiestDate: null,
+    topModel: null,
+    residualShare: 0,
+  })
+})
+
+test("buildAnalytics gives zero and null insights when jobs exist without usage", () => {
+  const analytics = buildAnalytics([makeTask({})])
+  assert.equal(analytics.insights.cacheHitRate, 0)
+  assert.equal(analytics.insights.averageTokensPerJob, 0)
+  assert.equal(analytics.insights.averageCostPerJob, 0)
+  assert.equal(analytics.insights.busiestDate, null)
+  assert.equal(analytics.insights.topModel, null)
+  assert.equal(analytics.insights.residualShare, 0)
+})
+
+test("buildAnalytics computes cache hit rate, averages, busiest day and top model", () => {
+  const task = makeTask({
+    tokens: tokens(100, 20, { cacheRead: 300 }),
+    cost: 2,
+    createdAt: dayDate(1),
+    subtasks: [
+      makeSubtask({
+        tokens: tokens(100, 20, { cacheRead: 300 }),
+        cost: 2,
+        model: modelA,
+        finishedAt: dayDate(2),
+      }),
+    ],
+  })
+  const analytics = buildAnalytics([task])
+  assert.equal(analytics.totals.totalTokens, 120)
+  assert.equal(analytics.insights.cacheHitRate, 0.75)
+  assert.equal(analytics.insights.averageTokensPerJob, 120)
+  assert.equal(analytics.insights.averageCostPerJob, 2)
+  assert.equal(analytics.insights.busiestDate, "2026-01-02")
+  assert.equal(analytics.insights.topModel, "openai/gpt-5")
+  assert.equal(analytics.insights.residualShare, 0)
+})
+
+test("buildAnalytics computes residual share against total tokens", () => {
+  const task = makeTask({
+    tokens: tokens(100, 50),
+    cost: 3,
+    createdAt: dayDate(1),
+    finishedAt: dayDate(3),
+    subtasks: [
+      makeSubtask({
+        tokens: tokens(60, 40),
+        cost: 1,
+        model: modelA,
+        finishedAt: dayDate(2),
+      }),
+    ],
+  })
+  const analytics = buildAnalytics([task])
+  assert.equal(analytics.totals.totalTokens, 150)
+  assert.equal(analytics.insights.residualShare, 50 / 150)
+  assert.equal(analytics.insights.averageTokensPerJob, 150)
+  assert.equal(analytics.insights.averageCostPerJob, 3)
+  assert.equal(analytics.insights.busiestDate, "2026-01-02")
+  assert.equal(analytics.insights.topModel, "openai/gpt-5")
+})
+
+test("buildAnalytics attributes an all-residual job to the Unknown model with full residual share", () => {
+  const task = makeTask({ tokens: tokens(40, 10), cost: 1, createdAt: dayDate(1) })
+  const analytics = buildAnalytics([task])
+  assert.equal(analytics.events[0]?.residual, true)
+  assert.equal(analytics.insights.topModel, "Unknown")
+  assert.equal(analytics.insights.residualShare, 1)
+})
+
+test("buildAnalytics keeps the earliest day on a busiest day tie", () => {
+  const first = makeTask({
+    id: "t1",
+    tokens: tokens(100),
+    subtasks: [makeSubtask({ tokens: tokens(100), finishedAt: dayDate(1) })],
+  })
+  const second = makeTask({
+    id: "t2",
+    seq: 2,
+    createdAt: dayDate(2),
+    tokens: tokens(100),
+    subtasks: [makeSubtask({ tokens: tokens(100), finishedAt: dayDate(2) })],
+  })
+  const analytics = buildAnalytics([second, first])
+  assert.equal(analytics.insights.busiestDate, "2026-01-01")
+})

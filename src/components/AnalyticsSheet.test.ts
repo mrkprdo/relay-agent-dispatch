@@ -135,6 +135,15 @@ function pressedButton(html: string, label: string): string {
   return match[0]
 }
 
+function insightValue(html: string, label: string): string | null {
+  const match = html.match(
+    new RegExp(
+      `<span class="analytics__insight-label">${label}</span><span class="analytics__insight-value"[^>]*>([^<]*)</span>`,
+    ),
+  )
+  return match?.[1]?.trim() ?? null
+}
+
 test("empty tasks show the analytics empty state with Day pressed", () => {
   const html = renderBody({ tasks: [], view: "day" })
   assert.ok(html.includes("No analytics yet"), "empty title must render")
@@ -282,6 +291,70 @@ test("Model view with no usage shows the empty copy without a chart or table", (
   assert.ok(html.includes("No token usage yet."), "model empty copy must render")
   assert.equal(html.includes("<table"), false, "empty model view must not render a table")
   assert.equal(html.includes("<rect"), false, "empty model view must not render chart bars")
+})
+
+test("insight strip shows cache hit, averages, busiest day and top model", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "day" })
+  assert.ok(html.includes('aria-label="Usage insights"'), "insight strip must render")
+  assert.equal(insightValue(html, "Cache hit"), "0%")
+  assert.equal(insightValue(html, "Avg tokens per job"), "140")
+  assert.equal(insightValue(html, "Avg cost per job"), "$1.40")
+  assert.equal(insightValue(html, "Busiest day"), "2026-01-01")
+  assert.equal(insightValue(html, "Top model"), "gpt-5")
+  assert.ok(html.includes('title="openai/gpt-5"'), "top model must keep its full name")
+})
+
+test("empty state hides the insight strip and adds an icon and hint", () => {
+  const html = renderBody({ tasks: [], view: "day" })
+  assert.equal(html.includes("analytics__insights"), false, "empty state must not render insights")
+  assert.ok(html.includes("analytics__empty-icon"), "empty state must render its icon")
+  assert.ok(html.includes("analytics__empty-hint"), "empty state must render its hint")
+  assert.ok(html.includes("No analytics yet"), "empty title must stay")
+  assert.ok(html.includes("No jobs yet"), "empty copy must stay")
+})
+
+test("charts render gridlines and value labels", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "day" })
+  assert.ok(html.includes("analytics-chart__grid"), "charts must render gridlines")
+  assert.ok(html.includes("analytics-chart__value"), "charts must render value labels")
+  assert.ok(html.includes(">200</text>"), "value labels must show token totals")
+  assert.equal(html.includes("NaN"), false, "value labels must not render NaN")
+})
+
+test("insights fall back to dashes when jobs have no usage", () => {
+  const html = renderBody({ tasks: [makeTask({})], view: "day" })
+  assert.equal(insightValue(html, "Busiest day"), "—")
+  assert.equal(insightValue(html, "Top model"), "—")
+  assert.equal(insightValue(html, "Cache hit"), "0%")
+})
+
+test("zero-usage charts still render gridlines and zero value labels without NaN", () => {
+  const html = renderBody({ tasks: [makeTask({})], view: "day" })
+  assert.ok(html.includes("analytics-chart__grid"), "zero-usage charts must render gridlines")
+  assert.ok(html.includes(">0</text>"), "zero values must render a zero label")
+  assert.equal(html.includes("NaN"), false, "zero value labels must not render NaN")
+})
+
+test("job and model tables mark numeric columns", () => {
+  const jobHtml = renderBody({ tasks: sampleTasks(), view: "job" })
+  for (const heading of ["Tokens", "Cost", "Events"]) {
+    assert.ok(
+      jobHtml.includes(`<th scope="col" class="analytics__numeric">${heading}</th>`),
+      `job table ${heading} header must be numeric`,
+    )
+  }
+  assert.ok(jobHtml.includes('<th scope="col">Job</th>'), "job column must stay left aligned")
+  assert.ok(
+    jobHtml.includes('<td class="analytics__numeric" title="200">200</td>'),
+    "job token cells must be numeric",
+  )
+  const modelHtml = renderBody({ tasks: sampleTasks(), view: "model" })
+  for (const heading of ["Tokens", "Cost", "Jobs", "Events"]) {
+    assert.ok(
+      modelHtml.includes(`<th scope="col" class="analytics__numeric">${heading}</th>`),
+      `model table ${heading} header must be numeric`,
+    )
+  }
 })
 
 test("closed AnalyticsSheet renders no markup", () => {

@@ -1277,3 +1277,77 @@ test("analytics chart svg keeps natural width centered with no stretch rules", (
     "860px block must not give a chart svg stretch rule",
   )
 })
+
+test("new analytics insight, chart annotation and empty scene classes have base rules", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  for (const selector of [
+    ".analytics__insights",
+    ".analytics__insight",
+    ".analytics__insight-label",
+    ".analytics__insight-value",
+    ".analytics__numeric",
+    ".analytics__empty-icon",
+    ".analytics__empty-axis",
+    ".analytics__empty-spark",
+    ".analytics__empty-dot",
+    ".analytics__empty-hint",
+    ".analytics-chart__grid",
+    ".analytics-chart__value",
+  ]) {
+    assert.ok(ruleBodies([base], selector).length > 0, `${selector} must have a base rule`)
+  }
+})
+
+test("860px analytics collapses insights to two columns while charts and tables keep scrolling", () => {
+  const mobile = mediaBlocks(860)
+  const insights = ruleBodies(mobile, ".analytics__insights")
+  assert.ok(
+    insights.some((body) => hasDecl(body, "grid-template-columns", "repeat(2, minmax(0, 1fr))")),
+    "insight strip must collapse to two columns at 860px",
+  )
+  const chartScroll = ruleBodies(mobile, ".analytics-chart__scroll")
+  assert.ok(
+    chartScroll.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "charts must keep horizontal scrolling at 860px",
+  )
+  const tableWrap = ruleBodies(mobile, ".analytics__table-wrap")
+  assert.ok(
+    tableWrap.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "tables must keep horizontal scrolling at 860px",
+  )
+  const table = ruleBodies(mobile, ".analytics__table")
+  assert.ok(
+    table.some((body) => hasDecl(body, "min-width", "520px")),
+    "tables must keep their scrollable minimum width at 860px",
+  )
+})
+
+test("analytics numeric columns use tabular right-aligned figures and chart annotations stay tonal", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const numericCells = ruleBodies([base], ".analytics__table .analytics__numeric")
+  assert.ok(
+    numericCells.some((body) => hasDecl(body, "text-align", "right")),
+    "numeric table columns must align right",
+  )
+  assert.ok(
+    numericCells.some((body) => hasDecl(body, "white-space", "nowrap")),
+    "numeric table columns must not wrap their figures",
+  )
+  const numeric = ruleBodies([base], ".analytics__numeric")
+  assert.ok(
+    numeric.some((body) => hasDecl(body, "font-variant-numeric", "tabular-nums")),
+    "numeric columns must use tabular figures",
+  )
+  const grid = ruleBodies([base], ".analytics-chart__grid")
+  assert.ok(
+    grid.some((body) => body.includes("var(--md-sys-color-outline-variant)")),
+    "chart gridlines must use the outline variant token",
+  )
+  const values = ruleBodies([base], ".analytics-chart__value")
+  assert.ok(
+    values.some((body) => hasDecl(body, "font-variant-numeric", "tabular-nums")),
+    "chart value labels must use tabular figures",
+  )
+})
