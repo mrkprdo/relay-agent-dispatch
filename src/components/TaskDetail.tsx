@@ -262,7 +262,7 @@ export function TaskDetail({
               ) : null}
               {tokenUsageTotal(task.tokens) > 0 ? (
                 <span className="meta-chip" title={tokenBreakdown(task.tokens)}>
-                  {formatTokens(task.tokens)} tokens
+                  {formatTokens(task.tokens)} tok
                 </span>
               ) : null}
               {effortOverride ? (
@@ -327,10 +327,10 @@ export function TaskDetail({
                 <Icon name="scan" size={18} />
                 <span className="context-strip__text">
                   {cached
-                    ? `Repository context cached ${formatRelative(cached.scannedAt, now)}`
+                    ? `Context cached ${formatRelative(cached.scannedAt, now)}`
                     : state.project?.scanning
-                      ? "Scanning repository context…"
-                      : "Repository context not scanned yet"}
+                      ? "Scanning…"
+                      : "Context not scanned"}
                 </span>
                 {state.project?.error ? (
                   <span className="context-strip__error">{state.project.error}</span>
@@ -615,7 +615,6 @@ export function TaskDetail({
             <section className="card">
               <header className="card__head">
                 <h2 className="card__title">Brief</h2>
-                <span className="card__meta">{plural(task.brief.length, "character")}</span>
               </header>
               {task.brief.trim() ? (
                 <MarkdownText text={task.brief} className="brief" />

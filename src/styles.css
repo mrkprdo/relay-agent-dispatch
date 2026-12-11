@@ -6671,6 +6671,51 @@ button.runner__now:hover {
   }
 }
 
+/* Density pass: compact spacing/type, shorter chrome. */
+.topbar { height: 52px; padding: 0 12px; gap: 8px; }
+.brand__text { flex-direction: row; align-items: baseline; gap: 6px; }
+.brand__sub, .queue__subtitle { display: none; }
+.queue { border-radius: 18px; }
+.queue__head { padding: 12px 14px 8px; }
+.queue__title { font-size: 1.125rem; line-height: 1.4rem; }
+.queue__runner { margin: 0 14px 8px; padding: 4px; border-radius: 14px; }
+.runner__now { min-height: 36px; padding: 2px 4px; }
+.segmented__item { min-height: 32px; padding: 5px 10px; }
+.queue__list { padding: 8px; gap: 6px; }
+.job-card { padding: 8px 10px; gap: 8px; border-radius: 14px; }
+.job-card__avatar { width: 32px; height: 32px; flex-basis: 32px; border-radius: 10px; }
+.detail__scroll { gap: 10px; padding: 12px 16px 80px; }
+.job-header { gap: 12px; }
+.job-header__title { margin-top: 2px; font-size: clamp(1.25rem, 1.1rem + 0.6vw, 1.5rem); line-height: 1.2; }
+.job-header__chips { gap: 5px; margin-top: 8px; }
+.status-chip, .meta-chip, .signal-chip { height: 26px; padding: 0 8px; gap: 4px; font-size: 0.6875rem; }
+.context-strip { padding: 2px 4px 2px 8px; gap: 6px; font-size: 0.6875rem; }
+.card { padding: 12px 14px; border-radius: 18px; }
+.card__head { margin-bottom: 8px; gap: 8px; }
+.card__title { font-size: 1rem; line-height: 1.3rem; }
+.card__empty, .body-copy, .brief { font-size: 0.8125rem; line-height: 1.45; }
+.job-grid { gap: 10px; }
+.stage { padding: 8px 10px; gap: 8px; grid-template-columns: auto 32px minmax(0, 1fr) auto; }
+.stage__icon { width: 32px; height: 32px; }
+.stage__label { font-size: 0.8125rem; }
+.stage__detail { font-size: 0.6875rem; }
+.track-card .card__head { margin-bottom: 2px; }
+.subtask { padding: 10px 12px; border-radius: 14px; }
+.subtask-list { gap: 8px; }
+.button { height: 34px; padding: 0 14px; gap: 6px; font-size: 0.8125rem; }
+.button--small { height: 28px; padding: 0 10px; font-size: 0.75rem; }
+.icon-button { width: 40px; height: 40px; }
+.fab, .new-job-fab { padding: 0 16px; min-height: 44px; }
+.log-list { gap: 2px; }
+.log { padding: 3px 0; }
+.usage-row { padding: 5px 0; }
+.banner { padding: 10px 12px; }
+.sheet__head { padding: 14px 18px 8px; }
+.sheet__body { padding: 10px 18px 14px; }
+.sheet__foot { padding: 8px 18px 12px; }
+.plan-context { padding: 8px 10px; margin-bottom: 8px; }
+.plan-context__text { font-size: 0.8125rem; line-height: 1.45; }
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
