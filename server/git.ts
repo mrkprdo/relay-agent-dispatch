@@ -567,6 +567,18 @@ export async function commitWorktree(
   return true
 }
 
+export async function commitInstructionFile(
+  repoRoot: string,
+  fileName: string,
+  message: string,
+): Promise<boolean> {
+  await git(repoRoot, ["add", "--", fileName])
+  const staged = await git(repoRoot, ["diff", "--cached", "--name-only"])
+  if (!staged.stdout.trim()) return false
+  await git(repoRoot, ["commit", "-m", message])
+  return true
+}
+
 export interface MergeResult {
   merged: boolean
   conflictFiles: string[]

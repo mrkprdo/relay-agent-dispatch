@@ -89,6 +89,7 @@ export default function App() {
     manualShowOnStartup(browserManualStorage()),
   )
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null)
+  const [relayPromptFile, setRelayPromptFile] = useState<string | null>(null)
   const [transcript, setTranscript] = useState<{ sessionID: string; title: string } | null>(null)
   const [followUpOpen, setFollowUpOpen] = useState(false)
   const [followUpSessionID, setFollowUpSessionID] = useState<string | null>(null)
@@ -370,6 +371,37 @@ export default function App() {
       setSelectedID(null)
       setProjectsOpen(false)
     }
+  }
+
+  const relayCheckedPath = useRef<string | null>(null)
+  const projectPath = state?.settings.projectPath ?? ""
+  useEffect(() => {
+    if (!projectPath || relayCheckedPath.current === projectPath) return
+    relayCheckedPath.current = projectPath
+    let cancelled = false
+    void (async () => {
+      try {
+        const status = await api.relayInstructionStatus()
+        if (!cancelled && !status.present) setRelayPromptFile(status.file)
+      } catch {
+        relayCheckedPath.current = null
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [projectPath])
+
+  async function acceptRelayInstructions() {
+    setRelayPromptFile(null)
+    const result = await run(() => api.acceptRelayInstructions())
+    if (!result) return
+    notify(
+      result.committed ? "success" : "error",
+      result.committed
+        ? `Relay instructions committed to ${result.file}`
+        : `Relay instructions added to ${result.file} but not committed${result.commitError ? `: ${result.commitError}` : ""}`,
+    )
   }
 
   async function removeProject(path: string) {
@@ -685,6 +717,16 @@ export default function App() {
         tone="danger"
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => void confirmDelete()}
+      />
+
+      <ConfirmDialog
+        open={relayPromptFile !== null}
+        title="Add Relay harness instructions?"
+        message={`This project has no Relay Agent Dispatch instructions in ${relayPromptFile ?? "AGENTS.md"}. Accept to append the auto-generated Relay block and commit it. Decline and Relay will attach the same instructions to every session prompt instead, which uses more tokens on each run. You will be asked again the next time you open this project.`}
+        confirmLabel="Append & commit"
+        cancelLabel="Not now"
+        onClose={() => setRelayPromptFile(null)}
+        onConfirm={() => void acceptRelayInstructions()}
       />
 
       <FollowUpSheet

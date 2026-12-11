@@ -56,6 +56,13 @@ export const api = {
     }),
   resetSettings: () =>
     request<AppState>("/api/settings/reset", { method: "POST" }),
+  relayInstructionStatus: () =>
+    request<{ present: boolean; file: string }>("/api/project/relay-instructions"),
+  acceptRelayInstructions: () =>
+    request<{ file: string; created: boolean; committed: boolean; commitError: string | null }>(
+      "/api/project/relay-instructions",
+      { method: "POST", body: "{}" },
+    ),
   cleanupAttachments: () =>
     request<AttachmentCleanupResult>("/api/attachments/cleanup", { method: "POST" }),
   gitStatus: () => request<GitStatus>("/api/git/status"),

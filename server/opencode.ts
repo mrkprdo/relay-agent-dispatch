@@ -23,6 +23,7 @@ import type {
   TranscriptMessage,
 } from "../shared/types"
 import { zeroSessionUsage } from "../shared/usage"
+import { sessionRelayInstructions } from "./relay-instructions"
 
 const POLL_MS = 1500
 const SESSION_TIMEOUT_MS = 24 * 60 * 60 * 1000
@@ -272,6 +273,8 @@ export class Runtime {
   private discovered:
     | { at: number; value: Awaited<ReturnType<typeof Service.discover>> }
     | undefined
+  private sessionDirectories = new Map<string, string>()
+  private injectedSessions = new Set<string>()
 
   constructor(private readonly settings: () => Settings) {}
 
@@ -559,6 +562,7 @@ export class Runtime {
         ),
       )
     }
+    this.sessionDirectories.set(created.id, options.directory)
     return created
   }
 
@@ -576,9 +580,16 @@ export class Runtime {
     )
     let lastLive = zeroSessionUsage()
     const issuedAt = Date.now()
+    let promptText = options.text
+    const directory = this.sessionDirectories.get(options.sessionID)
+    if (directory && !this.injectedSessions.has(options.sessionID)) {
+      const fallback = sessionRelayInstructions(directory)
+      if (fallback) promptText = `${options.text}\n\n${fallback}`
+      this.injectedSessions.add(options.sessionID)
+    }
     await client.session.prompt({
       sessionID: options.sessionID,
-      text: options.text,
+      text: promptText,
       ...(options.files && options.files.length > 0 ? { files: options.files } : {}),
     })
 

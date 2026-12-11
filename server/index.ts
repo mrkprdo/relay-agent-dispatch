@@ -25,8 +25,10 @@ import {
   pushCurrentBranch,
   taskDiffSummary,
   taskFileDiff,
+  commitInstructionFile,
 } from "./git"
 import { formatError, Runtime } from "./opencode"
+import { ensureRelayInstructions, relayInstructionsStatus } from "./relay-instructions"
 import { listTerminalCompletions, listTerminalShells, TerminalSessions } from "./terminal"
 import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
 import { TelegramBot } from "./telegram"
@@ -960,6 +962,32 @@ app.post("/api/runner/pause", (_req, res) => {
   if (!engine) fail("Set a project directory first")
   engine.pauseQueue()
   res.json(store.toPublic())
+})
+
+app.get("/api/project/relay-instructions", (_req, res) => {
+  const target = store.settings.projectPath
+  if (!target) fail("Choose a project first")
+  if (!existsSync(target)) fail(`Current project folder not found: ${target}`, 404)
+  const status = relayInstructionsStatus(target)
+  res.json({ present: status.present, file: status.path.split(/[\\/]/).pop() ?? "AGENTS.md" })
+})
+
+app.post("/api/project/relay-instructions", async (_req, res) => {
+  const target = store.settings.projectPath
+  if (!target) fail("Choose a project first")
+  if (!existsSync(target)) fail(`Current project folder not found: ${target}`, 404)
+  const ensured = ensureRelayInstructions(target)
+  const file = ensured.path.split(/[\\/]/).pop() ?? "AGENTS.md"
+  let committed = false
+  let commitError: string | null = null
+  if (ensured.changed) {
+    try {
+      committed = await commitInstructionFile(target, file, "Add Relay Agent Dispatch instructions")
+    } catch (error) {
+      commitError = formatError(error)
+    }
+  }
+  res.json({ file, created: ensured.created, committed, commitError })
 })
 
 app.post("/api/project/rescan", async (_req, res) => {
