@@ -583,6 +583,7 @@ export class Runtime {
     })
 
     let consecutiveErrors = 0
+    let pollCount = 0
     for (;;) {
       if (options.signal?.aborted) {
         await this.interrupt(options.sessionID)
@@ -594,6 +595,7 @@ export class Runtime {
       }
 
       await sleep(POLL_MS)
+      pollCount += 1
 
       try {
         const permissions = await client.permission.list({ sessionID: options.sessionID })
@@ -621,7 +623,7 @@ export class Runtime {
         options.onInquiries?.(forms)
       } catch {}
 
-      if (options.onUsage) {
+      if (options.onUsage && (pollCount === 1 || pollCount % 4 === 0)) {
         const current = await client.session
           .get({ sessionID: options.sessionID })
           .catch(() => null)

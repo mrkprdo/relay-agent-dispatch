@@ -15,10 +15,10 @@ import { CHAT_ACTION_END, CHAT_ACTION_START } from "./telegram-format"
 
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
-export const PROJECT_BRIEF_MAX_CHARS = 1200
-export const PLAN_CONTEXT_MAX_CHARS = 600
+export const PROJECT_BRIEF_MAX_CHARS = 3000
+export const PLAN_CONTEXT_MAX_CHARS = 2400
 export const SUBTASK_TITLE_MAX_CHARS = 100
-export const SUBTASK_INSTRUCTIONS_MAX_CHARS = 800
+export const SUBTASK_INSTRUCTIONS_MAX_CHARS = 1600
 export const SUBTASK_ACCEPTANCE_MAX_CHARS = 200
 export const PLAN_VERIFY_MAX_CHARS = 240
 export const VERIFY_SUMMARY_MAX_CHARS = 600
@@ -212,15 +212,26 @@ export function planPrompt(
     "",
     ...attachmentLines(task.attachments),
     "Turn this job into a plan for fresh coding subagents.",
-    "Read and search the repository. Do not edit files. Do not complete the job.",
+    "Use the cached project brief above first. Read or search the repository only with targeted checks to confirm exact file paths, entry points, and acceptance commands the brief does not name. Do not broadly re-explore the repository. Do not edit files. Do not complete the job.",
     "",
     "Rules:",
-    `- Return 1 to ${maxSubtasks} subtasks. Prefer fewer, larger subtasks.`,
-    "- Each subtask runs in a fresh session in this worktree.",
-    "- Run subtasks without a dependency in parallel. Use dependsOn only for real order.",
+    `- Return 1 to ${maxSubtasks} subtasks. First judge the size of the job.`,
+    "- Write the size judgement as the first sentence of context: the areas and files the job touches, and split or no split with the reason.",
+    "- Keep one subtask when the job is small or sequential: one area of the code, about 1 to 3 files, or steps that build on each other in one place. One session investigates, implements, and tests in sequence, with no cold-start cost.",
+    "- Split a large job across subagents. Split when the job touches several independent areas or modules, changes about 4 or more files in disjoint areas, or is too large for one session to finish reliably.",
+    "- A split earns its cost only when each part is substantial. Do not split a small job: each extra fresh session repeats exploration and costs minutes.",
+    "- Design a split for parallel work first: independent subtasks, disjoint files, no dependsOn. Prefer one parallel wave of 2 to 4 subtasks.",
+    "- Never plan an investigation-only subtask. The implementing subtask investigates what it needs.",
+    "- Each subtask runs in a fresh session in this worktree. A fresh session repeats exploration, so every extra subtask costs minutes.",
+    "- Set dependsOn only when a subtask needs a file or artifact an earlier subtask produces. Keep dependency chains at most 2 levels deep. Never chain subtasks merely because one step follows another; one session can do sequential steps itself.",
+    "- If split parts must connect, plan one small final integration subtask. Make it depend on the parallel parts. Give it only the wiring work and the exact files.",
+    "- Balance a split: subtasks of similar size. Fold a tiny leftover task into a sibling subtask. Do not create a fragment subtask.",
+    "- Make each split subtask self-contained: exact files, APIs, and acceptance check for its area, so a fresh session starts with no other subtask's findings. Put shared facts in context.",
     "- Keep parallel subtasks on disjoint files. Do not edit the same files in parallel.",
     "- Give each subtask clear instructions, owned files, and an objective acceptance check.",
-    "- Add investigation, implementation, tests, and cleanup only when needed.",
+    "- Give every subtask that edits code a non-empty files list with exact relative paths. An empty files list forces serialization.",
+    "- Put every fact a fresh session would otherwise spend minutes re-deriving into context: exact files, APIs, commands, and gotchas.",
+    "- Add implementation, tests, and cleanup only when needed.",
     "- Implementation subtasks must add or update tests for changed behavior if the repository has tests. Do not defer tests.",
     "- Relay adds preverify after your subtasks; do not plan a QA or review subtask.",
     "- Use ids s1, s2, ... in dependsOn.",
@@ -231,7 +242,7 @@ export function planPrompt(
     PLAN_START,
     JSON.stringify({
       task: "restated goal",
-      context: `repo context every subagent needs (${PLAN_CONTEXT_MAX_CHARS} chars max)`,
+      context: `first sentence: size judgement (areas, files, split or no split, reason). then repo context every subagent needs (${PLAN_CONTEXT_MAX_CHARS} chars max)`,
       subtasks: [
         {
           id: "s1",
@@ -318,7 +329,7 @@ export function subtaskPrompt(
     "- Touch only files for this subtask. Do not reset other changes. Do not clean other changes. Do not revert other changes.",
     "- Do not create worktrees, switch branches, run destructive commands, rewrite git history, or push.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before you finish.",
+    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     "",
     ...reportLines(),
   ].join("\n")
@@ -354,7 +365,7 @@ export function retrySubtaskPrompt(
     "",
     "Do not create worktrees, switch branches, rewrite git history, or push.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before you finish.",
+    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     "",
     ...reportLines(),
   ].join("\n")
@@ -464,7 +475,7 @@ export function followUpPrompt(
     "Relay merges the branch into the base branch when the follow-up succeeds.",
     "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before you finish.",
+    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     ...(subtask.id === PREVERIFY_SUBTASK_ID
       ? [
           "",
@@ -527,7 +538,7 @@ export function promotedFollowUpPrompt(
     "Relay merges the branch into the base branch when the follow-up succeeds.",
     "Pushing is a manual action in the app.",
     questionRule(allowQuestions),
-    "- Run the most relevant checks before you finish.",
+    "- Run only the checks relevant to the files you changed. Do not run the full suite unless you changed shared or core code; Relay runs the full checks after all subtasks.",
     "",
     ...reportLines("When finished, reply with the same short report shape:"),
   ].join("\n")
@@ -677,7 +688,8 @@ export function verifyPrompt(
     "Subagent reports:",
     results,
     "",
-    "Inspect the working tree. Run the relevant checks.",
+    "Inspect the working tree and compare the real diff against the brief, the plan, and each acceptance criterion. Do not trust subagent reports alone.",
+    "The pre-verification report above (when attached) already ran the checks on this same working tree and passed. Do not re-run a passed check unless your diff inspection finds a gap those checks cannot catch, or you fix something yourself. Then run the check that proves your fix.",
     "Fix only small in-scope gaps that you find.",
     "Do not undo complete work. Do not start unrelated refactors.",
     "Take enough steps to be confident.",
