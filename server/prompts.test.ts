@@ -8,6 +8,7 @@ import {
   ISSUE_MAX_CHARS,
   mentionLines,
   mentionTokens,
+  parseGeneratedTitle,
   parsePlan,
   parsePreverify,
   parseReconBrief,
@@ -31,6 +32,7 @@ import {
   SUBTASK_TITLE_MAX_CHARS,
   subtaskPrompt,
   telegramChatPrompt,
+  titlePrompt,
   UPSTREAM_RESULT_MAX_CHARS,
   VERIFY_SUMMARY_MAX_CHARS,
   verifyPrompt,
@@ -1309,4 +1311,42 @@ test("plan, subtask, and quick prompts show mention lines after job text", () =>
     assert.doesNotMatch(prompt, /Named controls:/)
     assert.doesNotMatch(prompt, /Load and follow/)
   }
+})
+
+test("parseGeneratedTitle uses the first non-empty model line", () => {
+  assert.equal(
+    parseGeneratedTitle("\n\n  Fix the login redirect  \nSecond line", "Brief first line"),
+    "Fix the login redirect",
+  )
+})
+
+test("parseGeneratedTitle falls back to the first non-empty brief line for empty model text", () => {
+  assert.equal(parseGeneratedTitle("", "\n\nBrief first line\nSecond line"), "Brief first line")
+  assert.equal(parseGeneratedTitle("  \n\t\n", "\n  Brief first line  \nSecond line"), "Brief first line")
+})
+
+test("parseGeneratedTitle removes surrounding quotes and backticks", () => {
+  assert.equal(parseGeneratedTitle('"Fix the login"', "Brief"), "Fix the login")
+  assert.equal(parseGeneratedTitle("'Fix the login'", "Brief"), "Fix the login")
+  assert.equal(parseGeneratedTitle("`Fix the login`", "Brief"), "Fix the login")
+  assert.equal(parseGeneratedTitle("```Fix the login```", "Brief"), "Fix the login")
+})
+
+test("parseGeneratedTitle limits the result to 120 characters", () => {
+  const parsed = parseGeneratedTitle("x".repeat(200), "Brief")
+  assert.equal(parsed.length, 120)
+  assert.equal(parsed, "x".repeat(120))
+  const fallback = parseGeneratedTitle("", "y".repeat(200))
+  assert.equal(fallback.length, 120)
+  assert.equal(fallback, "y".repeat(120))
+})
+
+test("titlePrompt asks for one line within 120 characters and caps prompt text at 4000 characters", () => {
+  const prompt = titlePrompt("Fix the login redirect\nAdd a test.")
+  assert.match(prompt, /one title line/)
+  assert.match(prompt, /120 characters/)
+  assert.match(prompt, /4000 characters/)
+  assert.match(prompt, /Fix the login redirect/)
+  const longPrompt = titlePrompt("z".repeat(5000))
+  assert.ok(!longPrompt.includes("z".repeat(4001)))
 })

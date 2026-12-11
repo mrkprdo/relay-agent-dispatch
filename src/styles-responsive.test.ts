@@ -1092,13 +1092,13 @@ test("new job form is xl wide with effort fields in the left column on desktop",
   assert.ok(mainIndex !== -1, "main area must exist in the new job form")
   assert.ok(effortsIndex !== -1, "efforts area must exist in the new job form")
   assert.ok(mainIndex < effortsIndex, "main area must precede the efforts area in DOM order")
-  const promptIndex = source.indexOf(">Prompt<")
+  const titleIndex = source.indexOf(">Title (optional)<")
   const harnessIndex = source.indexOf("Harness effort")
-  assert.ok(promptIndex !== -1, "Prompt field must exist in the new job form")
+  assert.ok(titleIndex !== -1, "Title field must exist in the new job form")
   assert.ok(harnessIndex !== -1, "Harness effort field must exist in the new job form")
-  assert.ok(promptIndex < harnessIndex, "Prompt field must precede the effort fields in DOM order")
+  assert.ok(titleIndex < harnessIndex, "Title field must precede the effort fields in DOM order")
   const mainSlice = source.slice(mainIndex, effortsIndex)
-  for (const label of ["Brief (optional)", "AttachmentInput", "Quick shot"]) {
+  for (const label of ["Title (optional)", "Prompt", "AttachmentInput", "Quick shot"]) {
     assert.ok(mainSlice.includes(label), `main area must contain ${label}`)
   }
   const effortsSlice = source.slice(effortsIndex, source.indexOf("</form>", effortsIndex))

@@ -221,7 +221,10 @@ test("job diff endpoints return 409 for a queued job without a worktree and 400 
   const createResponse = await fetch(`${baseUrl}/api/tasks`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ title: "Diff endpoint queued job" }),
+    body: JSON.stringify({
+      title: "Diff endpoint queued job",
+      brief: "Diff endpoint queued job brief",
+    }),
   })
   assert.equal(createResponse.status, 201)
   const created = (await createResponse.json()) as Record<string, unknown>
@@ -248,4 +251,61 @@ test("job diff endpoints return 409 for a queued job without a worktree and 400 
   const fileBody = (await fileResponse.json()) as Record<string, unknown>
   assert.equal(typeof fileBody.error, "string")
   assert.match(fileBody.error as string, /diff unavailable|worktree/i)
+})
+
+test("POST /api/tasks returns 400 for an empty brief value", async () => {
+  const response = await fetch(`${baseUrl}/api/tasks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title: "Empty brief job", brief: "   " }),
+  })
+  assert.equal(response.status, 400)
+  const body = (await response.json()) as Record<string, unknown>
+  assert.equal(typeof body.error, "string")
+  assert.match(body.error as string, /prompt|brief/i)
+})
+
+test("POST /api/tasks generates a title from the prompt text for a blank title value", async () => {
+  const settingsResponse = await fetch(`${baseUrl}/api/settings`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ serverUrl: "http://127.0.0.1:1" }),
+  })
+  assert.equal(settingsResponse.status, 200)
+  await settingsResponse.body?.cancel().catch(() => undefined)
+
+  const response = await fetch(`${baseUrl}/api/tasks`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      title: "   ",
+      brief: "Fix the login redirect\nAdd a regression test.",
+    }),
+  })
+  assert.equal(response.status, 201)
+  const created = (await response.json()) as Record<string, unknown>
+  assert.equal(typeof created.taskID, "string")
+  const state = created.state as { tasks?: Array<Record<string, unknown>> }
+  const task = state.tasks?.find((item) => item.id === created.taskID)
+  assert.ok(task, "created job must be present in the returned state")
+  assert.equal(task.title, "Fix the login redirect")
+  assert.equal(task.brief, "Fix the login redirect\nAdd a regression test.")
+  assert.equal(task.status, "queued")
+
+  const patchResponse = await fetch(`${baseUrl}/api/tasks/${created.taskID as string}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      title: "",
+      brief: "Rename the settings page\nAdd a screenshot.",
+    }),
+  })
+  assert.equal(patchResponse.status, 200)
+  const patched = (await patchResponse.json()) as {
+    tasks?: Array<Record<string, unknown>>
+  }
+  const updated = patched.tasks?.find((item) => item.id === created.taskID)
+  assert.ok(updated, "edited job must be present in the returned state")
+  assert.equal(updated.title, "Rename the settings page")
+  assert.equal(updated.brief, "Rename the settings page\nAdd a screenshot.")
 })

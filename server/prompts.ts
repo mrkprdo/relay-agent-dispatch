@@ -25,6 +25,8 @@ export const VERIFY_SUMMARY_MAX_CHARS = 600
 export const ISSUE_MAX_CHARS = 240
 export const UPSTREAM_RESULT_MAX_CHARS = 1600
 export const RESULT_MAX_CHARS = 6000
+export const TASK_TITLE_MAX_CHARS = 120
+export const TITLE_PROMPT_BRIEF_MAX_CHARS = 4000
 const REPORT_MAX_CHARS = 500
 
 export const STE100_STYLE_BLOCK = [
@@ -39,6 +41,48 @@ export const STE100_STYLE_BLOCK = [
 
 export function jobText(task: Pick<Task, "title" | "brief">): string {
   return task.brief.trim() ? task.brief : task.title
+}
+
+export function titlePrompt(brief: string): string {
+  return [
+    "Give one short title for the job prompt text below.",
+    "Give one title line only. Give no quotes. Give no markdown.",
+    `Limit the title to ${TASK_TITLE_MAX_CHARS} characters or less.`,
+    `Use at most ${TITLE_PROMPT_BRIEF_MAX_CHARS} characters of the prompt text below.`,
+    "",
+    "Prompt text:",
+    summarize(brief, TITLE_PROMPT_BRIEF_MAX_CHARS),
+  ].join("\n")
+}
+
+function cleanGeneratedTitle(value: string): string {
+  let clean = value.trim()
+  for (;;) {
+    clean = clean.trim()
+    if (clean.length < 2) break
+    const first = clean[0]
+    const last = clean[clean.length - 1]
+    const quoted =
+      (first === '"' && last === '"') ||
+      (first === "'" && last === "'") ||
+      (first === "`" && last === "`")
+    if (!quoted) break
+    clean = clean.slice(1, -1)
+  }
+  return clean.trim().slice(0, TASK_TITLE_MAX_CHARS)
+}
+
+function firstNonEmptyLine(text: string): string {
+  for (const line of text.split(/\r?\n/)) {
+    if (line.trim()) return line
+  }
+  return ""
+}
+
+export function parseGeneratedTitle(raw: string, brief: string): string {
+  const fromModel = cleanGeneratedTitle(firstNonEmptyLine(raw))
+  if (fromModel) return fromModel
+  return cleanGeneratedTitle(firstNonEmptyLine(brief))
 }
 
 function agentPromptLines(agent: SubtaskAgentInfo | undefined): string[] {

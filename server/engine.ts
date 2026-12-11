@@ -87,6 +87,7 @@ import {
   fallbackPlan,
   followUpPrompt,
   jobText,
+  parseGeneratedTitle,
   parsePlan,
   parsePreverify,
   parseReconBrief,
@@ -106,6 +107,7 @@ import {
   summarize,
   subtaskPrompt,
   telegramChatPrompt,
+  titlePrompt,
   verifyPrompt,
   withPreverifySubtask,
   type PreverifyResult,
@@ -406,6 +408,43 @@ export class Engine {
     )
     this.startTaskRun(task)
     return task
+  }
+
+  async generateTitle(brief: string): Promise<string> {
+    const fallback = (): string => parseGeneratedTitle("", brief)
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timedOut = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort()
+        reject(new Error("Title generation timed out"))
+      }, 30000)
+    })
+    const attempt = async (): Promise<string> => {
+      const session = await this.runtime.createSession({
+        title: "Job title",
+        directory: this.path,
+        model: this.store.settings.subagentModel,
+        agent: "",
+        readOnly: true,
+        autoApprove: false,
+        allowQuestions: false,
+      })
+      const run = await this.runtime.runPrompt({
+        sessionID: session.id,
+        text: titlePrompt(brief),
+        signal: controller.signal,
+      })
+      if (run.outcome !== "succeeded") return fallback()
+      return parseGeneratedTitle(run.lastText || run.text, brief)
+    }
+    try {
+      return await Promise.race([attempt(), timedOut])
+    } catch {
+      return fallback()
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }
 
   async retryTask(

@@ -137,7 +137,7 @@ export function NewTaskSheet({
   async function submit(startNow: boolean, event?: FormEvent) {
     event?.preventDefault()
     if (submitting) return
-    if (!title.trim()) {
+    if (!brief.trim()) {
       setError("Give the job a prompt.")
       return
     }
@@ -282,28 +282,28 @@ export function NewTaskSheet({
         <div className="new-task-form">
           <div className="new-task-form__main">
             <label className="field">
-              <span className="field__label">Prompt</span>
+              <span className="field__label">Title (optional)</span>
               <MentionField
                 mode="input"
-                ariaLabel="Prompt"
+                ariaLabel="Title"
                 className="input"
                 value={title}
                 onChange={setTitle}
                 controls={controls}
                 onKeyDown={handleNewJobEnterKeyDown}
                 placeholder="Fix the auth redirect loop"
-                autoFocus
                 maxLength={120}
               />
             </label>
             <label className="field">
               <span className="field__label">
-                Brief (optional)
+                Prompt
                 <DocsButton docs="new-job" className="mini-button" />
               </span>
               <MentionField
                 mode="textarea"
-                ariaLabel="Brief"
+                ariaLabel="Prompt"
+                autoFocus
                 className="textarea"
                 value={brief}
                 onChange={setBrief}
