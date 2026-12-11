@@ -291,6 +291,15 @@ function summarizeProject(
       (item) => item.taskID !== null && taskIDs.has(item.taskID),
     ).length,
     pendingInquiries: pendingInquiries.filter((item) => taskIDs.has(item.taskID)).length,
+    lastStatus: (() => {
+      if (record.tasks.some((task) => ["planning", "running", "reviewing"].includes(task.status))) {
+        return "running" as const
+      }
+      const finished = record.tasks
+        .filter((task) => task.status === "done" || task.status === "failed")
+        .sort((a, b) => (b.finishedAt ?? b.createdAt) - (a.finishedAt ?? a.createdAt))[0]
+      return finished ? (finished.status as "done" | "failed") : ("none" as const)
+    })(),
     paused: record.runner.paused,
     scannedAt: record.project?.brief ? record.project.scannedAt : null,
     lastActiveAt: record.lastActiveAt,

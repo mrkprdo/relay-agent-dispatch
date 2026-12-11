@@ -373,12 +373,11 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 .project-tabs {
   flex: 0 0 auto;
   display: flex;
-  align-items: flex-end;
-  gap: 4px;
+  align-items: center;
+  gap: 8px;
   overflow-x: auto;
-  padding: 8px 16px 0;
-  border-bottom: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container);
+  padding: 8px 16px;
+  background: var(--md-sys-color-surface);
   scrollbar-width: none;
 }
 
@@ -387,16 +386,14 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 }
 
 .project-tab {
-  position: relative;
   display: flex;
-  flex: 0 0 auto;
+  flex: 0 0 208px;
+  width: 208px;
   align-items: center;
-  gap: 7px;
-  min-width: 120px;
-  max-width: 220px;
-  height: 36px;
+  gap: 8px;
+  height: 40px;
   padding: 0 12px;
-  border-radius: 12px 12px 0 0;
+  border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-surface-container-high);
   color: var(--md-sys-color-on-surface-variant);
   font-size: 0.875rem;
@@ -416,75 +413,69 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 }
 
 .project-tab__name {
+  flex: 1 1 auto;
   overflow: hidden;
   min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 
-.project-tab__badge {
+.project-tab__status {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  font-size: 0.625rem;
+  gap: 5px;
+  font-size: 0.6875rem;
   font-weight: 600;
   line-height: 1;
+  color: var(--md-sys-color-on-surface-variant);
 }
 
-.project-tab__badge--live {
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
+.project-tab__dot {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: var(--md-sys-shape-corner-full);
+  background: currentColor;
 }
 
-.project-tab__badge--bad {
-  background: var(--md-sys-color-error-container);
-  color: var(--md-sys-color-on-error-container);
+.project-tab__status--running {
+  color: var(--md-sys-color-primary);
+}
+
+.project-tab__status--running .project-tab__dot {
+  animation: project-tab-pulse 1.6s ease-in-out infinite;
+}
+
+.project-tab__status--done {
+  color: var(--md-sys-color-success, var(--md-sys-color-primary));
+}
+
+.project-tab__status--failed {
+  color: var(--md-sys-color-error);
+}
+
+.project-tab__status--none {
+  color: var(--md-sys-color-on-surface-variant);
+  opacity: 0.75;
+}
+
+@keyframes project-tab-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .project-tab.is-active {
-  z-index: 1;
-  margin-bottom: -1px;
-  background: var(--md-sys-color-surface);
+  background: var(--md-sys-color-surface-container-lowest);
+  box-shadow: inset 0 0 0 1px var(--md-sys-color-outline-variant);
   color: var(--md-sys-color-on-surface);
   font-weight: 600;
 }
 
 .project-tab.is-active:hover:not(:disabled) {
-  background: var(--md-sys-color-surface);
-}
-
-.project-tab.is-active::before,
-.project-tab.is-active::after {
-  content: "";
-  position: absolute;
-  bottom: 0;
-  width: 12px;
-  height: 12px;
-  pointer-events: none;
-}
-
-.project-tab.is-active::before {
-  left: -12px;
-  background: radial-gradient(
-    circle at 100% 100%,
-    var(--md-sys-color-surface) 0 12px,
-    transparent 12px
-  );
-}
-
-.project-tab.is-active::after {
-  right: -12px;
-  background: radial-gradient(
-    circle at 0 100%,
-    var(--md-sys-color-surface) 0 12px,
-    transparent 12px
-  );
+  background: var(--md-sys-color-surface-container-lowest);
 }
 
 .git-chip {
@@ -6281,8 +6272,8 @@ button.runner__now:hover {
   }
 
   .project-tab {
-    min-width: 96px;
-    max-width: 160px;
+    flex-basis: 176px;
+    width: 176px;
   }
 
   .git-chip {

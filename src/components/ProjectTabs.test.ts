@@ -38,9 +38,9 @@ test("ProjectTabs gives a tablist with tab buttons and aria-selected state", () 
 })
 
 test("ProjectTabs gives a path title, a short name and no close button", () => {
-  assert.ok(tabs.includes("title={project.path}"), "tab button must carry the path title")
+  assert.ok(tabs.includes("project.path"), "tab button must carry the path title")
   assert.ok(
-    tabs.includes('<span className="project-tab__name">{projectName(project.path)}</span>'),
+    tabs.includes('<span className="project-tab__name">{name}</span>'),
     "tab button must show the short project name",
   )
   assert.ok(!tabs.includes('name="x"'), "tab button must not carry a close icon")
@@ -58,21 +58,15 @@ test("ProjectTabs disables missing folders and gives null for zero projects", ()
   )
 })
 
-test("ProjectTabs shows count badges above zero only", () => {
-  for (const field of ["active", "failed", "pendingPermissions", "pendingInquiries"]) {
-    assert.ok(
-      tabs.includes(`project.${field}`),
-      `badges must read project.${field}`,
-    )
+test("ProjectTabs shows last status instead of count badges", () => {
+  for (const label of ["Running", "Done", "Failed", "No run"]) {
+    assert.ok(tabs.includes(label), `status must label ${label}`)
   }
-  assert.ok(
-    tabs.includes(".filter((badge) => badge.value > 0)"),
-    "badges must show only counts above zero",
-  )
-  assert.ok(
-    tabs.includes("project-tab__badge"),
-    "badges must carry the badge class",
-  )
+  assert.ok(tabs.includes("project.lastStatus"), "status must read project.lastStatus")
+  assert.ok(tabs.includes("project-tab__status"), "status must carry the status class")
+  assert.ok(!tabs.includes("project-tab__badge"), "count badges must be removed")
+  assert.ok(!tabs.includes("failed jobs"), "failed count badge must be removed")
+  assert.ok(!tabs.includes("pendingPermissions"), "permission badges must be removed from tabs")
 })
 
 test("App gives ProjectTabs to the layout between Topbar and main", () => {
@@ -95,6 +89,17 @@ test("App gives ProjectTabs to the layout between Topbar and main", () => {
   assert.ok(
     block.includes("onSelect={(path) => void selectProject(path)}"),
     "ProjectTabs must carry onSelect",
+  )
+})
+
+test("App toasts Project loaded only for a project not already in the runtime", () => {
+  assert.ok(
+    app.includes("state?.projects.some((project) => project.path === path)"),
+    "selectProject must check whether the project is already loaded",
+  )
+  assert.ok(
+    app.includes('alreadyLoaded ? undefined : "Project loaded"'),
+    "cycling between loaded projects must not toast",
   )
 })
 

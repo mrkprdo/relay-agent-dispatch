@@ -361,9 +361,10 @@ export default function App() {
   }
 
   async function selectProject(path: string) {
+    const alreadyLoaded = state?.projects.some((project) => project.path === path) ?? false
     const next = await run(
       () => api.updateSettings({ projectPath: path }),
-      "Project loaded",
+      alreadyLoaded ? undefined : "Project loaded",
     )
     if (next) {
       setState(next)

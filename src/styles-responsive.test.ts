@@ -1262,7 +1262,7 @@ test("analytics chart svg keeps natural width centered with no stretch rules", (
   )
 })
 
-test("project tabs give a muted strip, a surface active tab and curved bottom corners", () => {
+test("project tabs blend into the surface strip with a fixed width and ellipsized name", () => {
   const firstMedia = css.indexOf("@media (max-width")
   const base = css.slice(0, firstMedia)
   const strip = ruleBodies([base], ".project-tabs")
@@ -1271,10 +1271,12 @@ test("project tabs give a muted strip, a surface active tab and curved bottom co
     "tab strip must scroll horizontally for long tab rows",
   )
   assert.ok(
-    strip.some(
-      (body) => hasDecl(body, "border-bottom", "1px solid var(--md-sys-color-outline-variant)"),
-    ),
-    "tab strip must give an outline-variant bottom border",
+    strip.some((body) => hasDecl(body, "background", "var(--md-sys-color-surface)")),
+    "tab strip must blend into the surface below it",
+  )
+  assert.ok(
+    !strip.some((body) => body.includes("border-bottom")),
+    "tab strip must not draw a bottom border that makes the active tab bump",
   )
   const tab = ruleBodies([base], ".project-tab")
   assert.ok(
@@ -1282,12 +1284,12 @@ test("project tabs give a muted strip, a surface active tab and curved bottom co
     "inactive tabs must use the container-high background",
   )
   assert.ok(
-    tab.some((body) => hasDecl(body, "min-width", "120px")),
-    "tab buttons must give a min-width",
+    tab.some((body) => hasDecl(body, "width", "208px")),
+    "tab buttons must give a fixed width",
   )
   assert.ok(
-    tab.some((body) => hasDecl(body, "max-width", "220px")),
-    "tab buttons must give a max-width",
+    tab.some((body) => hasDecl(body, "flex", "0 0 208px")),
+    "tab buttons must not stretch or shrink with their title",
   )
   const name = ruleBodies([base], ".project-tab__name")
   assert.ok(
@@ -1298,31 +1300,18 @@ test("project tabs give a muted strip, a surface active tab and curved bottom co
     name.some((body) => hasDecl(body, "white-space", "nowrap")),
     "tab name must stay on one line",
   )
-  const active = ruleBodies([base], ".project-tab.is-active")
   assert.ok(
-    active.some((body) => hasDecl(body, "background", "var(--md-sys-color-surface)")),
-    "active tab must use the surface background",
+    name.some((body) => hasDecl(body, "min-width", "0")),
+    "tab name must be able to shrink enough to ellipsize",
   )
-  assert.ok(
-    active.some((body) => hasDecl(body, "margin-bottom", "-1px")),
-    "active tab must cover the tab list border",
-  )
-  for (const pseudo of [".project-tab.is-active::before", ".project-tab.is-active::after"]) {
-    const bodies = ruleBodies([base], pseudo)
-    assert.ok(
-      bodies.some((body) => body.includes('content: ""')),
-      `${pseudo} must exist to curve a bottom corner`,
-    )
-    assert.ok(
-      bodies.some((body) => body.includes("radial-gradient")),
-      `${pseudo} must curve the bottom corner`,
-    )
-  }
+  assert.ok(!base.includes(".project-tab.is-active::before"), "active tab must not draw corner bumps")
+  assert.ok(!base.includes(".project-tab.is-active::after"), "active tab must not draw corner bumps")
+  assert.ok(!base.includes(".project-tab__badge"), "count badge rules must stay removed")
   const mobile = mediaBlocks(860)
   const mobileTab = ruleBodies(mobile, ".project-tab")
   assert.ok(
-    mobileTab.some((body) => hasDecl(body, "max-width", "160px")),
-    "860px tab buttons must give a smaller max width",
+    mobileTab.some((body) => hasDecl(body, "width", "176px")),
+    "860px tab buttons must give a smaller fixed width",
   )
   assert.ok(!css.includes(".project-chip"), "project-chip rules must stay removed")
 })
