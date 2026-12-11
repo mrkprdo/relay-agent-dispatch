@@ -19,7 +19,6 @@ import {
   PLAN_VERIFY_MAX_CHARS,
   PREVERIFY_SUBTASK_ID,
   PROJECT_BRIEF_MAX_CHARS,
-  PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS,
   preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
@@ -1174,13 +1173,14 @@ test("preverify and verify prompts cap each long subagent result and the legacy 
   assert.match(preverify, /<<<PREVERIFY_JSON>>>/)
 })
 
-test("subtask prompt trims the project brief when plan context exists and keeps a stable prefix", () => {
+test("subtask prompt passes plan context instead of repeating the cached brief", () => {
   const { project, task, plan, subtask } = jobFixtures()
   const longProject = { ...project, brief: "B".repeat(5000) }
   const withContext = { ...plan, context: "C".repeat(1000) }
   const prompt = subtaskPrompt(task, longProject, withContext, subtask, [], false, "C:/tmp/relay/tsk_50")
-  assert.ok(!prompt.includes("B".repeat(PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS + 1)))
-  assert.match(prompt, new RegExp(`Cached project brief, first ${PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS} chars:`))
+  assert.match(prompt, new RegExp(`Plan context \\(${PLAN_CONTEXT_MAX_CHARS} chars max\\):`))
+  assert.doesNotMatch(prompt, /Cached project brief/)
+  assert.ok(!prompt.includes("B".repeat(100)))
   assert.ok(prompt.indexOf("You are subagent s1") > prompt.indexOf("Overall job brief:"))
 
   const fallback = subtaskPrompt(task, longProject, plan, subtask, [], false, "C:/tmp/relay/tsk_50")

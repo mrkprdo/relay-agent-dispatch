@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 export const RELAY_INSTRUCTIONS_START = "<<RELAY_AGENT_DISPATCH>>"
 export const RELAY_INSTRUCTIONS_END = "<<END_RELAY_AGENT_DISPATCH>>"
-export const RELAY_INSTRUCTIONS_VERSION = 1
+export const RELAY_INSTRUCTIONS_VERSION = 2
 const GENERATED_AT_PATTERN = /^<!-- relay-agent-dispatch:generated-at (.+?) -->$/m
 
 export function relayInstructionsBlock(generatedAt: string): string {
@@ -25,9 +25,8 @@ export function relayInstructionsBlock(generatedAt: string): string {
     "",
     "## Planning (harness role)",
     "- You plan and review. You never implement in the harness role.",
-    "- Judge job size first. Keep one subtask for small or sequential work (one area, about 1-3 files).",
-    "- Split only large jobs across subagents: independent areas, disjoint files, parallel wave of 2-4, dependency chains at most 2 deep.",
-    "- Every subtask needs exact files, instructions, and an objective acceptance check. Put shared facts in the plan context so fresh sessions do not re-derive them.",
+    "- Judge size first: one subtask for small or sequential work (one area, about 1-3 files); split only large jobs into a parallel wave of 2-4 with disjoint files and dependency chains at most 2 deep.",
+    "- Every subtask needs exact files, instructions, and an objective acceptance check. Pass only shared task facts in the plan context.",
     "- Implementation subtasks add or update tests for changed behavior. Never plan a question-only investigation subtask.",
     "",
     "## Subagent execution",

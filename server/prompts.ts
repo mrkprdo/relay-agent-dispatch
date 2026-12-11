@@ -16,7 +16,6 @@ import { CHAT_ACTION_END, CHAT_ACTION_START } from "./telegram-format"
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
 export const PROJECT_BRIEF_MAX_CHARS = 3000
-export const PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS = 1200
 export const PLAN_CONTEXT_MAX_CHARS = 2400
 export const REPORTS_BLOCK_MAX_CHARS = 4800
 export const SUBTASK_TITLE_MAX_CHARS = 100
@@ -127,9 +126,6 @@ function sharedContextLines(project: ProjectContext, plan: TaskPlan): string[] {
   return [
     `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
     summarize(context, PLAN_CONTEXT_MAX_CHARS),
-    "",
-    `Cached project brief, first ${PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS} chars:`,
-    summarize(project.brief, PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS),
     "",
   ]
 }
@@ -272,16 +268,11 @@ export function planPrompt(
   catalog?: AgentCatalogEntry[],
 ): string {
   return [
-    HARNESS_SYSTEM_NOTE,
     STE100_STYLE_BLOCK,
     "",
     `Repository: ${workspacePath}`,
-    "This job runs in an isolated git worktree.",
-    "Relay commits the worktree after verification.",
-    "Relay merges the branch into the base branch on success.",
-    "Failed work stays on the branch for review.",
-    "Relay does not push. Do not plan a push or a pull request.",
-    "If the brief requires remote publication or CI, record an OPEN blocker.",
+    "This job runs in an isolated git worktree. Relay commits the worktree after verification and merges the branch into the base branch on success.",
+    "Relay does not push. Do not plan a push or a pull request. If the brief requires remote publication or CI, record an OPEN blocker.",
     "",
     `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
     summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
@@ -292,31 +283,18 @@ export function planPrompt(
     ...mentionLines(task),
     "",
     ...attachmentLines(task.attachments),
-    "Turn this job into a plan for fresh coding subagents.",
-    "Use the cached project brief above first. Read or search the repository only with targeted checks to confirm exact file paths, entry points, and acceptance commands the brief does not name. Do not broadly re-explore the repository. Do not edit files. Do not complete the job.",
+    "Plan this job for fresh coding subagents. Use the cached brief first. Read or search the repository only with targeted checks to confirm exact paths, entry points, and acceptance commands. Do not broadly re-explore the repository. Do not edit files. Do not complete the job.",
     "",
     "Rules:",
-    `- Return 1 to ${maxSubtasks} subtasks. First judge the size of the job.`,
-    "- Write the size judgement as the first sentence of context: the areas and files the job touches, and split or no split with the reason.",
-    "- Keep one subtask when the job is small or sequential: one area of the code, about 1 to 3 files, or steps that build on each other in one place. One session investigates, implements, and tests in sequence, with no cold-start cost.",
-    "- Split a large job across subagents. Split when the job touches several independent areas or modules, changes about 4 or more files in disjoint areas, or is too large for one session to finish reliably.",
-    "- A split earns its cost only when each part is substantial. Do not split a small job: each extra fresh session repeats exploration and costs minutes.",
-    "- Design a split for parallel work first: independent subtasks, disjoint files, no dependsOn. Prefer one parallel wave of 2 to 4 subtasks.",
-    "- Never plan an investigation-only subtask. The implementing subtask investigates what it needs.",
-    "- Each subtask runs in a fresh session in this worktree. A fresh session repeats exploration, so every extra subtask costs minutes.",
-    "- Set dependsOn only when a subtask needs a file or artifact an earlier subtask produces. Keep dependency chains at most 2 levels deep. Never chain subtasks merely because one step follows another; one session can do sequential steps itself.",
-    "- If split parts must connect, plan one small final integration subtask. Make it depend on the parallel parts. Give it only the wiring work and the exact files.",
-    "- Balance a split: subtasks of similar size. Fold a tiny leftover task into a sibling subtask. Do not create a fragment subtask.",
-    "- Make each split subtask self-contained: exact files, APIs, and acceptance check for its area, so a fresh session starts with no other subtask's findings. Put shared facts in context.",
-    "- Keep parallel subtasks on disjoint files. Do not edit the same files in parallel.",
-    "- Give each subtask clear instructions, owned files, and an objective acceptance check.",
-    "- Give every subtask that edits code a non-empty files list with exact relative paths. An empty files list forces serialization.",
-    "- Put every fact a fresh session would otherwise spend minutes re-deriving into context: exact files, APIs, commands, and gotchas.",
-    "- Add implementation, tests, and cleanup only when needed.",
-    "- Implementation subtasks must add or update tests for changed behavior if the repository has tests. Do not defer tests.",
+    `- Return 1 to ${maxSubtasks} subtasks. First judge the size of the job and write the size judgement as the first sentence of context.`,
+    "- Keep one subtask when the job is small or sequential: one area, about 1 to 3 files. Split a large job across subagents only.",
+    "- Prefer one parallel wave of 2 to 4 subtasks. Keep parallel subtasks on disjoint files. Use dependsOn only for an artifact an earlier subtask produces, at most 2 levels deep.",
+    "- If split parts must connect, add one small final integration subtask that depends on them.",
+    "- Every subtask is self-contained: exact files, instructions, and an objective acceptance check. Put shared facts in context so fresh sessions do not re-derive them.",
+    "- Give every code-editing subtask a non-empty files list with exact relative paths.",
+    "- Never plan an investigation-only subtask. Implementation subtasks must add or update tests for changed behavior.",
     "- Relay adds preverify after your subtasks; do not plan a QA or review subtask.",
-    "- Use ids s1, s2, ... in dependsOn.",
-    "- Do not ask questions. Plan from the brief. State assumptions.",
+    "- Use ids s1, s2, ... in dependsOn. Do not ask questions. Plan from the brief and state assumptions.",
     ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
