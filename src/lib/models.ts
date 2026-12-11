@@ -31,6 +31,26 @@ export function variantsFor(
   return findModel(models, choice)?.variants ?? []
 }
 
+export function filterGroupedModels(
+  grouped: [string, ServerModel[]][],
+  query: string,
+): [string, ServerModel[]][] {
+  const needle = query.trim().toLowerCase()
+  if (!needle) return grouped
+  const result: [string, ServerModel[]][] = []
+  for (const [provider, list] of grouped) {
+    const filtered = list.filter(
+      (model) =>
+        model.name.toLowerCase().includes(needle) ||
+        model.id.toLowerCase().includes(needle) ||
+        model.providerName.toLowerCase().includes(needle) ||
+        model.providerID.toLowerCase().includes(needle),
+    )
+    if (filtered.length > 0) result.push([provider, filtered])
+  }
+  return result
+}
+
 export function effortOptions(variants: string[], current: string): string[] {
   if (!current || variants.includes(current)) return variants
   return [...variants, current]
