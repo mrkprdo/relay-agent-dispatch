@@ -14,12 +14,6 @@ interface TopbarProps {
   onAnalytics: () => void
 }
 
-function projectName(path: string): string {
-  if (!path) return "No project"
-  const parts = path.split(/[\\/]/).filter(Boolean)
-  return parts.at(-1) ?? path
-}
-
 export function Topbar({
   state,
   scanning,
@@ -71,18 +65,9 @@ export function Topbar({
         </div>
       </div>
 
-      <button
-        className="project-chip"
-        onClick={onProjects}
-        title={
-          state.settings.projectPath
-            ? `${state.settings.projectPath} · Ctrl+Shift+Tab cycles projects`
-            : "Choose a project folder"
-        }
-      >
-        <Icon name="folder" size={18} />
-        <span className="project-chip__name">{projectName(state.settings.projectPath)}</span>
-        <Icon name="chevron-down" size={16} className="project-chip__chevron" />
+      <button className="project-open" onClick={onProjects} title="Open a project">
+        <Icon name="plus" size={18} />
+        Open a project
       </button>
 
       {state.settings.projectPath ? (

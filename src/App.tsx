@@ -31,6 +31,7 @@ import { ManualSheet } from "./components/ManualSheet"
 import { NewTaskSheet } from "./components/NewTaskSheet"
 import { ConfirmDialog } from "./components/ConfirmDialog"
 import { ProjectSwitcher } from "./components/ProjectSwitcher"
+import { ProjectTabs } from "./components/ProjectTabs"
 import { QueuePanel } from "./components/QueuePanel"
 import { SettingsSheet } from "./components/SettingsSheet"
 import { TaskDetail } from "./components/TaskDetail"
@@ -526,6 +527,12 @@ export default function App() {
         onScan={() => void rescan()}
         onManual={() => openManual(null)}
         onAnalytics={() => setAnalyticsOpen(true)}
+      />
+
+      <ProjectTabs
+        projects={state.projects}
+        activePath={state.settings.projectPath}
+        onSelect={(path) => void selectProject(path)}
       />
 
       <main className={`layout${state.tasks.length === 0 ? " layout--empty" : ""}`}>

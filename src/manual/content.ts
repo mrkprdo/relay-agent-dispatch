@@ -49,7 +49,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/App.tsx",
     paragraphs: [
       "Start OpenCode so its local service is running, then launch Relay in a browser or as the desktop app. Source runs need Node 22 or newer, OpenCode V2 installed and running, and Git on your PATH. The project folder does not need to be a git repository ahead of time: when a normal job starts, Relay checks for Git and, if the folder is not already inside a repository, runs git init there and makes an initial commit of the existing non-ignored files (or an empty commit when there is nothing to add), because every job runs in its own worktree and merges back into the checked-out branch. Quick shots run in their own worktree too, but are not merged automatically.",
-      "Choose a project with the project chip in the top bar, check Settings if you want anything other than the defaults, then add a job. The first job scans the repository, and later jobs reuse the cached brief, so use Rescan after large changes.",
+      "Choose a project with Open a project in the top bar, check Settings if you want anything other than the defaults, then add a job. The first job scans the repository, and later jobs reuse the cached brief, so use Rescan after large changes.",
     ],
     bullets: [
       "Step 1: Start the local OpenCode service, then launch Relay.",
@@ -66,6 +66,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/components/ProjectSwitcher.tsx",
     paragraphs: [
       "Relay keeps a separate queue, history, and cached repo brief per project, and restores the last active project on startup. Switching projects only changes the view, and running jobs keep going in the background.",
+      "Open projects appear as tabs below the top bar. Select a tab to change the current view. Use Ctrl+Tab and Ctrl+Shift+Tab to cycle tabs.",
       "A project folder does not need to be a git repository ahead of time. When a normal job starts, Relay checks for Git; if the folder is not already inside a repository, it runs git init in that folder (never in an ancestor folder, and never nested inside an existing repository) and makes one initial commit of the existing non-ignored files, or an empty commit when there is nothing to add. Existing repositories, including a project in a subdirectory of one, are used untouched. Every job runs in its own worktree and merges back into the branch that was checked out when the job started. A detached HEAD or a bare repository is reported as an error instead of being converted. Quick shots also initialize a plain folder this way so they can run in a worktree.",
       "Removing a project deletes its Relay history but leaves the folder and OpenCode sessions untouched.",
     ],
