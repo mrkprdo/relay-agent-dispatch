@@ -5,6 +5,15 @@ import { test } from "node:test"
 const topbar = readFileSync(new URL("./Topbar.tsx", import.meta.url), "utf8")
 const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8")
 
+function projectOpenButton(source: string): string {
+  const click = source.indexOf("onClick={onProjects}")
+  assert.ok(click !== -1, "Open a project button must carry onProjects")
+  const start = source.lastIndexOf("<button", click)
+  const end = source.indexOf("</button>", click)
+  assert.ok(start !== -1 && end !== -1, "Open a project button must exist")
+  return source.slice(start, end + "</button>".length)
+}
+
 function analyticsButton(source: string): string {
   const click = source.indexOf("onClick={onAnalytics}")
   assert.ok(click !== -1, "Analytics button must carry onAnalytics")
@@ -13,6 +22,32 @@ function analyticsButton(source: string): string {
   assert.ok(start !== -1 && end !== -1, "Analytics button must exist")
   return source.slice(start, end + "</button>".length)
 }
+
+test("Topbar gives a project-open button with plus icon and Open a project text", () => {
+  const button = projectOpenButton(topbar)
+  assert.ok(
+    button.includes('className="project-open"'),
+    "button must carry the project-open class",
+  )
+  assert.ok(button.includes("onClick={onProjects}"), "button must call onProjects")
+  assert.ok(button.includes('<Icon name="plus"'), "button must show the plus icon")
+  assert.ok(
+    button
+      .split("\n")
+      .map((line) => line.trim())
+      .includes("Open a project"),
+    "button must show the Open a project text",
+  )
+})
+
+test("Topbar drops chip name text, chevron-down icon and projectName helper", () => {
+  const button = projectOpenButton(topbar)
+  assert.ok(!button.includes("project-chip"), "button must not keep the project-chip class")
+  assert.ok(!button.includes("chevron-down"), "button must not show the chevron-down icon")
+  assert.ok(!button.includes("projectName("), "button must not show the project name")
+  assert.ok(!topbar.includes("function projectName"), "projectName helper must be removed")
+  assert.ok(!topbar.includes("project-chip"), "Topbar must not keep project-chip text")
+})
 
 test("TopbarProps carries onAnalytics and Topbar uses onAnalytics", () => {
   assert.ok(topbar.includes("onAnalytics: () => void"), "TopbarProps must carry onAnalytics")

@@ -319,25 +319,25 @@ test("D3: file chips stay within their card at small widths", () => {
   )
 })
 
-test("D4: project and git chips share the second topbar row at 860px", () => {
+test("D4: project-open and git chips share the second topbar row at 860px", () => {
   const mobile = mediaBlocks(860)
   const topbar = ruleBodies(mobile, ".topbar")
   assert.ok(
     topbar.some((body) => hasDecl(body, "flex-wrap", "wrap")),
     "topbar must wrap at 860px",
   )
-  const project = ruleBodies(mobile, ".project-chip")
+  const project = ruleBodies(mobile, ".project-open")
   assert.ok(
     project.some((body) => hasDecl(body, "order", "3")),
-    "project chip must sit on the shared second row",
+    "project-open button must sit on the shared second row",
   )
   assert.ok(
     project.some((body) => hasDecl(body, "flex", "1 1 auto")),
-    "project chip must flex and truncate on the shared row",
+    "project-open button must flex and truncate on the shared row",
   )
   assert.ok(
     project.some((body) => hasDecl(body, "min-width", "0")),
-    "project chip must be allowed to shrink below its label",
+    "project-open button must be allowed to shrink below its label",
   )
   const git = ruleBodies(mobile, ".git-chip")
   assert.ok(
@@ -1260,4 +1260,69 @@ test("analytics chart svg keeps natural width centered with no stretch rules", (
     mobile.every((block) => !block.includes(".analytics-chart__svg")),
     "860px block must not give a chart svg stretch rule",
   )
+})
+
+test("project tabs give a muted strip, a surface active tab and curved bottom corners", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const strip = ruleBodies([base], ".project-tabs")
+  assert.ok(
+    strip.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "tab strip must scroll horizontally for long tab rows",
+  )
+  assert.ok(
+    strip.some(
+      (body) => hasDecl(body, "border-bottom", "1px solid var(--md-sys-color-outline-variant)"),
+    ),
+    "tab strip must give an outline-variant bottom border",
+  )
+  const tab = ruleBodies([base], ".project-tab")
+  assert.ok(
+    tab.some((body) => hasDecl(body, "background", "var(--md-sys-color-surface-container-high)")),
+    "inactive tabs must use the container-high background",
+  )
+  assert.ok(
+    tab.some((body) => hasDecl(body, "min-width", "120px")),
+    "tab buttons must give a min-width",
+  )
+  assert.ok(
+    tab.some((body) => hasDecl(body, "max-width", "220px")),
+    "tab buttons must give a max-width",
+  )
+  const name = ruleBodies([base], ".project-tab__name")
+  assert.ok(
+    name.some((body) => hasDecl(body, "text-overflow", "ellipsis")),
+    "tab name must ellipsize within the tab button",
+  )
+  assert.ok(
+    name.some((body) => hasDecl(body, "white-space", "nowrap")),
+    "tab name must stay on one line",
+  )
+  const active = ruleBodies([base], ".project-tab.is-active")
+  assert.ok(
+    active.some((body) => hasDecl(body, "background", "var(--md-sys-color-surface)")),
+    "active tab must use the surface background",
+  )
+  assert.ok(
+    active.some((body) => hasDecl(body, "margin-bottom", "-1px")),
+    "active tab must cover the tab list border",
+  )
+  for (const pseudo of [".project-tab.is-active::before", ".project-tab.is-active::after"]) {
+    const bodies = ruleBodies([base], pseudo)
+    assert.ok(
+      bodies.some((body) => body.includes('content: ""')),
+      `${pseudo} must exist to curve a bottom corner`,
+    )
+    assert.ok(
+      bodies.some((body) => body.includes("radial-gradient")),
+      `${pseudo} must curve the bottom corner`,
+    )
+  }
+  const mobile = mediaBlocks(860)
+  const mobileTab = ruleBodies(mobile, ".project-tab")
+  assert.ok(
+    mobileTab.some((body) => hasDecl(body, "max-width", "160px")),
+    "860px tab buttons must give a smaller max width",
+  )
+  assert.ok(!css.includes(".project-chip"), "project-chip rules must stay removed")
 })
