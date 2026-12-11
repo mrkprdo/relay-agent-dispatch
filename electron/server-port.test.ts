@@ -30,6 +30,21 @@ test("returns the preferred port when it is available without finding an ephemer
   assert.equal(ephemeralCalled, false)
 })
 
+test("uses an ephemeral port without probing the preferred port when preferEphemeral is set", async () => {
+  let probed = false
+  const port = await selectServerPort({
+    preferredPort: PREFERRED_SERVER_PORT,
+    preferEphemeral: true,
+    isAvailable: async () => {
+      probed = true
+      return true
+    },
+    findFreePort: async () => 54321,
+  })
+  assert.equal(port, 54321)
+  assert.equal(probed, false)
+})
+
 test("falls back to an ephemeral port when the preferred port is occupied", async () => {
   const port = await selectServerPort({
     preferredPort: PREFERRED_SERVER_PORT,

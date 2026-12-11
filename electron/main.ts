@@ -144,7 +144,7 @@ async function startServer(): Promise<string> {
   if (serverStarting) return serverStarting
   const task = (async (): Promise<string> => {
     serverFailure = null
-    const port = await selectServerPort()
+    const port = await selectServerPort({ preferEphemeral: app.isPackaged })
     serverPort = port
     const env: NodeJS.ProcessEnv = {
       ...process.env,

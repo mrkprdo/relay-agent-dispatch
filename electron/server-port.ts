@@ -30,6 +30,7 @@ export function findFreePort(host = "127.0.0.1"): Promise<number> {
 export interface ServerPortOptions {
   preferredPort?: number
   host?: string
+  preferEphemeral?: boolean
   isAvailable?: (port: number, host: string) => Promise<boolean>
   findFreePort?: () => Promise<number>
 }
@@ -41,5 +42,6 @@ export async function selectServerPort(
   const host = options.host ?? "127.0.0.1"
   const isAvailable = options.isAvailable ?? isPortAvailable
   const findEphemeral = options.findFreePort ?? (() => findFreePort(host))
+  if (options.preferEphemeral) return findEphemeral()
   return (await isAvailable(preferredPort, host)) ? preferredPort : findEphemeral()
 }
