@@ -750,13 +750,22 @@ test("860px and 560px context strip wraps full-width yet stays right-aligned and
   )
 })
 
-test("queue job cards are fixed height with a one-line ellipsis title and nowrap meta", () => {
+test("queue job cards have no fixed height with a one-line ellipsis title and nowrap meta", () => {
   const firstMedia = css.indexOf("@media (max-width")
   const base = css.slice(0, firstMedia)
   const cards = ruleBodies([base], ".job-card")
   assert.ok(
-    cards.some((body) => hasDecl(body, "height", "78px")),
-    "base job card must be fixed at 78px",
+    cards.every((body) => !hasDecl(body, "height", "78px")),
+    "base job card must not be fixed at 78px",
+  )
+  assert.ok(
+    cards.every((body) => !/(^|[\s;])height\s*:/.test(body)),
+    "base job card must not declare a height",
+  )
+  const allCards = ruleBodies([css], ".job-card")
+  assert.ok(
+    allCards.every((body) => !/(^|[\s;-])(min-)?height\s*:/.test(body)),
+    "job card must not declare a height or min-height at any breakpoint",
   )
   assert.ok(
     cards.some((body) => hasDecl(body, "flex", "0 0 auto")),
@@ -782,43 +791,108 @@ test("queue job cards are fixed height with a one-line ellipsis title and nowrap
   )
 })
 
-test("hovered or focused queue job cards expand to the full wrapped title", () => {
+test("hovered or focused queue job cards scroll the title horizontally", () => {
   const hoveredCards = ruleBodies([css], ".job-card:hover")
   assert.ok(
-    hoveredCards.some((body) => hasDecl(body, "height", "auto")),
-    "hovered job card must grow to fit the full title",
+    hoveredCards.every((body) => !hasDecl(body, "height", "auto")),
+    "hovered job card must not grow to fit the full title",
+  )
+  assert.ok(
+    hoveredCards.every((body) => !/(^|[\s;])height\s*:/.test(body)),
+    "hovered job card must not declare a height",
   )
   const hoveredTitles = ruleBodies([css], ".job-card:hover .job-card__title")
   assert.ok(
-    hoveredTitles.some((body) => hasDecl(body, "white-space", "normal")),
-    "hovered job card title must wrap",
+    hoveredTitles.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "hovered job card title must scroll horizontally",
   )
   assert.ok(
-    hoveredTitles.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
-    "hovered job card title must break long no-space tokens",
+    hoveredTitles.some((body) => hasDecl(body, "overflow-y", "hidden")),
+    "hovered job card title must hide vertical overflow",
+  )
+  assert.ok(
+    hoveredTitles.some((body) => hasDecl(body, "white-space", "nowrap")),
+    "hovered job card title must stay on one line",
+  )
+  assert.ok(
+    hoveredTitles.some((body) => hasDecl(body, "text-overflow", "clip")),
+    "hovered job card title must clip instead of ellipsize",
+  )
+  assert.ok(
+    hoveredTitles.some((body) => hasDecl(body, "scrollbar-width", "none")),
+    "hovered job card title must hide the scrollbar",
+  )
+  assert.ok(
+    hoveredTitles.every((body) => !hasDecl(body, "white-space", "normal")),
+    "hovered job card title must not wrap",
+  )
+  assert.ok(
+    hoveredTitles.every((body) => !hasDecl(body, "overflow-wrap", "anywhere")),
+    "hovered job card title must not break long no-space tokens",
   )
   const focusedTitles = ruleBodies([css], ".job-card:focus-within .job-card__title")
   assert.ok(
-    focusedTitles.some((body) => hasDecl(body, "white-space", "normal")),
-    "focused job card title must wrap",
+    focusedTitles.some((body) => hasDecl(body, "overflow-x", "auto")),
+    "focused job card title must scroll horizontally",
   )
   assert.ok(
-    focusedTitles.some((body) => hasDecl(body, "overflow-wrap", "anywhere")),
-    "focused job card title must break long no-space tokens",
+    focusedTitles.some((body) => hasDecl(body, "overflow-y", "hidden")),
+    "focused job card title must hide vertical overflow",
+  )
+  assert.ok(
+    focusedTitles.some((body) => hasDecl(body, "white-space", "nowrap")),
+    "focused job card title must stay on one line",
+  )
+  assert.ok(
+    focusedTitles.some((body) => hasDecl(body, "text-overflow", "clip")),
+    "focused job card title must clip instead of ellipsize",
+  )
+  assert.ok(
+    focusedTitles.some((body) => hasDecl(body, "scrollbar-width", "none")),
+    "focused job card title must hide the scrollbar",
+  )
+  assert.ok(
+    focusedTitles.every((body) => !hasDecl(body, "white-space", "normal")),
+    "focused job card title must not wrap",
+  )
+  assert.ok(
+    focusedTitles.every((body) => !hasDecl(body, "overflow-wrap", "anywhere")),
+    "focused job card title must not break long no-space tokens",
+  )
+  const scrollbars = ruleBodies([css], ".job-card__title::-webkit-scrollbar")
+  assert.ok(
+    scrollbars.some((body) => hasDecl(body, "display", "none")),
+    "hovered or focused job card title must hide the webkit scrollbar",
   )
   const focusedCards = ruleBodies([css], ".job-card:focus-within")
   assert.ok(
-    focusedCards.some((body) => hasDecl(body, "height", "auto")),
-    "focused job card must grow to fit the full title",
+    focusedCards.every((body) => !hasDecl(body, "height", "auto")),
+    "focused job card must not grow to fit the full title",
+  )
+  assert.ok(
+    focusedCards.every((body) => !/(^|[\s;])height\s*:/.test(body)),
+    "focused job card must not declare a height",
   )
 })
 
-test("small-screen queue job cards keep a fixed height for their smaller padding", () => {
+test("small-screen queue job cards have no fixed height for their smaller padding", () => {
   const small = mediaBlocks(560)
   const cards = ruleBodies(small, ".job-card")
   assert.ok(
-    cards.some((body) => hasDecl(body, "height", "74px")),
-    "560px job card must be fixed at 74px",
+    cards.every((body) => !hasDecl(body, "height", "74px")),
+    "560px job card must not be fixed at 74px",
+  )
+  assert.ok(
+    cards.every((body) => !/(^|[\s;])height\s*:/.test(body)),
+    "560px job card must not declare a height",
+  )
+  assert.ok(
+    cards.some((body) => hasDecl(body, "flex", "0 0 auto")),
+    "560px job card must not shrink in the scrolling queue list",
+  )
+  assert.ok(
+    cards.some((body) => hasDecl(body, "padding", "10px")),
+    "560px job card must keep the smaller padding",
   )
 })
 
