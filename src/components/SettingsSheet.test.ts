@@ -204,6 +204,42 @@ test("Appearance wires the swatches to theme.setSource", () => {
   )
 })
 
+test("ModelField adds a search input before the model select", () => {
+  const queries = [
+    'const [query, setQuery] = useState("")',
+    "filterGroupedModels(grouped, query)",
+    'type="search"',
+    'className="input"',
+    'placeholder="Search models"',
+    "value={query}",
+    "onChange={(event) => setQuery(event.target.value)}",
+    "disabled={disabled}",
+    "aria-label={`Search models for ${label}`}",
+    "<option disabled>No models match</option>",
+    "filteredGrouped.map",
+  ]
+  for (const query of queries) {
+    assert.ok(componentSource.includes(query), `ModelField source must include ${query}`)
+  }
+  const modelFieldStart = componentSource.indexOf("function ModelField")
+  assert.ok(modelFieldStart !== -1, "ModelField must exist")
+  const modelFieldSource = componentSource.slice(modelFieldStart)
+  const searchIndex = modelFieldSource.indexOf('type="search"')
+  const selectIndex = modelFieldSource.indexOf("<select")
+  const emptyIndex = modelFieldSource.indexOf("{emptyLabel}")
+  const savedIndex = modelFieldSource.indexOf("(saved)")
+  const groupsIndex = modelFieldSource.indexOf("filteredGrouped.map")
+  assert.ok(searchIndex !== -1 && selectIndex !== -1, "ModelField must include search and select")
+  assert.ok(searchIndex < selectIndex, "search input must render before the select")
+  assert.ok(emptyIndex !== -1 && emptyIndex < groupsIndex, "empty option must render before filtered groups")
+  assert.ok(savedIndex !== -1 && savedIndex < groupsIndex, "saved option must render before filtered groups")
+  assert.equal(
+    componentSource.split("<ModelField").length - 1,
+    4,
+    "planner, subagent, verifier, and specialty fields must all use ModelField",
+  )
+})
+
 test("invalid value selects no swatch", () => {
   const html = render("invalid")
   assert.doesNotMatch(html, /is-selected/, "an invalid value must select no swatch")

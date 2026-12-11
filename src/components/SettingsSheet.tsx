@@ -13,6 +13,7 @@ import { api } from "../api"
 import { formatBytes, formatCost, formatRelative, plural } from "../lib/format"
 import {
   effortOptions,
+  filterGroupedModels,
   modelKey,
   parseModelKey,
   variantsFor,
@@ -1605,12 +1606,23 @@ function ModelField({
   hint,
   disabled,
 }: ModelFieldProps) {
+  const [query, setQuery] = useState("")
   const known = models.some(
     (model) => model.providerID === selected?.providerID && model.id === selected?.id,
   )
+  const filteredGrouped = filterGroupedModels(grouped, query)
   return (
     <label className="field">
       <span className="field__label">{label}</span>
+      <input
+        type="search"
+        className="input"
+        placeholder="Search models"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        disabled={disabled}
+        aria-label={`Search models for ${label}`}
+      />
       <select
         className="select"
         value={value}
@@ -1623,7 +1635,10 @@ function ModelField({
             {selected.providerID} / {selected.id} (saved)
           </option>
         ) : null}
-        {grouped.map(([provider, list]) => (
+        {query.trim() && filteredGrouped.length === 0 ? (
+          <option disabled>No models match</option>
+        ) : null}
+        {filteredGrouped.map(([provider, list]) => (
           <optgroup key={provider} label={provider}>
             {list.map((model) => (
               <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
