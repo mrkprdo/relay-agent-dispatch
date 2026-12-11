@@ -175,6 +175,7 @@ export class Engine {
   private runs = new Map<string, RunContext>()
   private currentRunID: string | null = null
   private queueRunning = false
+  private connectionProbe: Promise<void> | null = null
   private scanning = false
   private shuttingDown = false
   private cancelled = new Set<string>()
@@ -324,20 +325,49 @@ export class Engine {
     })
   }
 
-  autoStart(): void {
+  autoStart(probeConnection = false): void {
     if (this.shuttingDown) return
     const settings = this.store.settings
     if (!settings.autoRun) return
     const runner = this.record.runner
     if (this.queueRunning || runner.paused) return
-    if (!this.record.path || !this.store.state.connection.ok) return
+    if (!this.record.path) return
     if (!this.record.tasks.some((task) => task.status === "queued")) return
+    if (!this.store.state.connection.ok) {
+      if (probeConnection) this.probeConnectionThenAutoStart()
+      return
+    }
     void this.startQueue().catch((error: unknown) => {
       console.error(`Relay queue did not start: ${formatError(error)}`)
       this.updateRunner((runner) => {
         runner.paused = true
       })
     })
+  }
+
+  private probeConnectionThenAutoStart(): void {
+    if (this.connectionProbe) return
+    this.connectionProbe = this.runtime
+      .health()
+      .then((health) => {
+        this.store.update((state) => {
+          state.connection = {
+            ok: health.ok,
+            url: health.url,
+            version: health.version,
+            source: health.source,
+            error: health.error,
+            checkedAt: Date.now(),
+          }
+        })
+        if (health.ok) this.autoStart()
+      })
+      .catch((error: unknown) => {
+        console.error(`Relay connection probe did not finish: ${formatError(error)}`)
+      })
+      .finally(() => {
+        this.connectionProbe = null
+      })
   }
 
   private registerRun(task: Task): AbortSignal {
@@ -364,7 +394,7 @@ export class Engine {
       this.queueRunning = false
     }
     this.touch()
-    if (!this.queueRunning) queueMicrotask(() => this.autoStart())
+    if (!this.queueRunning) queueMicrotask(() => this.autoStart(true))
   }
 
   private startTaskRun(task: Task): void {
@@ -496,6 +526,7 @@ export class Engine {
     }
     const subtask = task.subtasks.find((item) => item.sessionID === sessionID)
     if (!subtask) throw new Error("Choose a subagent session to continue")
+    const legacyQuickPromotion = task.quickShot === true && !task.worktree
     if (this.runs.size >= this.capacity()) {
       throw new Error("All job slots are busy. Wait for a run to finish.")
     }
@@ -573,7 +604,7 @@ export class Engine {
       addLog(
         task,
         "info",
-        "Promoting quick-shot job to a full worktree follow-up in a fresh session",
+        "Promoting quick-shot job to a full worktree follow-up",
       )
     }
     await saveAttachments(task.id, prepared)
@@ -617,6 +648,7 @@ export class Engine {
       previousError,
       signal,
       prepared.map(toPromptFile),
+      legacyQuickPromotion,
     )
       .catch((error: unknown) => {
         if (followUp.status === "running") {
@@ -793,6 +825,7 @@ export class Engine {
     previousError: string | null,
     signal: AbortSignal,
     files: PromptFileArg[],
+    legacyQuickPromotion = false,
   ): Promise<void> {
     if (followUp.quickShot) {
       await this.executeQuickFollowUp(
@@ -809,7 +842,7 @@ export class Engine {
     }
     try {
       const settings = this.store.settings
-      const isPromotion = task.quickShot === true
+      const isPromotion = task.quickShot === true && legacyQuickPromotion
       const workspacePath = await this.taskWorkspace(task)
       if (isPromotion) {
         const profile = resolveSubagentAgent(settings, subtask.agentId, task.effort)
@@ -907,7 +940,7 @@ export class Engine {
 
       let project = this.record.project
       let promotionScanFailed = false
-      if (isPromotion && settings.verify && task.plan) {
+      if (task.quickShot === true && settings.verify && task.plan) {
         try {
           project = await this.ensureProject(task, this.record.path, signal)
         } catch (error) {
@@ -1213,7 +1246,7 @@ export class Engine {
     addLog(
       task,
       "info",
-      `Direct prompt to ${describeChoice(profile.model, profile.effort)} — no scan, plan, verify, or worktree`,
+      `Direct prompt to ${describeChoice(profile.model, profile.effort)} — no scan, plan, or verify`,
     )
     this.touch()
 
@@ -1230,6 +1263,15 @@ export class Engine {
     })
     if (!health.ok) throw new Error(health.error ?? "OpenCode service is not reachable")
     this.throwIfCancelled(task)
+
+    const repo = await this.requireRepo()
+    this.consumeRepoInitLog(task)
+    const worktree = await createWorktree(repo, task.id, "new")
+    task.worktree = worktree
+    const workspacePath = worktree.workspace
+    addLog(task, "info", `Worktree ${worktree.branch} ready at ${worktree.workspace}`)
+    if (worktree.warning) addLog(task, "warn", worktree.warning)
+    this.touch()
 
     const subtask: Subtask = {
       id: "q1",
@@ -1253,11 +1295,12 @@ export class Engine {
       this.throwIfCancelled(task)
       const session = await this.runtime.createSession({
         title: `Quick shot · #${task.seq} ${task.title}`.slice(0, 120),
-        directory: projectPath,
+        directory: workspacePath,
         model: withEffort(profile.model, profile.effort),
         agent: profile.agent,
         autoApprove: settings.autoApprove,
-        readOnly: true,
+        allowQuestions: settings.allowQuestions,
+        readOnly: profile.readOnly,
       })
       subtask.sessionID = session.id
       subtask.model = sessionModel(session, withEffort(profile.model, profile.effort))
@@ -1273,10 +1316,11 @@ export class Engine {
       })
       const run = await this.runtime.runPrompt({
         sessionID: session.id,
-        text: quickShotPrompt(task, projectPath),
+        text: quickShotPrompt(task, workspacePath),
         files: files.length > 0 ? files : undefined,
         signal,
         onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
         onUsage: usage.onUsage,
       })
       subtask.result = summarize(run.lastText || run.text || "No response was produced.", RESULT_MAX_CHARS)

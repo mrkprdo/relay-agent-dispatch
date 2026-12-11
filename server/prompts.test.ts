@@ -19,12 +19,14 @@ import {
   PLAN_VERIFY_MAX_CHARS,
   PREVERIFY_SUBTASK_ID,
   PROJECT_BRIEF_MAX_CHARS,
+  PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS,
   preverifyPrompt,
   promotedFollowUpPrompt,
   quickFollowUpPrompt,
   quickShotPrompt,
   questionRule,
   reconPrompt,
+  REPORTS_BLOCK_MAX_CHARS,
   retrySubtaskPrompt,
   STE100_STYLE_BLOCK,
   SUBTASK_ACCEPTANCE_MAX_CHARS,
@@ -215,7 +217,7 @@ test("follow-up prompt keeps the steer and the existing-context rule", () => {
   assert.match(prompt, /Do not ask questions/)
 })
 
-test("quick shot prompt sends the brief directly as a single answer-only question", () => {
+test("quick shot prompt sends the brief directly as a regular conversation", () => {
   const prompt = quickShotPrompt(
     { seq: 3, title: "Explain the loop", brief: "Why does login redirect?" },
     "C:/repo",
@@ -223,16 +225,16 @@ test("quick shot prompt sends the brief directly as a single answer-only questio
   assert.match(prompt, /JOB #3/)
   assert.match(prompt, /C:\/repo/)
   assert.match(prompt, /Why does login redirect\?/)
-  assert.match(prompt, /do not edit files/i)
-  assert.match(prompt, /Do not ask questions/)
+  assert.match(prompt, /edit files/i)
+  assert.match(prompt, /Ask a question/)
   assert.doesNotMatch(prompt, /SUMMARY:/)
 })
 
-test("quick follow-up prompt is answer-only and keeps the user's text", () => {
+test("quick follow-up prompt keeps the user's text and allows edits", () => {
   const prompt = quickFollowUpPrompt("And why does the cookie expire?")
   assert.match(prompt, /quick follow-up/i)
   assert.match(prompt, /And why does the cookie expire\?/)
-  assert.match(prompt, /Do not edit files/)
+  assert.match(prompt, /edit files/)
   assert.doesNotMatch(prompt, /SUMMARY:/)
 })
 
@@ -1170,6 +1172,45 @@ test("preverify and verify prompts cap each long subagent result and the legacy 
   assert.ok(verify.includes(`${ISSUE_MAX_CHARS} chars max`))
   assert.match(verify, /<<<VERIFY_JSON>>>/)
   assert.match(preverify, /<<<PREVERIFY_JSON>>>/)
+})
+
+test("subtask prompt trims the project brief when plan context exists and keeps a stable prefix", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const longProject = { ...project, brief: "B".repeat(5000) }
+  const withContext = { ...plan, context: "C".repeat(1000) }
+  const prompt = subtaskPrompt(task, longProject, withContext, subtask, [], false, "C:/tmp/relay/tsk_50")
+  assert.ok(!prompt.includes("B".repeat(PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS + 1)))
+  assert.match(prompt, new RegExp(`Cached project brief, first ${PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS} chars:`))
+  assert.ok(prompt.indexOf("You are subagent s1") > prompt.indexOf("Overall job brief:"))
+
+  const fallback = subtaskPrompt(task, longProject, plan, subtask, [], false, "C:/tmp/relay/tsk_50")
+  assert.match(fallback, new RegExp(`Cached project brief \\(${PROJECT_BRIEF_MAX_CHARS} chars max\\):`))
+  assert.ok(fallback.includes("B".repeat(2000)))
+})
+
+test("verify prompt caps the total embedded reports block", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const withContext = { ...plan, context: "Distilled context." }
+  const items = ["s1", "s2", "s3", "s4", "s5", "s6"].map(
+    (id) =>
+      ({
+        ...subtask,
+        id,
+        title: `Step ${id}`,
+        result: "V".repeat(UPSTREAM_RESULT_MAX_CHARS),
+        error: null,
+        status: "done",
+      }) as Subtask,
+  )
+  const verify = verifyPrompt(task, project, withContext, items, false, "C:/tmp/relay/tsk_51")
+  assert.ok(verify.includes("Step s1"))
+  assert.ok(!verify.includes("Step s6"))
+  assert.match(verify, /subtask report\(s\) omitted to save context/)
+  assert.ok(verify.length < REPORTS_BLOCK_MAX_CHARS + 9000)
+
+  const small = verifyPrompt(task, project, withContext, [subtask], false, "C:/tmp/relay/tsk_51")
+  assert.ok(small.includes("SUMMARY: implemented"))
+  assert.doesNotMatch(small, /omitted to save context/)
 })
 
 test("parseVerification and parsePreverify cap summary and each issue", () => {

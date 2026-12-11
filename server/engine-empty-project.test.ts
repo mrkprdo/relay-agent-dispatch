@@ -37,7 +37,7 @@ async function waitFor(
   }
 }
 
-test("a normal job bootstraps an empty project folder while quick shots and missing git stay distinct", async () => {
+test("a normal job bootstraps an empty project folder while quick shots get a worktree and missing git stays distinct", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-empty-project-"))
   const emptyProject = join(dataDir, "empty-project")
   const quickProject = join(dataDir, "quick-project")
@@ -150,8 +150,8 @@ test("a normal job bootstraps an empty project folder while quick shots and miss
       true,
     )
     await waitFor(() => quick.status === "done", "Quick shot did not finish")
-    assert.equal(quick.worktree, null)
-    assert.equal(existsSync(join(quickProject, ".git")), false)
+    assert.ok(quick.worktree)
+    assert.equal(existsSync(join(quickProject, ".git")), true)
   } finally {
     if (savedPath === undefined) delete process.env.PATH
     else process.env.PATH = savedPath

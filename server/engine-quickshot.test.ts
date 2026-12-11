@@ -28,7 +28,7 @@ async function waitFor(
   }
 }
 
-test("quick shots run a single direct prompt with no plan, verify, or worktree", async () => {
+test("quick shots run a single direct prompt in a worktree with no plan or verify", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-quickshot-"))
   const repoDir = join(dataDir, "repo")
   process.env.RELAY_DATA_DIR = dataDir
@@ -95,7 +95,8 @@ test("quick shots run a single direct prompt with no plan, verify, or worktree",
     await waitFor(() => first.status === "done", "Quick shot did not finish")
     assert.equal(first.quickShot, true)
     assert.equal(first.plan, null)
-    assert.equal(first.worktree, null)
+    assert.ok(first.worktree)
+    assert.equal(first.worktree.status, "active")
     assert.equal(first.harnessSessionID, null)
     assert.equal(first.verification.status, "skipped")
     assert.equal(first.subtasks.length, 1)
@@ -148,17 +149,17 @@ test("quick shots run a single direct prompt with no plan, verify, or worktree",
     assert.match(first.summary ?? "", /loop is in auth\.ts/)
     assert.equal(first.subtasks[0]?.result, originalResult)
     assert.equal(first.verification.status, "skipped")
-    assert.equal(first.worktree, null)
+    assert.ok(first.worktree)
     assert.equal(sessions.length, sessionsBefore)
 
     assert.equal(quickRuns, 4)
     assert.equal(prompts.length, 5)
     assert.match(prompts.at(-1) ?? "", /And why\?/)
-    assert.match(prompts.at(-1) ?? "", /Do not edit files/)
+    assert.match(prompts.at(-1) ?? "", /edit files/)
     assert.doesNotMatch(prompts.at(-1) ?? "", /SUMMARY:/)
     for (const session of sessions) {
-      assert.equal(session.readOnly, true)
-      assert.equal(session.directory, repoDir)
+      assert.ok(!session.readOnly)
+      assert.notEqual(session.directory, repoDir)
       assert.match(session.title, /^Quick shot ·/)
     }
   } finally {

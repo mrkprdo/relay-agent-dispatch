@@ -73,7 +73,7 @@ test("docs describe git auto-init and missing-git guidance without stale reposit
     assert.match(text, /Git is not installed or not on PATH/)
     assert.match(text, /Initialized a git repository in/)
     assert.match(text, /initial commit/)
-    assert.match(text, /Quick shots (are exempt|never)/)
+    assert.match(text, /Quick shots (also initialize|initialize a plain folder)/)
     assert.doesNotMatch(
       text,
       /initialize one first|Pick a repository|must be a git repository/i,

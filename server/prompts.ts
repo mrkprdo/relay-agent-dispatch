@@ -16,7 +16,9 @@ import { CHAT_ACTION_END, CHAT_ACTION_START } from "./telegram-format"
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
 export const PROJECT_BRIEF_MAX_CHARS = 3000
+export const PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS = 1200
 export const PLAN_CONTEXT_MAX_CHARS = 2400
+export const REPORTS_BLOCK_MAX_CHARS = 4800
 export const SUBTASK_TITLE_MAX_CHARS = 100
 export const SUBTASK_INSTRUCTIONS_MAX_CHARS = 1600
 export const SUBTASK_ACCEPTANCE_MAX_CHARS = 200
@@ -111,6 +113,41 @@ function formatResultBlock(item: Subtask, includeAcceptance = false): string {
     `Status: ${item.status}`,
     cappedResultText(item),
   ].join("\n")
+}
+
+function sharedContextLines(project: ProjectContext, plan: TaskPlan): string[] {
+  const context = plan.context?.trim() ?? ""
+  if (!context) {
+    return [
+      `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
+      summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
+      "",
+    ]
+  }
+  return [
+    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
+    summarize(context, PLAN_CONTEXT_MAX_CHARS),
+    "",
+    `Cached project brief, first ${PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS} chars:`,
+    summarize(project.brief, PROJECT_BRIEF_WITH_PLAN_CONTEXT_MAX_CHARS),
+    "",
+  ]
+}
+
+function formatReportsBlock(items: Subtask[], includeAcceptance = false): string {
+  const blocks = items.map((item) => formatResultBlock(item, includeAcceptance))
+  const kept: string[] = []
+  let length = 0
+  for (const block of blocks) {
+    const extra = kept.length === 0 ? block.length : block.length + 2
+    if (kept.length > 0 && length + extra > REPORTS_BLOCK_MAX_CHARS) break
+    kept.push(block)
+    length += extra
+  }
+  const omitted = blocks.length - kept.length
+  if (omitted === 0) return kept.join("\n\n")
+  const note = `… ${omitted} subtask report(s) omitted to save context. Inspect the working tree for their changes.`
+  return kept.length === 0 ? note : [...kept, note].join("\n\n")
 }
 
 function reportLines(lead = "When finished, reply with a short report in this shape:"): string[] {
@@ -332,10 +369,9 @@ export function subtaskPrompt(
   const upstreamText =
     upstream.length === 0
       ? "None. Start from the current working tree."
-      : upstream.map((item) => formatResultBlock(item)).join("\n\n")
+      : formatReportsBlock(upstream)
 
   return [
-    `You are subagent ${subtask.id} for JOB #${task.seq}: ${task.title}.`,
     STE100_STYLE_BLOCK,
     `Repository: ${workspacePath}`,
     "This is the job's isolated git worktree.",
@@ -348,11 +384,8 @@ export function subtaskPrompt(
     ...mentionLines(task),
     "",
     ...attachmentLines(task.attachments),
-    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
-    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
-    "",
-    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
-    summarize(plan.context || "No extra context provided.", PLAN_CONTEXT_MAX_CHARS),
+    ...sharedContextLines(project, plan),
+    `You are subagent ${subtask.id} for JOB #${task.seq}: ${task.title}.`,
     "",
     "Plan:",
     planLines.join("\n"),
@@ -423,10 +456,9 @@ export function quickShotPrompt(
     `You are answering a direct question for JOB #${task.seq}: ${task.title}.`,
     ...(workspacePath ? [`Repository: ${workspacePath}`] : []),
     STE100_STYLE_BLOCK,
-    "Give a direct answer in one response.",
-    "Read files in the repository if the answer needs facts.",
-    "Do not edit files. Do not run commands. Do not change anything.",
-    "Do not ask questions. Give the answer only. Do not give a work report.",
+    "Reply directly, like a normal conversation with the user.",
+    "Read and edit files and run commands in the repository when the request needs it.",
+    "Ask a question when you need information that is not in the repository or the request.",
     "",
     ...attachmentLines(task.attachments),
     "Question:",
@@ -442,10 +474,10 @@ export function quickFollowUpPrompt(
   return [
     "This is a quick follow-up.",
     STE100_STYLE_BLOCK,
-    "Give a direct answer in one response.",
+    "Reply directly, like a normal conversation with the user.",
     "Use the context of this session if the context helps.",
-    "Do not edit files. Do not run shell commands. Do not ask questions.",
-    "Give the answer only. Do not give a work report.",
+    "Read and edit files and run commands when the request needs it.",
+    "Ask a question when you need information that is not available.",
     "",
     ...attachmentLines(attachments),
     text,
@@ -597,7 +629,7 @@ export function preverifyPrompt(
   workspacePath = project.path,
   previousError?: string,
 ): string {
-  const results = subtasks.map((item) => formatResultBlock(item, true)).join("\n\n")
+  const results = formatReportsBlock(subtasks, true)
 
   return [
     `You are subagent ${PREVERIFY_SUBTASK_ID} for JOB #${task.seq}: ${task.title}.`,
@@ -624,12 +656,7 @@ export function preverifyPrompt(
     jobText(task),
     "",
     ...attachmentLines(task.attachments),
-    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
-    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
-    "",
-    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
-    summarize(plan.context || "No extra context provided.", PLAN_CONTEXT_MAX_CHARS),
-    "",
+    ...sharedContextLines(project, plan),
     `Plan verification focus: ${summarize(plan.verify || "Check the job brief against the actual working tree.", PLAN_VERIFY_MAX_CHARS)}`,
     "",
     "Implementation subagent reports:",
@@ -705,7 +732,7 @@ export function verifyPrompt(
   allowQuestions = false,
   workspacePath = project.path,
 ): string {
-  const results = subtasks.map((item) => formatResultBlock(item)).join("\n\n")
+  const results = formatReportsBlock(subtasks)
 
   return [
     "You are the fresh verification pass for a completed relay job.",
@@ -721,12 +748,7 @@ export function verifyPrompt(
     jobText(task),
     "",
     ...attachmentLines(task.attachments),
-    `Cached project brief (${PROJECT_BRIEF_MAX_CHARS} chars max):`,
-    summarize(project.brief, PROJECT_BRIEF_MAX_CHARS),
-    "",
-    `Plan context (${PLAN_CONTEXT_MAX_CHARS} chars max):`,
-    summarize(plan.context || "No extra context provided.", PLAN_CONTEXT_MAX_CHARS),
-    "",
+    ...sharedContextLines(project, plan),
     `Verification focus: ${summarize(plan.verify || "Check the job brief against the actual working tree.", PLAN_VERIFY_MAX_CHARS)}`,
     "",
     "Subagent reports:",
