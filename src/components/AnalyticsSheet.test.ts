@@ -14,8 +14,8 @@ function dayDate(day: number, hour = 12): number {
   return new Date(2026, 0, day, hour).getTime()
 }
 
-function tokens(input: number, output = 0): TokenUsage {
-  return { input, output, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
+function tokens(input: number, output = 0, extra: Partial<TokenUsage> = {}): TokenUsage {
+  return { input, output, reasoning: 0, cacheRead: 0, cacheWrite: 0, ...extra }
 }
 
 function makeSubtask(overrides: Partial<Subtask> = {}): Subtask {
@@ -130,9 +130,20 @@ function svgTags(html: string): string[] {
 }
 
 function pressedButton(html: string, label: string): string {
-  const match = html.match(new RegExp(`<button[^>]*aria-pressed="(?:true|false)"[^>]*>${label}</button>`))
+  const match = html.match(
+    new RegExp(
+      `<button[^>]*aria-pressed="(?:true|false)"[^>]*>${label}(?:<span[^>]*>\\d+</span>)?</button>`,
+    ),
+  )
   assert.ok(match, `expected an aria-pressed button for ${label}`)
   return match[0]
+}
+
+function totalValue(html: string, label: string): string | null {
+  const match = html.match(
+    new RegExp(`<span class="analytics__total-label">${label}</span><span class="analytics__total-value">([^<]*)</span>`),
+  )
+  return match?.[1]?.trim() ?? null
 }
 
 function insightValue(html: string, label: string): string | null {
@@ -147,7 +158,7 @@ function insightValue(html: string, label: string): string | null {
 test("empty tasks show the analytics empty state with Day pressed", () => {
   const html = renderBody({ tasks: [], view: "day" })
   assert.ok(html.includes("No analytics yet"), "empty title must render")
-  assert.ok(html.includes("No jobs yet"), "empty copy must render")
+  assert.ok(html.includes("Analytics appear after the first job runs."), "empty copy must render")
   assert.ok(
     pressedButton(html, "Day").includes('aria-pressed="true"'),
     "Day must be pressed in the day view",
@@ -164,7 +175,7 @@ test("empty tasks show the analytics empty state with Day pressed", () => {
   assert.equal(html.includes("<rect"), false, "empty state must not render chart bars")
 })
 
-test("Day view shows token and job SVG bar charts per day", () => {
+test("Day view shows token and job SVG bar charts plus a daily detail table", () => {
   const html = renderBody({ tasks: sampleTasks(), view: "day" })
   assert.ok(
     pressedButton(html, "Day").includes('aria-pressed="true"'),
@@ -178,7 +189,9 @@ test("Day view shows token and job SVG bar charts per day", () => {
   assert.ok(html.includes("2026-01-02"), "second day must render")
   assert.ok(html.includes("200"), "first day token total must render")
   assert.ok(html.includes("80"), "second day token total must render")
-  assert.equal(html.includes("<table"), false, "day view must not render a table")
+  assert.ok(html.includes("<table"), "day view must render the daily detail table")
+  assert.ok(html.includes("Daily detail"), "daily detail heading must render")
+  assert.ok(html.includes(">$2.00</td>"), "daily cost must render")
   assert.equal(html.includes("NaN"), false, "day charts must not render NaN values")
 })
 
@@ -293,15 +306,17 @@ test("Model view with no usage shows the empty copy without a chart or table", (
   assert.equal(html.includes("<rect"), false, "empty model view must not render chart bars")
 })
 
-test("insight strip shows cache hit, averages, busiest day and top model", () => {
+test("insight strip shows averages, busiest day, top model share and untracked tokens", () => {
   const html = renderBody({ tasks: sampleTasks(), view: "day" })
   assert.ok(html.includes('aria-label="Usage insights"'), "insight strip must render")
-  assert.equal(insightValue(html, "Cache hit"), "0%")
   assert.equal(insightValue(html, "Avg tokens per job"), "140")
   assert.equal(insightValue(html, "Avg cost per job"), "$1.40")
   assert.equal(insightValue(html, "Busiest day"), "2026-01-01")
   assert.equal(insightValue(html, "Top model"), "gpt-5")
+  assert.equal(insightValue(html, "Untracked"), "29%")
   assert.ok(html.includes('title="openai/gpt-5"'), "top model must keep its full name")
+  assert.ok(html.includes("43% of tokens"), "top model must show its token share")
+  assert.ok(html.includes("200 tokens"), "busiest day must show its token total")
 })
 
 test("empty state hides the insight strip and adds an icon and hint", () => {
@@ -310,7 +325,10 @@ test("empty state hides the insight strip and adds an icon and hint", () => {
   assert.ok(html.includes("analytics__empty-icon"), "empty state must render its icon")
   assert.ok(html.includes("analytics__empty-hint"), "empty state must render its hint")
   assert.ok(html.includes("No analytics yet"), "empty title must stay")
-  assert.ok(html.includes("No jobs yet"), "empty copy must stay")
+  assert.ok(
+    html.includes("Analytics appear after the first job runs."),
+    "empty copy must stay",
+  )
 })
 
 test("charts render gridlines and value labels", () => {
@@ -325,7 +343,8 @@ test("insights fall back to dashes when jobs have no usage", () => {
   const html = renderBody({ tasks: [makeTask({})], view: "day" })
   assert.equal(insightValue(html, "Busiest day"), "—")
   assert.equal(insightValue(html, "Top model"), "—")
-  assert.equal(insightValue(html, "Cache hit"), "0%")
+  assert.equal(insightValue(html, "Untracked"), "0%")
+  assert.equal(totalValue(html, "Cache hit"), "0%")
 })
 
 test("zero-usage charts still render gridlines and zero value labels without NaN", () => {
@@ -355,6 +374,101 @@ test("job and model tables mark numeric columns", () => {
       `model table ${heading} header must be numeric`,
     )
   }
+})
+
+test("totals strip shows tokens, cost, jobs, events and cache hit", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "day" })
+  assert.equal(totalValue(html, "Total tokens"), "280")
+  assert.equal(totalValue(html, "Cost"), "$2.80")
+  assert.equal(totalValue(html, "Jobs"), "2")
+  assert.equal(totalValue(html, "Events"), "3")
+  assert.equal(totalValue(html, "Cache hit"), "0%")
+  assert.ok(html.includes("280 in · 0 out"), "token total must show its split")
+  assert.ok(html.includes("2 with usage"), "job total must show jobs with usage")
+  assert.ok(
+    html.includes("2 tracked · 1 untracked"),
+    "event total must show tracked and untracked counts",
+  )
+  assert.ok(html.includes("$1.40 / job"), "cost hint must show the per-job average")
+})
+
+test("token mix bar splits input and output and lists the remaining token fields", () => {
+  const usage = tokens(60, 40, { reasoning: 10, cacheRead: 20, cacheWrite: 5 })
+  const task = makeTask({
+    tokens: usage,
+    cost: 1,
+    subtasks: [makeSubtask({ tokens: usage, cost: 1, finishedAt: dayDate(1) })],
+  })
+  const html = renderBody({ tasks: [task], view: "day" })
+  assert.ok(html.includes("analytics__mix-seg--input"), "input segment must render")
+  assert.ok(html.includes("analytics__mix-seg--output"), "output segment must render")
+  assert.ok(html.includes("100 counted"), "mix header must show counted tokens")
+  for (const label of ["Reasoning", "Cache read", "Cache write"]) {
+    assert.ok(html.includes(`${label} <strong>`), `${label} must render in the legend`)
+  }
+  assert.equal(totalValue(html, "Cache hit"), "25%")
+})
+
+test("job and model tables show share meters, status dots and cache columns", () => {
+  const jobHtml = renderBody({ tasks: sampleTasks(), view: "job" })
+  assert.ok(jobHtml.includes("analytics__share-fill"), "job table must render share meters")
+  assert.ok(jobHtml.includes("analytics__status--good"), "job table must carry status tone")
+  assert.ok(
+    jobHtml.includes('<th scope="col" class="analytics__numeric">Share</th>'),
+    "job share header must be numeric",
+  )
+  assert.ok(
+    jobHtml.includes('<th scope="col" class="analytics__numeric">Cache</th>'),
+    "job cache header must be numeric",
+  )
+  const modelHtml = renderBody({ tasks: sampleTasks(), view: "model" })
+  assert.ok(modelHtml.includes("analytics__share-fill"), "model table must render share meters")
+  assert.ok(
+    modelHtml.includes('<th scope="col" class="analytics__numeric">Share</th>'),
+    "model share header must be numeric",
+  )
+})
+
+test("chart sections summarize average and peak values", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "day" })
+  assert.ok(html.includes("avg 140 · peak 200"), "token chart must summarize average and peak")
+  assert.ok(html.includes("avg 1 · peak 1"), "job chart must summarize average and peak")
+})
+
+test("day view segmented control carries counts for each view", () => {
+  const html = renderBody({ tasks: sampleTasks(), view: "day" })
+  assert.ok(
+    pressedButton(html, "Day").includes('segmented__count">2<'),
+    "Day must show the number of days",
+  )
+  assert.ok(
+    pressedButton(html, "Job").includes('segmented__count">2<'),
+    "Job must show the number of jobs",
+  )
+  assert.ok(
+    pressedButton(html, "Model").includes('segmented__count">3<'),
+    "Model must show the number of models",
+  )
+})
+
+test("graphs sit in the main column and tables in the side column", () => {
+  const headings = { day: "Tokens per day", job: "Tokens per job", model: "Tokens per model" }
+  for (const view of ["day", "job", "model"] as const) {
+    const html = renderBody({ tasks: sampleTasks(), view })
+    const main = html.indexOf('class="analytics__main"')
+    const side = html.indexOf('class="analytics__side"')
+    assert.ok(main >= 0, `${view} view must render the main column`)
+    assert.ok(side > main, `${view} view must render the side column after the main column`)
+    const heading = html.indexOf(headings[view])
+    assert.ok(heading > main && heading < side, `${view} chart must render in the main column`)
+    const table = html.indexOf("<table")
+    assert.ok(table > side, `${view} table must render in the side column`)
+  }
+})
+
+test("empty analytics keeps the auto-height class", () => {
+  const html = renderBody({ tasks: [], view: "day" })
+  assert.ok(html.includes("analytics analytics--empty"), "empty state must opt out of the fixed height")
 })
 
 test("closed AnalyticsSheet renders no markup", () => {

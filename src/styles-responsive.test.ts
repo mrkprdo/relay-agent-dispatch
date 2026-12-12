@@ -1282,11 +1282,31 @@ test("new analytics insight, chart annotation and empty scene classes have base 
   const firstMedia = css.indexOf("@media (max-width")
   const base = css.slice(0, firstMedia)
   for (const selector of [
+    ".analytics__toolbar",
+    ".analytics__split",
+    ".analytics__main",
+    ".analytics__side",
+    ".analytics__range",
+    ".analytics__total-hint",
+    ".analytics__mix",
+    ".analytics__mix-bar",
+    ".analytics__mix-seg",
+    ".analytics__mix-legend",
+    ".analytics__mix-item",
+    ".analytics__mix-dot",
     ".analytics__insights",
     ".analytics__insight",
     ".analytics__insight-label",
     ".analytics__insight-value",
+    ".analytics__insight-hint",
     ".analytics__numeric",
+    ".analytics__section-head",
+    ".analytics__section-meta",
+    ".analytics__share",
+    ".analytics__share-meter",
+    ".analytics__share-fill",
+    ".analytics__status",
+    ".analytics__status-dot",
     ".analytics__empty-icon",
     ".analytics__empty-axis",
     ".analytics__empty-spark",
@@ -1318,7 +1338,7 @@ test("860px analytics collapses insights to two columns while charts and tables 
   )
   const table = ruleBodies(mobile, ".analytics__table")
   assert.ok(
-    table.some((body) => hasDecl(body, "min-width", "520px")),
+    table.some((body) => hasDecl(body, "min-width", "640px")),
     "tables must keep their scrollable minimum width at 860px",
   )
 })
@@ -1349,5 +1369,31 @@ test("analytics numeric columns use tabular right-aligned figures and chart anno
   assert.ok(
     values.some((body) => hasDecl(body, "font-variant-numeric", "tabular-nums")),
     "chart value labels must use tabular figures",
+  )
+})
+
+test("analytics fixes its height on desktop and stacks the graph and table columns at 860px", () => {
+  const firstMedia = css.indexOf("@media (max-width")
+  const base = css.slice(0, firstMedia)
+  const root = ruleBodies([base], ".analytics")
+  assert.ok(
+    root.some((body) => hasDecl(body, "height", "min(78vh, 800px)")),
+    "desktop analytics must use a fixed height",
+  )
+  const side = ruleBodies([base], ".analytics__side")
+  assert.ok(
+    side.some((body) => hasDecl(body, "overflow", "hidden")),
+    "the side column must clip so its table scrolls instead of the popup growing",
+  )
+  const mobile = mediaBlocks(860)
+  const split = ruleBodies(mobile, ".analytics__split")
+  assert.ok(
+    split.some((body) => hasDecl(body, "grid-template-columns", "minmax(0, 1fr)")),
+    "860px must stack the split into one column",
+  )
+  const rootMobile = ruleBodies(mobile, ".analytics")
+  assert.ok(
+    rootMobile.some((body) => hasDecl(body, "height", "auto")),
+    "860px must release the fixed height for the full-screen sheet",
   )
 })
