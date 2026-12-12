@@ -25,7 +25,7 @@ export function DocsButton({ docs, label, className }: DocsButtonProps) {
         )
       }}
     >
-      <Icon name="question" size={14} />
+      <Icon name="question" size={18} />
     </button>
   )
 }

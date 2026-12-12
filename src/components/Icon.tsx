@@ -128,8 +128,9 @@ const paths: Record<IconName, React.ReactNode> = {
   stop: <rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor" stroke="none" />,
   question: (
     <>
-      <circle cx="12" cy="12" r="9" />
-      <path d="M9.3 9.2a2.8 2.8 0 0 1 5.4.9c0 1.8-2.7 2-2.7 3.9M12 17.4v.2" />
+      <circle cx="12" cy="12" r="9" strokeWidth={1.8} />
+      <path d="M9.3 9.3a3 3 0 0 1 5.7 1.2c0 2-3 2-3 3.7" strokeWidth={1.8} />
+      <path d="M12 17.3v.01" strokeWidth={2.4} />
     </>
   ),
   edit: <path d="M4 20h4l10-10-4-4L4 16zM14 6l4 4" />,

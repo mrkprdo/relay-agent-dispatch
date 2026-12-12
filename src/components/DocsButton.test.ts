@@ -67,8 +67,8 @@ test("className is appended to icon-button and omitted by default", () => {
   )
 })
 
-test("renders the question icon at size 14", () => {
+test("renders the question icon at size 18", () => {
   const html = render({ docs: "shortcuts" })
-  assert.ok(html.includes('<svg width="14" height="14"'), "the icon must render at size 14")
+  assert.ok(html.includes('<svg width="18" height="18"'), "the icon must render at size 18")
   assert.ok(html.includes('aria-hidden="true"'), "the decorative icon must be aria-hidden")
 })
