@@ -120,13 +120,11 @@ export function QueuePanel({
   onReviewPermissions,
   onReviewInquiries,
 }: QueuePanelProps) {
-  const [tab, setTab] = useState<"active" | "history">("active")
   const [query, setQuery] = useState("")
   const [appliedQuery, setAppliedQuery] = useState("")
   const scrollTargetIDRef = useRef<string | null>(null)
   const cardRefs = useRef(new Map<string, HTMLDivElement | null>())
   const inputRef = useRef<HTMLInputElement>(null)
-  const lastSelection = useRef("")
   const activeTasks = tasks.filter(isActive)
   const historyTasks = tasks.filter((task) => !isActive(task))
   const queued = activeTasks.filter((task) => task.status === "queued").length
@@ -136,20 +134,9 @@ export function QueuePanel({
       task.status === "planning" ||
       task.status === "reviewing",
   ).length
-  const visible = filterQueueTasks(
-    tab === "active" ? activeTasks : [...historyTasks].reverse(),
-    appliedQuery,
-  )
+  const orderedTasks = [...activeTasks, ...[...historyTasks].reverse()]
+  const visible = filterQueueTasks(orderedTasks, appliedQuery)
   const currentTask = tasks.find((task) => task.id === runner.currentTaskID) ?? null
-
-  useEffect(() => {
-    const task = tasks.find((item) => item.id === selectedID)
-    if (!task) return
-    const key = `${task.id}:${isActive(task)}`
-    if (lastSelection.current === key) return
-    lastSelection.current = key
-    setTab(isActive(task) ? "active" : "history")
-  }, [tasks, selectedID])
 
   useEffect(() => {
     const targetID = scrollTargetIDRef.current
@@ -158,7 +145,7 @@ export function QueuePanel({
     scrollJobCardIntoView(card, () => {
       scrollTargetIDRef.current = null
     })
-  }, [selectedID, tab, appliedQuery, visible])
+  }, [selectedID, appliedQuery, visible])
 
   useEffect(() => {
     if (searchOpen) {
@@ -197,44 +184,77 @@ export function QueuePanel({
       <header className="queue__head">
         <div className="queue__heading">
           <h1 className="queue__title">Queue</h1>
-          <p className="queue__subtitle">
-            {activeTasks.length === 0
-              ? "Nothing waiting"
-              : `${queued} queued · ${activeTasks.length - queued} in flight`}
-            {autoRun ? " · Auto-run" : ""}
-          </p>
-        </div>
-        <div className="queue__signals">
-          {pendingPermissions > 0 ? (
-            <button
-              className="signal-chip signal-chip--warning"
-              onClick={onReviewPermissions}
-              title="Review pending permission requests"
-            >
-              <Icon name="shield" size={16} />
-              {pendingPermissions}
-            </button>
-          ) : null}
-          {pendingInquiries > 0 ? (
-            <button
-              className="signal-chip signal-chip--primary"
-              onClick={onReviewInquiries}
-              title="Review pending agent questions"
-            >
-              <Icon name="question" size={16} />
-              {pendingInquiries}
-            </button>
-          ) : null}
-          <button
-            className="icon-button queue__new"
-            onClick={onNew}
-            aria-label="New job"
-            title="New job (Ctrl+N) · Quick shot (Ctrl+Shift+N)"
-          >
-            <Icon name="plus" size={20} />
-          </button>
           <DocsButton docs="new-job" />
+          <div className="queue__signals">
+            {pendingPermissions > 0 ? (
+              <button
+                className="signal-chip signal-chip--warning"
+                onClick={onReviewPermissions}
+                title="Review pending permission requests"
+              >
+                <Icon name="shield" size={16} />
+                {pendingPermissions}
+              </button>
+            ) : null}
+            {pendingInquiries > 0 ? (
+              <button
+                className="signal-chip signal-chip--primary"
+                onClick={onReviewInquiries}
+                title="Review pending agent questions"
+              >
+                <Icon name="question" size={16} />
+                {pendingInquiries}
+              </button>
+            ) : null}
+            <button
+              className="icon-button queue__new"
+              onClick={onNew}
+              aria-label="New job"
+              title="New job (Ctrl+N) · Quick shot (Ctrl+Shift+N)"
+            >
+              <Icon name="plus" size={20} />
+            </button>
+          </div>
+          {searchOpen ? (
+            <div className="queue__search-inline">
+              <input
+                ref={inputRef}
+                className="input queue__search-input"
+                type="search"
+                aria-label="Search jobs"
+                placeholder="Search jobs"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setAppliedQuery(event.target.value)
+                }}
+                onBlur={closeSearch}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    closeSearch()
+                  }
+                }}
+              />
+              <Icon name="search" size={16} className="queue__search-icon" />
+            </div>
+          ) : (
+            <button
+              className="icon-button queue__search-toggle"
+              onClick={() => onSearchOpenChange(true)}
+              aria-label="Search"
+              aria-expanded={searchOpen}
+              title="Search jobs (Ctrl+F)"
+            >
+              <Icon name="search" size={20} />
+            </button>
+          )}
         </div>
+        <p className="queue__subtitle">
+          {activeTasks.length === 0
+            ? "Nothing waiting"
+            : `${queued} queued · ${activeTasks.length - queued} in flight`}
+          {autoRun ? " · Auto-run" : ""}
+        </p>
       </header>
 
       {activeTasks.length > 0 ? (
@@ -325,75 +345,18 @@ export function QueuePanel({
         </section>
       ) : null}
 
-      <div className="queue__tabs">
-        <div className="segmented" role="tablist" aria-label="Queue view">
-          <button
-            role="tab"
-            aria-selected={tab === "active"}
-            className={`segmented__item${tab === "active" ? " is-selected" : ""}`}
-            onClick={() => setTab("active")}
-          >
-            Active
-            <span className="segmented__count">{activeTasks.length}</span>
-          </button>
-          <button
-            role="tab"
-            aria-selected={tab === "history"}
-            className={`segmented__item${tab === "history" ? " is-selected" : ""}`}
-            onClick={() => setTab("history")}
-          >
-            History
-            <span className="segmented__count">{historyTasks.length}</span>
-          </button>
-        </div>
-        <button
-          className="icon-button"
-          onClick={() => onSearchOpenChange(true)}
-          aria-label="Search"
-          aria-expanded={searchOpen}
-          title="Search jobs (Ctrl+F)"
-        >
-          <Icon name="search" size={20} />
-        </button>
-      </div>
-
-      {searchOpen ? (
-        <div className="queue__search-row">
-          <input
-            ref={inputRef}
-            className="input queue__search-input"
-            type="search"
-            aria-label="Search jobs"
-            placeholder="Search jobs"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setAppliedQuery(event.target.value)
-            }}
-            onBlur={closeSearch}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                closeSearch()
-              }
-            }}
-          />
-        </div>
-      ) : null}
-
-      <div className="queue__list" role="listbox" aria-label={`${tab} jobs`}>
+      <div className="queue__list" role="listbox" aria-label="Jobs">
         {visible.length === 0 ? (
           <div className="queue__empty">
             <span className="queue__empty-icon">
-              <Icon name={tab === "active" ? "inbox" : "clock"} size={26} />
+              <Icon name={appliedQuery.trim() ? "search" : "inbox"} size={26} />
             </span>
             <p>
               {appliedQuery.trim()
                 ? "No matching jobs. Try a different search."
-                : tab === "active"
-                  ? "No active jobs."
-                  : "Finished jobs land here."}
+                : "No jobs yet."}
             </p>
-            {tab === "active" && !appliedQuery.trim() ? (
+            {!appliedQuery.trim() ? (
               <button
                 className="button button--tonal button--small"
                 onClick={onNew}

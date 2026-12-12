@@ -161,19 +161,30 @@ test("queued tasks show counts and Auto-run text in subtitle", () => {
   assert.equal(subtitle(noAutoRunHtml).includes("Auto-run"), false, "subtitle must not show Auto-run")
 })
 
-test("search button renders beside segmented control in queue__tabs row", () => {
+test("help and search buttons share the heading row", () => {
   const html = render(true, false, [makeTask()])
-  assert.ok(html.includes("queue__tabs"), "queue__tabs row must render")
-  assert.ok(html.includes('aria-label="Search"'), "search button must render")
+  assert.ok(html.includes("queue__heading"), "queue__heading row must render")
+  assert.equal(html.includes("queue__tabs"), false, "queue__tabs row must be removed")
+  assert.equal(html.includes("segmented"), false, "queue view segmented control must be removed")
+  const heading = html.slice(
+    html.indexOf("queue__heading"),
+    html.indexOf("queue__subtitle"),
+  )
+  const title = heading.indexOf("queue__title")
+  const docs = heading.indexOf('data-docs="new-job"')
+  const search = heading.indexOf('aria-label="Search"')
+  assert.ok(title !== -1, "Queue heading must render")
+  assert.ok(docs !== -1, "help button must render")
+  assert.ok(search !== -1, "search button must render")
   assert.ok(html.includes('aria-expanded="false"'), "search button must start collapsed")
-  const segmented = html.indexOf("segmented")
-  const search = html.indexOf('aria-label="Search"')
-  assert.ok(segmented !== -1 && search !== -1 && segmented < search, "search button must render after segmented control")
+  assert.ok(title < docs, "help button must follow the Queue heading")
+  assert.ok(docs < search, "search button must sit at the right of the heading row")
 })
 
 test("search input does not render when search is closed", () => {
   const html = render(true, false, [makeTask()])
-  assert.equal(html.includes("queue__search-row"), false, "search row must not render when closed")
+  assert.ok(html.includes("queue__search-toggle"), "search button must render when closed")
+  assert.equal(html.includes("queue__search-inline"), false, "inline search must not render when closed")
   assert.equal(html.includes("queue__search-input"), false, "search input must not render when closed")
   assert.equal(html.includes("<input"), false, "input element must not render when closed")
   assert.equal(html.includes('placeholder="Search jobs"'), false, "search placeholder must not render when closed")
@@ -229,19 +240,27 @@ test("filterQueueTasks matches padded seq text", () => {
 const queuePanelSource = readFileSync(new URL("./QueuePanel.tsx", import.meta.url), "utf8")
 const queueStyles = readFileSync(new URL("../styles.css", import.meta.url), "utf8")
 
-test("search button click opens the search input", () => {
+test("search button click opens the inline search input", () => {
   assert.ok(queuePanelSource.includes("onClick={() => onSearchOpenChange(true)}"), "search button must open search")
-  assert.ok(queuePanelSource.includes('className="queue__search-row"'), "search row must render when open")
+  assert.ok(queuePanelSource.includes('className="queue__search-inline"'), "inline search must render when open")
   assert.ok(queuePanelSource.includes('placeholder="Search jobs"'), "search input must render when open")
 })
 
-test("searchOpen true renders the search input and expanded button", () => {
+test("searchOpen true renders the inline input with the icon inside", () => {
   const html = render(true, false, [makeTask()], true)
-  assert.ok(html.includes("queue__search-row"), "search row must render when searchOpen is true")
+  assert.ok(html.includes("queue__search-inline"), "inline search must render when searchOpen is true")
   assert.ok(html.includes("queue__search-input"), "search input must render when searchOpen is true")
   assert.ok(html.includes('placeholder="Search jobs"'), "search placeholder must render when searchOpen is true")
-  assert.ok(html.includes('aria-expanded="true"'), "search button must start expanded when searchOpen is true")
-  assert.ok(html.includes('title="Search jobs (Ctrl+F)"'), "search button must show the Ctrl+F title")
+  assert.equal(html.includes("queue__search-toggle"), false, "search button must give way to the input")
+  assert.equal(html.includes("queue__search-row"), false, "search must not render on its own row")
+  const heading = html.slice(
+    html.indexOf("queue__heading"),
+    html.indexOf("queue__subtitle"),
+  )
+  const input = heading.indexOf("queue__search-input")
+  const icon = heading.indexOf("queue__search-icon")
+  assert.ok(input !== -1 && icon !== -1, "search input and icon must sit in the heading row")
+  assert.ok(input < icon, "search icon must render inside the input after its field")
 })
 
 test("searchOpen prop change focuses the search input", () => {
@@ -287,12 +306,27 @@ test("Escape closes the search input and clears the query", () => {
   assert.ok(queuePanelSource.slice(escapeAt).includes("closeSearch()"), "Escape must call closeSearch")
 })
 
-test("search filter applies to the current tab list only", () => {
+test("search filter applies to the single merged job list", () => {
   assert.ok(queuePanelSource.includes("filterQueueTasks("), "visible list must use the filter helper")
   assert.ok(
-    queuePanelSource.includes('tab === "active" ? activeTasks : [...historyTasks].reverse()'),
-    "filter input must come from the open tab",
+    queuePanelSource.includes("[...activeTasks, ...[...historyTasks].reverse()]"),
+    "merged list must keep active jobs first and newest history first",
   )
+  assert.ok(
+    queuePanelSource.includes("filterQueueTasks(orderedTasks, appliedQuery)"),
+    "filter input must come from the merged list",
+  )
+  const tasks = [
+    makeTask({ id: "h-old", status: "done" }),
+    makeTask({ id: "a1", status: "running" }),
+    makeTask({ id: "h-new", status: "failed" }),
+  ]
+  const html = render(true, false, tasks)
+  const active = html.indexOf('data-job-id="a1"')
+  const newest = html.indexOf('data-job-id="h-new"')
+  const oldest = html.indexOf('data-job-id="h-old"')
+  assert.ok(active !== -1 && newest !== -1 && oldest !== -1, "every job must render")
+  assert.ok(active < newest && newest < oldest, "merged list must stack active jobs above history")
 })
 
 test("no-match query shows the no-matching-jobs text", () => {
@@ -300,9 +334,23 @@ test("no-match query shows the no-matching-jobs text", () => {
 })
 
 test("queue search styles exist", () => {
-  assert.ok(queueStyles.includes(".queue__tabs {"), "queue__tabs style must exist")
-  assert.ok(queueStyles.includes(".queue__search-row {"), "queue__search-row style must exist")
+  assert.ok(queueStyles.includes(".queue__heading {"), "queue__heading style must exist")
+  assert.ok(queueStyles.includes(".queue__search-toggle {"), "queue__search-toggle style must exist")
+  assert.ok(queueStyles.includes(".queue__search-inline {"), "queue__search-inline style must exist")
+  assert.ok(queueStyles.includes(".queue__search-icon {"), "queue__search-icon style must exist")
   assert.ok(queueStyles.includes(".queue__search-input {"), "queue__search-input style must exist")
+  assert.equal(queueStyles.includes(".queue__search-row {"), false, "queue__search-row style must be removed")
+  assert.equal(queueStyles.includes(".queue__tabs {"), false, "queue__tabs style must be removed")
+})
+
+test("queue heading matches the search input height and has no bottom padding", () => {
+  const heading = queueStyles.match(/\.queue__heading \{([^}]*)\}/)?.[1] ?? ""
+  const input = queueStyles.match(/\.queue__search-input \{([^}]*)\}/)?.[1] ?? ""
+  assert.ok(heading.includes("height: 32px"), "heading must be as tall as the search input")
+  assert.ok(input.includes("height: 32px"), "search input must stay 32px tall")
+  for (const padding of ["24px 20px 0", "18px 16px 0", "12px 14px 0"]) {
+    assert.ok(queueStyles.includes(`padding: ${padding};`), `queue__head must drop bottom padding: ${padding}`)
+  }
 })
 
 test("selectJobCard clears applied filter, sets scroll target, and calls onSelect", () => {
@@ -346,7 +394,7 @@ test("selectJobCard does not clear query text", () => {
   assert.equal(queryClears.length, 1, "only closeSearch must clear query text")
 })
 
-test("closeSearch clears query and appliedQuery and hides search row", () => {
+test("closeSearch clears query and appliedQuery and hides the inline search", () => {
   const start = queuePanelSource.indexOf("function closeSearch()")
   const end = queuePanelSource.indexOf("\n  }", start)
   assert.ok(start !== -1 && end !== -1, "closeSearch helper must exist")
@@ -495,10 +543,10 @@ test("runner button keeps direct onSelect handler", () => {
   )
 })
 
-test("scroll effect uses selectedID tab appliedQuery and visible list", () => {
+test("scroll effect uses selectedID appliedQuery and visible list", () => {
   assert.ok(
-    queuePanelSource.includes("[selectedID, tab, appliedQuery, visible]"),
-    "scroll effect must use selectedID tab appliedQuery and visible list",
+    queuePanelSource.includes("[selectedID, appliedQuery, visible]"),
+    "scroll effect must use selectedID appliedQuery and visible list",
   )
   assert.ok(
     queuePanelSource.includes("scrollJobCardIntoView(card"),

@@ -568,10 +568,22 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 
 .queue__head {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 24px 20px 14px;
+  flex-direction: column;
+  gap: 2px;
+  padding: 24px 20px 0;
+}
+
+.queue__heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  min-width: 0;
+}
+
+.queue__heading .icon-button {
+  width: 32px;
+  height: 32px;
 }
 
 .queue__title {
@@ -592,6 +604,11 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 .queue__signals {
   display: flex;
   gap: 6px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.queue__search-toggle {
   flex: 0 0 auto;
 }
 
@@ -811,23 +828,29 @@ button.runner__now:hover {
   text-align: center;
 }
 
-.queue__tabs {
+.queue__search-inline {
+  position: relative;
   display: flex;
-  gap: 8px;
-  margin: 0 20px 14px;
-}
-
-.queue__tabs .segmented {
   flex: 1 1 auto;
-  margin: 0;
+  align-items: center;
+  min-width: 0;
 }
 
-.queue__search-row {
-  margin: 0 20px 14px;
+.queue__search-inline .queue__search-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 32px 0 10px;
 }
 
-.queue__search-input {
-  height: 44px;
+.queue__search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.queue__search-icon {
+  position: absolute;
+  right: 10px;
+  color: var(--md-sys-color-on-surface-variant);
+  pointer-events: none;
 }
 
 .queue__list {
@@ -6897,7 +6920,7 @@ button.runner__now:hover {
   }
 
   .queue__head {
-    padding: 18px 16px 10px;
+    padding: 18px 16px 0;
   }
 
   .queue__runner {
@@ -6905,14 +6928,6 @@ button.runner__now:hover {
   }
 
   .segmented {
-    margin: 0 16px 10px;
-  }
-
-  .queue__tabs {
-    margin: 0 16px 10px;
-  }
-
-  .queue__search-row {
     margin: 0 16px 10px;
   }
 
@@ -7109,7 +7124,7 @@ button.runner__now:hover {
 .brand__text { flex-direction: row; align-items: baseline; gap: 6px; }
 .brand__sub, .queue__subtitle { display: none; }
 .queue { border-radius: 18px; }
-.queue__head { padding: 12px 14px 8px; }
+.queue__head { padding: 12px 14px 0; }
 .queue__title { font-size: 1.125rem; line-height: 1.4rem; }
 .queue__runner { margin: 0 14px 8px; padding: 4px; border-radius: 14px; }
 .runner__now { min-height: 36px; padding: 2px 4px; }
