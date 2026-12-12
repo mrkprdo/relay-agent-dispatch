@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useState } from "react"
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react"
 import type {
   AppState,
   ConnectionStatus,
@@ -1585,6 +1593,37 @@ export function SettingsSheet({
   )
 }
 
+interface ModelOption {
+  key: string
+  value: string
+  label: string
+  group?: string
+}
+
+export function modelOptions(
+  grouped: [string, ServerModel[]][],
+  query: string,
+  emptyLabel: string,
+  savedLabel: string | null,
+  savedValue: string,
+): ModelOption[] {
+  const options: ModelOption[] = [{ key: "empty", value: "", label: emptyLabel }]
+  if (savedLabel !== null) {
+    options.push({ key: "saved", value: savedValue, label: savedLabel })
+  }
+  for (const [provider, list] of filterGroupedModels(grouped, query)) {
+    for (const model of list) {
+      options.push({
+        key: `${model.providerID}|${model.id}`,
+        value: `${model.providerID}|${model.id}`,
+        label: `${model.name}${model.free ? " · free" : ""}`,
+        group: provider,
+      })
+    }
+  }
+  return options
+}
+
 interface ModelFieldProps {
   label: string
   value: string
@@ -1595,6 +1634,31 @@ interface ModelFieldProps {
   emptyLabel?: string
   hint?: string
   disabled?: boolean
+}
+
+interface PopupPlacement {
+  left: number
+  width: number
+  top?: number
+  bottom?: number
+  maxHeight: number
+}
+
+function measurePopup(trigger: HTMLButtonElement): PopupPlacement {
+  const rect = trigger.getBoundingClientRect()
+  const gap = 6
+  const margin = 8
+  const spaceBelow = window.innerHeight - rect.bottom - gap - margin
+  const spaceAbove = rect.top - gap - margin
+  const above = spaceBelow < 220 && spaceAbove > spaceBelow
+  const width = Math.min(rect.width, window.innerWidth - margin * 2)
+  return {
+    left: Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin)),
+    width,
+    top: above ? undefined : rect.bottom + gap,
+    bottom: above ? window.innerHeight - rect.top + gap : undefined,
+    maxHeight: Math.max(160, Math.min(420, above ? spaceAbove : spaceBelow)),
+  }
 }
 
 function ModelField({
@@ -1608,51 +1672,231 @@ function ModelField({
   hint,
   disabled,
 }: ModelFieldProps) {
+  const [open, setOpen] = useState(false)
   const [query, setQuery] = useState("")
+  const [active, setActive] = useState(0)
+  const [placement, setPlacement] = useState<PopupPlacement | null>(null)
+  const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const popupRef = useRef<HTMLDivElement | null>(null)
+  const searchRef = useRef<HTMLInputElement | null>(null)
+  const rawID = useId()
+  const listID = `${rawID.replace(/[^A-Za-z0-9_-]/g, "")}-model-listbox`
+  const labelID = `${listID}-label`
   const known = models.some(
     (model) => model.providerID === selected?.providerID && model.id === selected?.id,
   )
-  const filteredGrouped = filterGroupedModels(grouped, query)
+  const options = modelOptions(
+    grouped,
+    query,
+    emptyLabel,
+    selected && !known ? `${selected.providerID} / ${selected.id} (saved)` : null,
+    value,
+  )
+  const activeIndex = Math.min(active, options.length - 1)
+  const activeOption = options[activeIndex]
+  const selectedModel = selected
+    ? models.find(
+        (model) => model.providerID === selected.providerID && model.id === selected.id,
+      )
+    : undefined
+  const triggerLabel = selectedModel
+    ? selectedModel.name
+    : selected
+      ? `${selected.providerID} / ${selected.id}`
+      : emptyLabel
+
+  useEffect(() => {
+    if (!open) return
+    const frame = window.requestAnimationFrame(() => searchRef.current?.focus())
+    return () => window.cancelAnimationFrame(frame)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const update = () => {
+      const trigger = triggerRef.current
+      if (trigger) setPlacement(measurePopup(trigger))
+    }
+    window.addEventListener("resize", update)
+    document.addEventListener("scroll", update, true)
+    return () => {
+      window.removeEventListener("resize", update)
+      document.removeEventListener("scroll", update, true)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (popupRef.current?.contains(target) || triggerRef.current?.contains(target)) return
+      setOpen(false)
+      setQuery("")
+    }
+    document.addEventListener("pointerdown", onPointerDown)
+    return () => document.removeEventListener("pointerdown", onPointerDown)
+  }, [open])
+
+  useEffect(() => {
+    if (!open || !activeOption) return
+    document
+      .getElementById(`${listID}-option-${activeIndex}`)
+      ?.scrollIntoView({ block: "nearest" })
+  }, [activeIndex, listID, open])
+
+  function openPicker(): void {
+    const trigger = triggerRef.current
+    if (disabled || !trigger) return
+    setQuery("")
+    setActive(Math.max(0, options.findIndex((option) => option.value === value)))
+    setPlacement(measurePopup(trigger))
+    setOpen(true)
+  }
+
+  function closePicker(): void {
+    setOpen(false)
+    setQuery("")
+    triggerRef.current?.focus()
+  }
+
+  function choose(option: ModelOption): void {
+    onChange(option.value)
+    closePicker()
+  }
+
+  function handleTriggerKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>): void {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
+    event.preventDefault()
+    if (!open) openPicker()
+  }
+
+  function handleSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>): void {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault()
+      if (options.length === 0) return
+      const step = event.key === "ArrowDown" ? 1 : -1
+      setActive((current) => (current + step + options.length) % options.length)
+      return
+    }
+    if (event.key === "Enter") {
+      event.preventDefault()
+      if (activeOption) choose(activeOption)
+      return
+    }
+    if (event.key === "Escape") {
+      event.preventDefault()
+      event.stopPropagation()
+      closePicker()
+      return
+    }
+    if (event.key === "Tab") {
+      setOpen(false)
+      setQuery("")
+    }
+  }
+
   return (
-    <label className="field">
-      <span className="field__label">{label}</span>
-      <input
-        type="search"
-        className="input"
-        placeholder="Search models"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
-        disabled={disabled}
-        aria-label={`Search models for ${label}`}
-      />
-      <select
-        className="select"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
-      >
-        <option value="">{emptyLabel}</option>
-        {selected && !known ? (
-          <option value={value}>
-            {selected.providerID} / {selected.id} (saved)
-          </option>
+    <div className="field">
+      <span className="field__label" id={labelID}>
+        {label}
+      </span>
+      <div className="model-picker">
+        <button
+          ref={triggerRef}
+          type="button"
+          className="model-picker__trigger"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-controls={open ? listID : undefined}
+          aria-labelledby={labelID}
+          disabled={disabled}
+          onClick={() => (open ? closePicker() : openPicker())}
+          onKeyDown={handleTriggerKeyDown}
+        >
+          <span className={`model-picker__value${selected ? "" : " is-empty"}`}>
+            {triggerLabel}
+          </span>
+          <Icon name="chevron-down" size={15} className="model-picker__chevron" />
+        </button>
+        {open && placement ? (
+          <div
+            ref={popupRef}
+            className="model-picker__popup"
+            style={{
+              left: placement.left,
+              top: placement.top,
+              bottom: placement.bottom,
+              width: placement.width,
+              maxHeight: placement.maxHeight,
+            }}
+          >
+            <div className="model-picker__search">
+              <Icon name="search" size={15} />
+              <input
+                ref={searchRef}
+                type="search"
+                className="model-picker__search-input"
+                placeholder="Search models"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setActive(0)
+                }}
+                onKeyDown={handleSearchKeyDown}
+                aria-label={`Search models for ${label}`}
+                role="combobox"
+                aria-expanded="true"
+                aria-controls={listID}
+                aria-autocomplete="list"
+                aria-activedescendant={
+                  activeOption ? `${listID}-option-${activeIndex}` : undefined
+                }
+              />
+            </div>
+            <div
+              className="model-picker__list"
+              role="listbox"
+              id={listID}
+              aria-labelledby={labelID}
+            >
+              {options.map((option, index) => {
+                const heading =
+                  option.group && option.group !== options[index - 1]?.group
+                    ? option.group
+                    : null
+                return (
+                  <Fragment key={`${option.key}-${index}`}>
+                    {heading ? (
+                      <div className="model-picker__group" aria-hidden="true">
+                        {heading}
+                      </div>
+                    ) : null}
+                    <div
+                      id={`${listID}-option-${index}`}
+                      role="option"
+                      aria-selected={option.value === value}
+                      className={`model-picker__option${
+                        index === activeIndex ? " is-active" : ""
+                      }${option.value === value ? " is-selected" : ""}`}
+                      onMouseEnter={() => setActive(index)}
+                      onClick={() => choose(option)}
+                    >
+                      <span className="model-picker__option-label">{option.label}</span>
+                      {option.value === value ? <Icon name="check" size={14} /> : null}
+                    </div>
+                  </Fragment>
+                )
+              })}
+              {query.trim() && filterGroupedModels(grouped, query).length === 0 ? (
+                <div className="model-picker__empty">No models match</div>
+              ) : null}
+            </div>
+          </div>
         ) : null}
-        {query.trim() && filteredGrouped.length === 0 ? (
-          <option disabled>No models match</option>
-        ) : null}
-        {filteredGrouped.map(([provider, list]) => (
-          <optgroup key={provider} label={provider}>
-            {list.map((model) => (
-              <option key={`${model.providerID}|${model.id}`} value={`${model.providerID}|${model.id}`}>
-                {model.name}
-                {model.free ? " · free" : ""}
-              </option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+      </div>
       <span className="field__hint">{describeModel(models, selected) ?? hint}</span>
-    </label>
+    </div>
   )
 }
 
