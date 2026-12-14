@@ -1,9 +1,11 @@
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { test } from "node:test"
 import {
   PREFERRED_SERVER_PORT,
   isPortAvailable,
+  parseRememberedPort,
   selectServerPort,
 } from "./server-port"
 
@@ -30,19 +32,25 @@ test("returns the preferred port when it is available without finding an ephemer
   assert.equal(ephemeralCalled, false)
 })
 
-test("uses an ephemeral port without probing the preferred port when preferEphemeral is set", async () => {
-  let probed = false
-  const port = await selectServerPort({
-    preferredPort: PREFERRED_SERVER_PORT,
-    preferEphemeral: true,
-    isAvailable: async () => {
-      probed = true
-      return true
-    },
-    findFreePort: async () => 54321,
-  })
-  assert.equal(port, 54321)
-  assert.equal(probed, false)
+test("main keeps one renderer origin across launches", () => {
+  const source = readFileSync(new URL("./main.ts", import.meta.url), "utf8")
+  assert.match(
+    source,
+    /preferredPort: rememberedPort\(\)/,
+    "main must prefer the remembered port so the renderer origin (and its localStorage preferences) stays stable",
+  )
+  assert.doesNotMatch(source, /preferEphemeral/)
+})
+
+test("parseRememberedPort accepts only real port numbers", () => {
+  assert.equal(parseRememberedPort(null), null)
+  assert.equal(parseRememberedPort(""), null)
+  assert.equal(parseRememberedPort("4310"), 4310)
+  assert.equal(parseRememberedPort(" 54321\n"), 54321)
+  assert.equal(parseRememberedPort("0"), null)
+  assert.equal(parseRememberedPort("65536"), null)
+  assert.equal(parseRememberedPort("12.5"), null)
+  assert.equal(parseRememberedPort("not-a-port"), null)
 })
 
 test("falls back to an ephemeral port when the preferred port is occupied", async () => {

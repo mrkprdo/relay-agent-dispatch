@@ -65,10 +65,6 @@ export function Topbar({
             />
           </svg>
         </span>
-        <div className="brand__text">
-          <span className="brand__name">Relay</span>
-          <span className="brand__sub">agent dispatch</span>
-        </div>
       </div>
 
       <button

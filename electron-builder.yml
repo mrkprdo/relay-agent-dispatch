@@ -2,6 +2,11 @@ appId: com.relay.dispatch
 productName: Relay
 asar: false
 detectUpdateChannel: false
+electronFuses:
+  enableCookieEncryption: true
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  grantFileProtocolExtraPrivileges: false
 directories:
   output: release
 files:

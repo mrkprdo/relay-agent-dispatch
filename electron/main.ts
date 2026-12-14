@@ -18,7 +18,7 @@ import {
 } from "node:fs"
 import { get } from "node:http"
 import { join } from "node:path"
-import { selectServerPort } from "./server-port"
+import { parseRememberedPort, selectServerPort } from "./server-port"
 import { restartDelayForAttempt } from "./restart-backoff"
 import { autoUpdater } from "electron-updater"
 import { WINDOW_CONTROL_CHANNELS } from "../shared/window-controls"
@@ -85,6 +85,26 @@ function updatesDir(): string {
   return override ? override : join(app.getPath("userData"), "updates")
 }
 
+function rememberedPortFile(): string {
+  return join(app.getPath("userData"), "server-port")
+}
+
+function rememberedPort(): number | null {
+  try {
+    return parseRememberedPort(readFileSync(rememberedPortFile(), "utf8"))
+  } catch {
+    return null
+  }
+}
+
+function rememberPort(port: number): void {
+  try {
+    writeFileSync(rememberedPortFile(), String(port))
+  } catch {
+    // Port memory only keeps the renderer origin stable across launches.
+  }
+}
+
 function serverLogStream(): WriteStream | null {
   if (serverLogStreamInstance) return serverLogStreamInstance
   try {
@@ -144,7 +164,9 @@ async function startServer(): Promise<string> {
   if (serverStarting) return serverStarting
   const task = (async (): Promise<string> => {
     serverFailure = null
-    const port = await selectServerPort({ preferEphemeral: app.isPackaged })
+    const port = await selectServerPort({
+      preferredPort: rememberedPort() ?? undefined,
+    })
     serverPort = port
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -191,6 +213,7 @@ async function startServer(): Promise<string> {
     })
     const url = `http://127.0.0.1:${port}`
     await waitForHttp(`${url}/api/state`, 30_000, () => serverProcess === null)
+    rememberPort(port)
     return url
   })()
   serverStarting = task
@@ -229,6 +252,7 @@ function createWindow(url: string, lockDownCsp: boolean): BrowserWindow {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      devTools: !app.isPackaged,
     },
   })
   mainWindow = win
@@ -507,6 +531,19 @@ function windowFromSender(
   return mainWindow && event.sender === mainWindow.webContents ? mainWindow : null
 }
 
+function lockDownProductionFeatures(): void {
+  app.on("browser-window-created", (_event, win) => {
+    win.webContents.on("before-input-event", (event, input) => {
+      if (input.type !== "keyDown") return
+      const key = input.key.toLowerCase()
+      const reload = key === "f5" || (input.control && key === "r")
+      if (reload) event.preventDefault()
+    })
+    if (!app.isPackaged) return
+    win.webContents.on("devtools-opened", () => win.webContents.closeDevTools())
+  })
+}
+
 function registerWindowControlHandlers(): void {
   ipcMain.on(WINDOW_CONTROL_CHANNELS.minimize, (event) => {
     windowFromSender(event)?.minimize()
@@ -529,6 +566,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
   registerWindowControlHandlers()
+  lockDownProductionFeatures()
   app.on("second-instance", () => {
     if (!mainWindow) return
     if (mainWindow.isMinimized()) mainWindow.restore()

@@ -2,6 +2,12 @@ import { createServer } from "node:net"
 
 export const PREFERRED_SERVER_PORT = 4310
 
+export function parseRememberedPort(raw: string | null): number | null {
+  if (!raw) return null
+  const value = Number(raw.trim())
+  return Number.isInteger(value) && value > 0 && value < 65536 ? value : null
+}
+
 export function isPortAvailable(port: number, host = "127.0.0.1"): Promise<boolean> {
   return new Promise((resolvePromise) => {
     const probe = createServer()
@@ -30,7 +36,6 @@ export function findFreePort(host = "127.0.0.1"): Promise<number> {
 export interface ServerPortOptions {
   preferredPort?: number
   host?: string
-  preferEphemeral?: boolean
   isAvailable?: (port: number, host: string) => Promise<boolean>
   findFreePort?: () => Promise<number>
 }
@@ -42,6 +47,5 @@ export async function selectServerPort(
   const host = options.host ?? "127.0.0.1"
   const isAvailable = options.isAvailable ?? isPortAvailable
   const findEphemeral = options.findFreePort ?? (() => findFreePort(host))
-  if (options.preferEphemeral) return findEphemeral()
   return (await isAvailable(preferredPort, host)) ? preferredPort : findEphemeral()
 }

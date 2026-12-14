@@ -76,6 +76,38 @@ test("preload exposes relayWindow and relayUpdates bridges", () => {
   assert.ok(preloadSource.includes('contextBridge.exposeInMainWorld("relayUpdates", updates)'))
 })
 
+test("packaged builds disable devtools and close them if opened", () => {
+  assert.ok(
+    mainSource.includes("devTools: !app.isPackaged"),
+    "webPreferences must disable devtools outside development",
+  )
+  assert.ok(
+    mainSource.includes(
+      'win.webContents.on("devtools-opened", () => win.webContents.closeDevTools())',
+    ),
+    "packaged builds must close devtools if something opens them",
+  )
+  assert.ok(
+    mainSource.includes("if (!app.isPackaged) return"),
+    "the devtools guard must only apply to packaged builds",
+  )
+})
+
+test("reload shortcuts are blocked before the page sees them", () => {
+  assert.ok(
+    mainSource.includes('win.webContents.on("before-input-event"'),
+    "main must intercept reload keys with before-input-event",
+  )
+  assert.ok(
+    mainSource.includes('key === "f5" || (input.control && key === "r")'),
+    "F5 and Ctrl+R (which also covers Ctrl+Shift+R) must be matched",
+  )
+  assert.ok(
+    mainSource.includes("if (reload) event.preventDefault()"),
+    "reload keys must be prevented, not just observed",
+  )
+})
+
 test("update requests flow preload send to main on, with no handle registrations", () => {
   assert.deepEqual(callKeys(preloadSource, "ipcRenderer.send", "UPDATE_CHANNELS"), ["checkRequest", "downloadRequest", "installRequest"])
   assert.deepEqual(callKeys(mainSource, "ipcMain.on", "UPDATE_CHANNELS"), ["checkRequest", "downloadRequest", "installRequest"])
