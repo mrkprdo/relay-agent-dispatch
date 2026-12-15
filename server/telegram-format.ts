@@ -336,8 +336,19 @@ export function formatJob(task: Task, projectPath: string): string {
     lines.push(`Cost: $${task.cost.toFixed(task.cost < 1 ? 3 : 2)}`)
   }
   if (tokenUsageTotal(task.tokens) > 0) {
+    const usage = task.tokens
+    const parts = [
+      `in ${usage.input.toLocaleString()}`,
+      `out ${usage.output.toLocaleString()}`,
+    ]
+    if (usage.reasoning > 0) parts.push(`reasoning ${usage.reasoning.toLocaleString()}`)
+    if (usage.cacheRead > 0 || usage.cacheWrite > 0) {
+      parts.push(
+        `cache ${usage.cacheRead.toLocaleString()}/${usage.cacheWrite.toLocaleString()}`,
+      )
+    }
     lines.push(
-      `Tokens used: ${tokenUsageTotal(task.tokens).toLocaleString()} (in ${task.tokens.input.toLocaleString()} · out ${task.tokens.output.toLocaleString()})`,
+      `Tokens used: ${tokenUsageTotal(usage).toLocaleString()} (${parts.join(" · ")})`,
     )
   }
   if (task.error) {

@@ -27,7 +27,13 @@ export function normalizeModelChoice(raw: unknown): ModelChoice | null {
 }
 
 export function tokenUsageTotal(tokens: TokenUsage): number {
-  return tokens.input + tokens.output
+  return (
+    tokens.input +
+    tokens.output +
+    tokens.reasoning +
+    tokens.cacheRead +
+    tokens.cacheWrite
+  )
 }
 
 export function addTokenUsage(into: TokenUsage, delta: TokenUsage): TokenUsage {

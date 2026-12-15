@@ -1,7 +1,8 @@
 import { useState } from "react"
 import type { Task, TokenUsage } from "../../shared/types"
+import { tokenUsageTotal } from "../../shared/usage"
 import { buildAnalytics } from "../lib/analytics"
-import { formatCost, formatTokenCount, plural, statusLabel, statusTone } from "../lib/format"
+import { formatCost, formatTokenCount, plural, statusLabel, statusTone, tokenBreakdown } from "../lib/format"
 import { Sheet } from "./Sheet"
 
 export type AnalyticsView = "day" | "job" | "model"
@@ -48,8 +49,10 @@ function share(part: number, whole: number): number {
   return whole > 0 ? part / whole : 0
 }
 
-function cacheHitRate(tokens: Pick<TokenUsage, "input" | "cacheRead">): number {
-  const cacheable = tokens.input + tokens.cacheRead
+function cacheHitRate(
+  tokens: Pick<TokenUsage, "input" | "cacheRead" | "cacheWrite">,
+): number {
+  const cacheable = tokens.input + tokens.cacheRead + tokens.cacheWrite
   return cacheable > 0 ? tokens.cacheRead / cacheable : 0
 }
 
@@ -228,12 +231,14 @@ function StatusCell({ status }: { status: Task["status"] }) {
 }
 
 function TokenMix({ tokens }: { tokens: TokenUsage }) {
-  const counted = tokens.input + tokens.output
-  const extras = [
+  const counted = tokenUsageTotal(tokens)
+  const segments = [
+    { key: "input", label: "Input", value: tokens.input },
+    { key: "output", label: "Output", value: tokens.output },
     { key: "reasoning", label: "Reasoning", value: tokens.reasoning },
-    { key: "cacheRead", label: "Cache read", value: tokens.cacheRead },
-    { key: "cacheWrite", label: "Cache write", value: tokens.cacheWrite },
-  ].filter((entry) => entry.value > 0)
+    { key: "cache-read", label: "Cache read", value: tokens.cacheRead },
+    { key: "cache-write", label: "Cache write", value: tokens.cacheWrite },
+  ]
   return (
     <section className="analytics__mix" aria-label="Token mix">
       <div className="analytics__mix-head">
@@ -241,31 +246,31 @@ function TokenMix({ tokens }: { tokens: TokenUsage }) {
         <span className="analytics__mix-total">{formatTokenCount(counted)} counted</span>
       </div>
       <div className="analytics__mix-bar" aria-hidden="true">
-        {tokens.input > 0 ? (
-          <span
-            className="analytics__mix-seg analytics__mix-seg--input"
-            style={{ flexGrow: tokens.input }}
-          />
-        ) : null}
-        {tokens.output > 0 ? (
-          <span
-            className="analytics__mix-seg analytics__mix-seg--output"
-            style={{ flexGrow: tokens.output }}
-          />
-        ) : null}
+        {segments.map((entry) =>
+          entry.value > 0 ? (
+            <span
+              key={entry.key}
+              className={`analytics__mix-seg analytics__mix-seg--${entry.key}`}
+              style={{ flexGrow: entry.value }}
+            />
+          ) : null,
+        )}
         {counted === 0 ? <span className="analytics__mix-seg analytics__mix-seg--empty" /> : null}
       </div>
       <ul className="analytics__mix-legend">
-        <li className="analytics__mix-item">
-          <span className="analytics__mix-dot analytics__mix-dot--input" aria-hidden="true" />
-          Input <strong>{formatTokenCount(tokens.input)}</strong>
-        </li>
-        <li className="analytics__mix-item">
-          <span className="analytics__mix-dot analytics__mix-dot--output" aria-hidden="true" />
-          Output <strong>{formatTokenCount(tokens.output)}</strong>
-        </li>
-        {extras.map((entry) => (
-          <li key={entry.key} className="analytics__mix-item analytics__mix-item--muted">
+        {segments.map((entry) => (
+          <li
+            key={entry.key}
+            className={`analytics__mix-item${
+              entry.key === "input" || entry.key === "output"
+                ? ""
+                : " analytics__mix-item--muted"
+            }`}
+          >
+            <span
+              className={`analytics__mix-dot analytics__mix-dot--${entry.key}`}
+              aria-hidden="true"
+            />
             {entry.label} <strong>{formatTokenCount(entry.value)}</strong>
           </li>
         ))}
@@ -324,7 +329,7 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
         <AnalyticsTotal
           label="Total tokens"
           value={formatTokenCount(totals.totalTokens)}
-          hint={`${formatTokenCount(totals.tokens.input)} in · ${formatTokenCount(totals.tokens.output)} out`}
+          hint={tokenBreakdown(totals.tokens) || "0 in · 0 out"}
         />
         <AnalyticsTotal
           label="Cost"

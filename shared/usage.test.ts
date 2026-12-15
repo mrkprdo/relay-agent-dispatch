@@ -11,22 +11,22 @@ import {
   zeroTokenUsage,
 } from "./usage"
 
-test("token usage total counts input and output without double-counting subsets", () => {
+test("token usage total counts input, output, reasoning and cache as disjoint buckets", () => {
   const usage = zeroTokenUsage()
   addTokenUsage(usage, { input: 10, output: 3, reasoning: 2, cacheRead: 5, cacheWrite: 1 })
   addTokenUsage(usage, { input: 1, output: 1, reasoning: 0, cacheRead: 0, cacheWrite: 0 })
   assert.deepEqual(usage, { input: 11, output: 4, reasoning: 2, cacheRead: 5, cacheWrite: 1 })
-  assert.equal(tokenUsageTotal(usage), 15)
+  assert.equal(tokenUsageTotal(usage), 23)
 })
 
-test("token usage total treats cache and reasoning as subsets of in/out", () => {
+test("token usage total adds every bucket because OpenCode reports them separately", () => {
   assert.equal(
     tokenUsageTotal({ input: 11, output: 4, reasoning: 2, cacheRead: 5, cacheWrite: 1 }),
-    15,
+    23,
   )
   assert.equal(
     tokenUsageTotal({ input: 0, output: 0, reasoning: 9, cacheRead: 7, cacheWrite: 3 }),
-    0,
+    19,
   )
 })
 

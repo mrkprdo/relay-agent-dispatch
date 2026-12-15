@@ -111,7 +111,7 @@ test("buildAnalytics gives zero totals and empty rows for an empty task list", (
   assert.deepEqual(analytics.events, [])
 })
 
-test("buildAnalytics counts only input and output tokens in token totals", () => {
+test("buildAnalytics totals every reported token bucket", () => {
   const usage = tokens(10, 5, { reasoning: 99, cacheRead: 40, cacheWrite: 8 })
   const task = makeTask({
     tokens: usage,
@@ -119,10 +119,10 @@ test("buildAnalytics counts only input and output tokens in token totals", () =>
     subtasks: [makeSubtask({ tokens: usage, cost: 2, finishedAt: dayDate(2) })],
   })
   const analytics = buildAnalytics([task])
-  assert.equal(analytics.totals.totalTokens, 15)
+  assert.equal(analytics.totals.totalTokens, 162)
   assert.deepEqual(analytics.totals.tokens, usage)
-  assert.equal(analytics.perJob[0]?.totalTokens, 15)
-  assert.equal(analytics.perModel[0]?.totalTokens, 15)
+  assert.equal(analytics.perJob[0]?.totalTokens, 162)
+  assert.equal(analytics.perModel[0]?.totalTokens, 162)
   assert.equal(analytics.totals.residualEventCount, 0)
 })
 
@@ -562,9 +562,9 @@ test("buildAnalytics computes cache hit rate, averages, busiest day and top mode
     ],
   })
   const analytics = buildAnalytics([task])
-  assert.equal(analytics.totals.totalTokens, 120)
+  assert.equal(analytics.totals.totalTokens, 420)
   assert.equal(analytics.insights.cacheHitRate, 0.75)
-  assert.equal(analytics.insights.averageTokensPerJob, 120)
+  assert.equal(analytics.insights.averageTokensPerJob, 420)
   assert.equal(analytics.insights.averageCostPerJob, 2)
   assert.equal(analytics.insights.busiestDate, "2026-01-02")
   assert.equal(analytics.insights.topModel, "openai/gpt-5")

@@ -4836,6 +4836,18 @@ button.runner__now:hover {
   background: var(--md-sys-color-tertiary);
 }
 
+.analytics__mix-seg--reasoning {
+  background: var(--md-sys-color-secondary);
+}
+
+.analytics__mix-seg--cache-read {
+  background: var(--md-sys-color-outline);
+}
+
+.analytics__mix-seg--cache-write {
+  background: var(--md-sys-color-outline-variant);
+}
+
 .analytics__mix-seg--empty {
   flex: 1 1 auto;
   background: var(--md-sys-color-outline-variant);
@@ -4882,6 +4894,18 @@ button.runner__now:hover {
 
 .analytics__mix-dot--output {
   background: var(--md-sys-color-tertiary);
+}
+
+.analytics__mix-dot--reasoning {
+  background: var(--md-sys-color-secondary);
+}
+
+.analytics__mix-dot--cache-read {
+  background: var(--md-sys-color-outline);
+}
+
+.analytics__mix-dot--cache-write {
+  background: var(--md-sys-color-outline-variant);
 }
 
 .analytics__section-head {

@@ -383,7 +383,7 @@ test("totals strip shows tokens, cost, jobs, events and cache hit", () => {
   assert.equal(totalValue(html, "Jobs"), "2")
   assert.equal(totalValue(html, "Events"), "3")
   assert.equal(totalValue(html, "Cache hit"), "0%")
-  assert.ok(html.includes("280 in · 0 out"), "token total must show its split")
+  assert.ok(html.includes("in 280"), "token total must show its split")
   assert.ok(html.includes("2 with usage"), "job total must show jobs with usage")
   assert.ok(
     html.includes("2 tracked · 1 untracked"),
@@ -392,7 +392,7 @@ test("totals strip shows tokens, cost, jobs, events and cache hit", () => {
   assert.ok(html.includes("$1.40 / job"), "cost hint must show the per-job average")
 })
 
-test("token mix bar splits input and output and lists the remaining token fields", () => {
+test("token mix bar splits every bucket and lists each field", () => {
   const usage = tokens(60, 40, { reasoning: 10, cacheRead: 20, cacheWrite: 5 })
   const task = makeTask({
     tokens: usage,
@@ -400,13 +400,15 @@ test("token mix bar splits input and output and lists the remaining token fields
     subtasks: [makeSubtask({ tokens: usage, cost: 1, finishedAt: dayDate(1) })],
   })
   const html = renderBody({ tasks: [task], view: "day" })
-  assert.ok(html.includes("analytics__mix-seg--input"), "input segment must render")
-  assert.ok(html.includes("analytics__mix-seg--output"), "output segment must render")
-  assert.ok(html.includes("100 counted"), "mix header must show counted tokens")
+  for (const key of ["input", "output", "reasoning", "cache-read", "cache-write"]) {
+    assert.ok(html.includes(`analytics__mix-seg--${key}`), `${key} segment must render`)
+    assert.ok(html.includes(`analytics__mix-dot--${key}`), `${key} dot must render`)
+  }
+  assert.ok(html.includes("135 counted"), "mix header must count every bucket")
   for (const label of ["Reasoning", "Cache read", "Cache write"]) {
     assert.ok(html.includes(`${label} <strong>`), `${label} must render in the legend`)
   }
-  assert.equal(totalValue(html, "Cache hit"), "25%")
+  assert.equal(totalValue(html, "Cache hit"), "24%")
 })
 
 test("job and model tables show share meters, status dots and cache columns", () => {

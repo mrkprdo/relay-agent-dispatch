@@ -430,7 +430,7 @@ export function buildAnalytics(tasks: readonly Task[]): Analytics {
       busiestDate = date
     }
   }
-  const cacheableTokens = totalsTokens.input + totalsTokens.cacheRead
+  const cacheableTokens = totalsTokens.input + totalsTokens.cacheRead + totalsTokens.cacheWrite
   const insights: AnalyticsInsights = {
     cacheHitRate: cacheableTokens > 0 ? totalsTokens.cacheRead / cacheableTokens : 0,
     averageTokensPerJob:

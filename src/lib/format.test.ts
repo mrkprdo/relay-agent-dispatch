@@ -2,21 +2,21 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { formatTokenCount, formatTokens, modelLabel, tokenBreakdown } from "./format"
 
-test("token total no longer double-counts cache or reasoning subsets", () => {
+test("token total sums input, output, reasoning and cache buckets", () => {
   assert.equal(
     formatTokens({ input: 11, output: 4, reasoning: 2, cacheRead: 5, cacheWrite: 1 }),
-    "15",
+    "23",
   )
   assert.equal(
     formatTokens({ input: 0, output: 0, reasoning: 9, cacheRead: 7, cacheWrite: 3 }),
-    "0",
+    "19",
   )
 })
 
-test("token breakdown renders cache and reasoning as sub-parts of in/out", () => {
+test("token breakdown lists each disjoint bucket", () => {
   assert.equal(
     tokenBreakdown({ input: 11, output: 4, reasoning: 2, cacheRead: 5, cacheWrite: 1 }),
-    "in 11 (cache 5/1) · out 4 (reasoning 2)",
+    "in 11 · out 4 · reasoning 2 · cache 5/1",
   )
   assert.equal(
     tokenBreakdown({ input: 11, output: 4, reasoning: 0, cacheRead: 0, cacheWrite: 0 }),

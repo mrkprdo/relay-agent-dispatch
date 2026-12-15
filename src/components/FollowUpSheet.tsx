@@ -45,6 +45,7 @@ export function FollowUpSheet({
   const [confirmWorktree, setConfirmWorktree] = useState(false)
   const [estimate, setEstimate] = useState<number | null>(null)
   const attachmentInputRef = useRef<AttachmentInputHandle>(null)
+  const selected = targets.find((subtask) => subtask.sessionID === sessionID)
 
   useEffect(() => {
     if (!open) return
@@ -68,7 +69,7 @@ export function FollowUpSheet({
     const timer = setTimeout(() => {
       void import("../lib/tokenizer")
         .then(({ estimateTokenCount }) => {
-          if (!cancelled) setEstimate(estimateTokenCount(text))
+          if (!cancelled) setEstimate(estimateTokenCount(text, selected?.model?.id))
         })
         .catch(() => {
           if (!cancelled) setEstimate(null)
@@ -78,7 +79,7 @@ export function FollowUpSheet({
       cancelled = true
       clearTimeout(timer)
     }
-  }, [open, text])
+  }, [open, text, selected?.model?.id])
 
   async function submit(createWorktree = false, event?: FormEvent) {
     event?.preventDefault()
@@ -116,7 +117,6 @@ export function FollowUpSheet({
     }
   }
 
-  const selected = targets.find((subtask) => subtask.sessionID === sessionID)
   const needsWorktree = followUpNeedsWorktree(task, quickShot)
   const promotesQuickShot = task?.quickShot === true && !quickShot
   const isMergedWorktree = task?.worktree?.status === "merged"
@@ -210,7 +210,7 @@ export function FollowUpSheet({
                   ? `This is sent to the agent in the selected session, not to the harness. ${replacedWorktreeCopy} Relay will create a new worktree from the current HEAD and run the follow-up there in the selected session.`
                   : "This is sent to the agent in the selected session, not to the harness. It keeps working in the same tree."}
             {estimate !== null ? (
-              <> ≈ {formatTokenCount(estimate)} tokens (estimate)</>
+              <> · this message ≈ {formatTokenCount(estimate)} tokens (estimate)</>
             ) : null}
           </span>
           <textarea
