@@ -257,9 +257,9 @@ svg {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  gap: 14px;
-  height: 64px;
-  padding: 0 20px;
+  gap: 10px;
+  height: 48px;
+  padding: 0 16px;
   background: var(--md-sys-color-surface);
   transition: background-color var(--md-sys-motion-duration-short) linear;
 }
@@ -310,8 +310,8 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 42px;
-  height: 42px;
+  width: 32px;
+  height: 32px;
   flex: 0 0 auto;
 }
 
@@ -324,10 +324,10 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 .project-chip {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 40px;
+  gap: 6px;
+  height: 32px;
   max-width: min(420px, 32vw);
-  padding: 0 14px 0 12px;
+  padding: 0 12px 0 10px;
   border: 1px solid var(--md-sys-color-outline-variant);
   border-radius: var(--md-sys-shape-corner-full);
   background: var(--md-sys-color-surface-container-low);
@@ -348,9 +348,9 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 .project-chip__name {
   overflow: hidden;
   min-width: 0;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   font-weight: 600;
-  line-height: 1.25rem;
+  line-height: 1rem;
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
@@ -520,6 +520,11 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
 
 .icon-button:focus-visible::before {
   box-shadow: inset 0 0 0 3px var(--md-sys-color-secondary);
+}
+
+.topbar .icon-button {
+  width: 32px;
+  height: 32px;
 }
 
 /* ---------- Layout ---------- */
@@ -5838,13 +5843,42 @@ button.runner__now:hover {
 }
 
 .terminal-panel {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--md-sys-color-outline-variant);
-  background: var(--md-sys-color-surface-container-lowest);
+  border-top: 2px solid var(--md-sys-color-outline-variant);
+  background: var(--md-sys-color-surface-container-low);
   color: var(--md-sys-color-on-surface);
   animation: terminal-in var(--md-sys-motion-duration-medium) var(--md-sys-motion-easing-emphasized);
+}
+
+.terminal-panel::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: -5px;
+  z-index: 2;
+  height: 10px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.terminal-panel::before:hover,
+.terminal-panel.is-resizing::before {
+  background: color-mix(in srgb, var(--md-sys-color-primary) 28%, transparent);
+}
+
+.terminal-panel.is-resizing {
+  border-top-color: var(--md-sys-color-primary);
+}
+
+html[data-theme="dark"] .terminal-panel {
+  background: var(--md-sys-color-surface-container-lowest);
+}
+
+.terminal-panel .terminal-host {
+  background: inherit;
 }
 
 @keyframes terminal-in {
@@ -5858,34 +5892,13 @@ button.runner__now:hover {
   }
 }
 
-.terminal-resize {
-  display: grid;
-  place-items: center;
-  height: 14px;
-  flex: 0 0 auto;
-  cursor: ns-resize;
-  touch-action: none;
-}
-
-.terminal-resize span {
-  width: 44px;
-  height: 4px;
-  border-radius: var(--md-sys-shape-corner-full);
-  background: color-mix(in srgb, currentColor 35%, transparent);
-  transition: background-color var(--md-sys-motion-duration-short) linear;
-}
-
-.terminal-resize:hover span {
-  background: color-mix(in srgb, currentColor 65%, transparent);
-}
-
 .terminal-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  height: 38px;
+  gap: 6px;
+  height: 32px;
   flex: 0 0 auto;
-  padding: 0 8px 0 14px;
+  padding: 0 6px 0 10px;
   border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent);
   line-height: 1;
 }
@@ -5943,7 +5956,7 @@ button.runner__now:hover {
 .terminal-head__shell {
   align-self: center;
   flex: 0 0 auto;
-  height: 28px;
+  height: 24px;
   max-width: 168px;
   padding: 0 6px;
   border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
@@ -5963,8 +5976,8 @@ button.runner__now:hover {
 .terminal-head__button {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
   color: inherit;
   transition: background-color var(--md-sys-motion-duration-short) linear;
@@ -5974,74 +5987,34 @@ button.runner__now:hover {
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
-.terminal-output {
+.terminal-host {
+  position: relative;
   flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  padding: 10px 14px;
+  padding: 8px 10px 10px;
+  overflow: hidden;
 }
 
-.terminal-output__text {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 0.78125rem;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  tab-size: 8;
+.terminal-host .xterm {
+  height: 100%;
 }
 
-.terminal-output__hint {
+.terminal-host .xterm-viewport {
+  scrollbar-width: thin;
+}
+
+.terminal-hint {
+  position: absolute;
+  right: 18px;
+  bottom: 14px;
+  left: 18px;
   max-width: 72ch;
-  margin-top: 8px;
+  margin: 0;
   color: color-mix(in srgb, currentColor 68%, transparent);
   font-size: 0.75rem;
   line-height: 1.5;
-}
-
-.terminal-output__hint code {
-  padding: 1px 5px;
-  border-radius: var(--md-sys-shape-corner-extra-small);
-  background: color-mix(in srgb, currentColor 14%, transparent);
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-}
-
-.terminal-inputrow {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 42px;
-  flex: 0 0 auto;
-  padding: 0 12px;
-  border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent);
-}
-
-.terminal-inputrow:focus-within {
-  box-shadow: inset 0 0 0 2px
-    color-mix(in srgb, var(--md-sys-color-primary) 60%, transparent);
-}
-
-.terminal-inputrow__prompt {
-  flex: 0 0 auto;
-  font-family: var(--font-mono);
-  font-size: 0.9375rem;
-  opacity: 0.7;
-}
-
-.terminal-inputrow__input {
-  flex: 1 1 auto;
-  min-width: 0;
-  border: 0;
-  outline: none;
-  background: transparent;
-  color: inherit;
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-}
-
-.terminal-inputrow__input::placeholder {
-  color: color-mix(in srgb, currentColor 52%, transparent);
+  pointer-events: none;
+  white-space: normal;
 }
 
 .terminal-head__button:disabled {
@@ -6051,48 +6024,6 @@ button.runner__now:hover {
 
 .terminal-head__button:disabled:hover::before {
   background: transparent;
-}
-
-.terminal-inputwrap {
-  position: relative;
-  flex: 0 0 auto;
-}
-
-.terminal-completions {
-  position: absolute;
-  right: 12px;
-  bottom: calc(100% + 6px);
-  left: 12px;
-  z-index: 10;
-  max-height: 184px;
-  padding: 4px;
-  overflow-y: auto;
-  border: 1px solid var(--md-sys-color-outline-variant);
-  border-radius: var(--md-sys-shape-corner-medium);
-  background: var(--md-sys-color-surface-container-high);
-  color: var(--md-sys-color-on-surface);
-  box-shadow: var(--md-sys-elevation-level3);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.4;
-}
-
-.terminal-completions__option {
-  padding: 5px 8px;
-  overflow: hidden;
-  border-radius: var(--md-sys-shape-corner-extra-small);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.terminal-completions__option:hover {
-  background: color-mix(in srgb, currentColor 10%, transparent);
-}
-
-.terminal-completions__option.is-selected {
-  background: var(--md-sys-color-primary-container);
-  color: var(--md-sys-color-on-primary-container);
 }
 
 /* ---------- Snackbars ---------- */
@@ -6720,10 +6651,10 @@ button.runner__now:hover {
 
   .topbar {
     height: auto;
-    min-height: 64px;
+    min-height: 48px;
     flex-wrap: wrap;
-    gap: 10px;
-    padding: 10px 14px;
+    gap: 8px;
+    padding: 8px 12px;
   }
 
   .topbar__brand {
@@ -7274,7 +7205,8 @@ button.runner__now:hover {
 }
 
 /* Density pass: compact spacing/type, shorter chrome. */
-.topbar { height: 52px; padding: 0 12px; gap: 8px; }
+.topbar { height: 44px; padding: 0 12px; gap: 8px; }
+.topbar .button--small { height: 32px; }
 .queue__subtitle { display: none; }
 .queue { border-radius: 18px; }
 .queue__head { padding: 12px 14px 0; }

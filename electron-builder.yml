@@ -1,6 +1,7 @@
 appId: com.relay.dispatch
 productName: Relay
 asar: false
+npmRebuild: false
 detectUpdateChannel: false
 electronFuses:
   enableCookieEncryption: true
@@ -16,6 +17,7 @@ files:
   - package.json
   - LICENSE
   - "!node_modules/**"
+  - node_modules/node-pty/**
   - "!**/*.map"
 win:
   target: nsis

@@ -41,7 +41,7 @@ test("every build bundles for node22 without sourcemaps", () => {
   }
 })
 
-test("server bundle is esm with a createRequire banner and no electron external", () => {
+test("server bundle is esm with a createRequire banner and keeps node-pty external", () => {
   const [server] = blocks
   assert.ok(server.includes('entryPoints: ["server/index.ts"]'))
   assert.ok(server.includes('outfile: "dist-electron/server.mjs"'))
@@ -52,6 +52,10 @@ test("server bundle is esm with a createRequire banner and no electron external"
     ),
   )
   assert.ok(!server.includes('external: ["electron"]'))
+  assert.ok(
+    server.includes('external: ["node-pty"]'),
+    "node-pty is a native module and must stay external",
+  )
 })
 
 test("main bundle is cjs with electron external", () => {

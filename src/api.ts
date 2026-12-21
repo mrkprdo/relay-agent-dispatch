@@ -12,13 +12,13 @@ import type {
   ServerAgent,
   ServerControl,
   ServerControlKind,
+  TerminalResizeInput,
   TerminalShellId,
   TerminalShellInfo,
   ServerModel,
   Task,
   TaskDiff,
   TaskFileDiff,
-  TerminalCompletionCandidate,
   TelegramTestResult,
   Transcript,
   UpdateSettingsInput,
@@ -73,14 +73,13 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ data }),
     }),
+  terminalResize: (size: TerminalResizeInput) =>
+    request<{ ok: boolean }>("/api/terminal/resize", {
+      method: "POST",
+      body: JSON.stringify(size),
+    }),
   terminalInterrupt: () =>
     request<{ ok: boolean }>("/api/terminal/interrupt", { method: "POST" }),
-  terminalCompletions: async (dir: string): Promise<TerminalCompletionCandidate[]> => {
-    const { entries } = await request<{ entries: TerminalCompletionCandidate[] }>(
-      `/api/terminal/completions?dir=${encodeURIComponent(dir)}`,
-    )
-    return entries
-  },
   terminalRestart: (shellId?: TerminalShellId) =>
     request<{ ok: boolean }>("/api/terminal/restart", {
       method: "POST",

@@ -159,16 +159,13 @@ test("testTelegram leaves an absent token absent", async () => {
   assert.deepEqual(bodyOf(lastCall()), { chatIDs: ["1"] })
 })
 
-test("terminalCompletions unwraps entries and URI-encodes the directory", async () => {
-  const entries = [
-    { name: "alpha", isDirectory: true },
-    { name: "beta.txt", isDirectory: false },
-  ]
-  stubFetch(() => jsonResponse({ entries }))
-  const dir = "C:\\my dir&more"
-  const result = await api.terminalCompletions(dir)
-  assert.deepEqual(result, entries)
-  assert.equal(lastCall().url, `/api/terminal/completions?dir=${encodeURIComponent(dir)}`)
+test("terminalResize POSTs the size as JSON", async () => {
+  stubFetch(() => jsonResponse({ ok: true }))
+  await api.terminalResize({ cols: 120, rows: 30 })
+  const call = lastCall()
+  assert.equal(call.url, "/api/terminal/resize")
+  assert.equal(call.init?.method, "POST")
+  assert.deepEqual(bodyOf(call), { cols: 120, rows: 30 })
 })
 
 test("removeProject sends DELETE with the URI-encoded path", async () => {

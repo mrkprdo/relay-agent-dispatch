@@ -732,8 +732,7 @@ function makeCaptures(baseUrl) {
       actions: [
         { type: "waitForSelector", selector: ".terminal-bar__toggle" },
         { type: "click", selector: ".terminal-bar__toggle" },
-        { type: "waitForSelector", selector: ".terminal-panel" },
-        { type: "submitLine", selector: ".terminal-inputrow__input", value: "git status --short --branch" },
+        { type: "waitForSelector", selector: ".terminal-panel .xterm-screen" },
         { type: "wait", ms: 2500 },
       ],
     },

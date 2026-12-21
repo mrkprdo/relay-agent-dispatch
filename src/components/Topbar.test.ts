@@ -3,6 +3,25 @@ import { readFileSync } from "node:fs"
 import { test } from "node:test"
 
 const topbar = readFileSync(new URL("./Topbar.tsx", import.meta.url), "utf8")
+const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8")
+
+function ruleHeight(selector: string): string {
+  const start = styles.indexOf(`${selector} {`)
+  assert.ok(start !== -1, `${selector} rule must exist`)
+  const body = styles.slice(start, styles.indexOf("}", start))
+  const match = body.match(/height:\s*(\d+)px/)
+  assert.ok(match?.[1], `${selector} must declare a pixel height`)
+  return match[1]
+}
+
+test("Topbar controls share one compact 32px height", () => {
+  assert.equal(ruleHeight(".brand-mark"), "32")
+  assert.equal(ruleHeight(".project-chip"), "32")
+  assert.equal(ruleHeight(".git-chip"), "32")
+  assert.equal(ruleHeight(".connection-chip"), "32")
+  assert.equal(ruleHeight(".topbar .icon-button"), "32")
+  assert.ok(styles.includes(".topbar { height: 44px;"), "density pass must keep the bar at 44px")
+})
 const app = readFileSync(new URL("../App.tsx", import.meta.url), "utf8")
 
 function analyticsButton(source: string): string {

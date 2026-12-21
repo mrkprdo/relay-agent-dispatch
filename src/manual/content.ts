@@ -179,8 +179,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/components/TerminalPanel.tsx",
     paragraphs: [
       "A resizable shell panel is docked at the bottom and toggled with Ctrl+J. Each project keeps its own terminal session, and switching projects does not stop it or the processes running in it.",
-      "Tab completes commands and file paths relative to the project folder, and Ctrl+C interrupts a running command. The panel is a piped shell, not a pseudo-terminal, so full-screen programs such as vim, less, and an interactive opencode session belong in a real terminal window.",
-      "Interrupting a shell builtin loop may still need the terminal restart button, and a cd typed into the shell is not tracked for later completions.",
+      "This is a real pseudo-terminal (ConPTY on Windows), so full-screen programs such as vim, less, and an interactive opencode session run inside the panel. Tab completes inside the shell itself, Ctrl+C copies a selection or interrupts the running command, and the panel resizes the shell as you resize it.",
+      "Use the shell picker to switch between PowerShell, Command Prompt, Git Bash, and WSL. Switching shells or pressing the restart button starts a fresh shell in the project folder.",
     ],
   },
   {

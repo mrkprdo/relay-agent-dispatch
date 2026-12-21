@@ -1,24 +1,16 @@
-import {
-  execFile,
-  execFileSync,
-  spawn,
-  spawnSync,
-  type ChildProcess,
-} from "node:child_process"
-import { existsSync, type Dirent } from "node:fs"
-import { readdir, stat } from "node:fs/promises"
-import { homedir } from "node:os"
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
-import { StringDecoder } from "node:string_decoder"
+import { execFile, execFileSync, spawnSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { basename, dirname, join, resolve, sep } from "node:path"
+import { spawn as spawnPty, type IPty } from "node-pty"
 import type {
-  TerminalCompletionCandidate,
   TerminalServerEvent,
   TerminalShellId,
   TerminalShellInfo,
 } from "../shared/types"
 
 const HISTORY_LIMIT = 200_000
-const COMPLETION_LIMIT = 200
+const DEFAULT_COLS = 120
+const DEFAULT_ROWS = 30
 const SHELL_ORDER: TerminalShellId[] = ["powershell", "cmd", "gitbash", "wsl"]
 
 export interface ShellCommand {
@@ -270,76 +262,10 @@ export function terminalCwdKey(cwd: string): string {
   return process.platform === "win32" ? trimmed.toLowerCase() : trimmed
 }
 
-function windowsChildPids(pid: number): number[] {
-  try {
-    const out = execFileSync(
-      "powershell.exe",
-      [
-        "-NoProfile",
-        "-Command",
-        `(Get-CimInstance Win32_Process -Filter "ParentProcessId = ${pid}") | ForEach-Object { "$($_.ProcessId) $($_.Name)" }`,
-      ],
-      { encoding: "utf8", windowsHide: true, timeout: 8000 },
-    )
-    const pids: number[] = []
-    for (const line of out.split(/\r?\n/)) {
-      const match = /^\s*(\d+)\s+(\S+)\s*$/.exec(line)
-      if (!match) continue
-      const name = (match[2] ?? "").toLowerCase()
-      if (name === "conhost.exe" || name === "openconsole.exe") continue
-      const value = Number(match[1])
-      if (Number.isInteger(value) && value > 0) pids.push(value)
-    }
-    return pids
-  } catch {
-    return []
-  }
-}
-
-export async function listTerminalCompletions(
-  cwd: string,
-  dirPart: string,
-): Promise<TerminalCompletionCandidate[]> {
-  const raw = dirPart
-  let target: string
-  if (!raw) {
-    target = resolve(cwd)
-  } else if (raw === "~") {
-    target = homedir()
-  } else if (raw.startsWith("~/") || raw.startsWith("~\\")) {
-    target = resolve(homedir(), raw.slice(2))
-  } else if (isAbsolute(raw) || /^[A-Za-z]:[\\/]/.test(raw) || /^[A-Za-z]:$/.test(raw)) {
-    target = resolve(raw)
-  } else {
-    target = resolve(cwd, raw)
-  }
-  let info: Awaited<ReturnType<typeof stat>>
-  try {
-    info = await stat(target)
-  } catch {
-    return []
-  }
-  if (!info.isDirectory()) return []
-  let dirents: Dirent[]
-  try {
-    dirents = await readdir(target, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  return dirents
-    .map((entry) => ({ name: entry.name, isDirectory: entry.isDirectory() }))
-    .sort((a, b) => {
-      if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
-      return a.name.localeCompare(b.name, undefined, { numeric: true })
-    })
-    .slice(0, COMPLETION_LIMIT)
-}
-
-function killProcessTree(proc: ChildProcess): void {
-  const pid = proc.pid
-  if (process.platform === "win32" && pid) {
+function killPty(pty: IPty): void {
+  if (process.platform === "win32") {
     try {
-      spawnSync("taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+      spawnSync("taskkill.exe", ["/PID", String(pty.pid), "/T", "/F"], {
         windowsHide: true,
         timeout: 10_000,
         stdio: "ignore",
@@ -349,23 +275,43 @@ function killProcessTree(proc: ChildProcess): void {
     }
     return
   }
-  const signalGroup = (signal: NodeJS.Signals): void => {
-    if (pid) {
-      try {
-        process.kill(-pid, signal)
-        return
-      } catch {
-        // Fall back to the shell process itself.
-      }
-    }
-    try {
-      proc.kill(signal)
-    } catch {
-      // Process already gone.
-    }
+  try {
+    pty.kill()
+  } catch {
+    // Process already gone.
   }
-  signalGroup("SIGTERM")
-  const timer = setTimeout(() => signalGroup("SIGKILL"), 1500)
+}
+
+interface PtyAgentInternals {
+  _inSocket?: { destroy(): void }
+  _outSocket?: { destroy(): void }
+  _conoutSocketWorker?: { _worker?: { terminate(): Promise<number> } }
+}
+
+// node-pty keeps its ConPTY sockets and worker thread open on Windows after a shell exits,
+// so the Node process never drains. Close them once the shell is gone.
+function releasePtyHandles(pty: IPty): void {
+  const agent = (pty as unknown as { _agent?: PtyAgentInternals })._agent
+  if (!agent) return
+  try {
+    agent._inSocket?.destroy()
+  } catch {
+    // Already closed.
+  }
+  try {
+    agent._outSocket?.destroy()
+  } catch {
+    // Already closed.
+  }
+  try {
+    void agent._conoutSocketWorker?._worker?.terminate()
+  } catch {
+    // Already terminated.
+  }
+}
+
+function scheduleHandleRelease(pty: IPty): void {
+  const timer = setTimeout(() => releasePtyHandles(pty), 1500)
   timer.unref()
 }
 
@@ -375,13 +321,14 @@ export interface TerminalSessionOptions {
 }
 
 export class TerminalSession {
-  private proc: ChildProcess | null = null
-  private decoder = new StringDecoder("utf8")
+  private pty: IPty | null = null
   private historyText = ""
   private subscribers = new Set<(event: TerminalServerEvent) => void>()
   private currentCwd: string
   private currentShellId: TerminalShellId
   private currentCommand: ShellCommand | null = null
+  private cols = DEFAULT_COLS
+  private rows = DEFAULT_ROWS
   private readonly shellOverrides: Partial<Record<TerminalShellId, ShellCommand>>
 
   constructor(options: TerminalSessionOptions = {}) {
@@ -395,7 +342,7 @@ export class TerminalSession {
   }
 
   get running(): boolean {
-    return this.proc !== null
+    return this.pty !== null
   }
 
   get shellId(): TerminalShellId {
@@ -418,7 +365,7 @@ export class TerminalSession {
   }
 
   ensure(cwd: string, requestedId?: TerminalShellId): void {
-    if (this.proc) return
+    if (this.pty) return
     const target = resolve(cwd)
     const resolved = this.resolveTarget(requestedId, target)
     if (resolved.id !== this.currentShellId) this.historyText = ""
@@ -430,19 +377,31 @@ export class TerminalSession {
   restart(cwd: string, requestedId?: TerminalShellId): void {
     const target = resolve(cwd)
     const resolved = this.resolveTarget(requestedId, target)
-    const current = this.proc
-    if (current) killProcessTree(current)
+    const current = this.pty
+    if (current) killPty(current)
     this.historyText = ""
     this.currentShellId = resolved.id
     this.currentCommand = resolved.command
     this.spawn(target)
   }
 
-  write(data: string): boolean {
-    const proc = this.proc
-    if (!proc?.stdin || proc.stdin.destroyed) return false
+  resize(cols: number, rows: number): void {
+    const width = Math.max(2, Math.min(500, Math.floor(cols)))
+    const height = Math.max(1, Math.min(200, Math.floor(rows)))
+    this.cols = width
+    this.rows = height
     try {
-      proc.stdin.write(data)
+      this.pty?.resize(width, height)
+    } catch {
+      // The pty already exited.
+    }
+  }
+
+  write(data: string): boolean {
+    const pty = this.pty
+    if (!pty) return false
+    try {
+      pty.write(data)
       return true
     } catch {
       return false
@@ -450,46 +409,23 @@ export class TerminalSession {
   }
 
   interrupt(): boolean {
-    const proc = this.proc
-    if (!proc) return false
-    if (process.platform !== "win32") {
-      try {
-        proc.stdin?.write("\x03")
-      } catch {}
-    }
-    if (process.platform === "win32") {
-      const pid = proc.pid
-      if (pid) {
-        for (const childPid of windowsChildPids(pid)) {
-          if (childPid === pid) continue
-          try {
-            spawnSync("taskkill.exe", ["/PID", String(childPid), "/T", "/F"], {
-              windowsHide: true,
-              timeout: 10_000,
-              stdio: "ignore",
-            })
-          } catch {}
-        }
-      }
-      return true
-    }
-    const pid = proc.pid
-    if (pid) {
-      try {
-        process.kill(-pid, "SIGINT")
-        return true
-      } catch {}
-    }
+    const pty = this.pty
+    if (!pty) return false
     try {
-      proc.kill("SIGINT")
-    } catch {}
-    return true
+      pty.write("\x03")
+      return true
+    } catch {
+      return false
+    }
   }
 
   terminate(): void {
-    const proc = this.proc
-    this.proc = null
-    if (proc) killProcessTree(proc)
+    const pty = this.pty
+    this.pty = null
+    if (pty) {
+      killPty(pty)
+      scheduleHandleRelease(pty)
+    }
   }
 
   dispose(): void {
@@ -526,14 +462,13 @@ export class TerminalSession {
     this.currentCwd = cwd
     const shell = this.currentCommand
     if (!shell) return
-    this.decoder = new StringDecoder("utf8")
-    let proc: ChildProcess
+    let pty: IPty
     try {
-      proc = spawn(shell.command, shell.args, {
+      pty = spawnPty(shell.command, shell.args, {
         cwd,
-        windowsHide: true,
-        detached: process.platform !== "win32",
-        stdio: ["pipe", "pipe", "pipe"],
+        cols: this.cols,
+        rows: this.rows,
+        name: "xterm-256color",
         env: { ...process.env, TERM: "xterm-256color" },
       })
     } catch (error) {
@@ -542,28 +477,16 @@ export class TerminalSession {
       this.broadcast({ type: "exit", code: null })
       return
     }
-    this.proc = proc
-    proc.stdin?.on("error", () => undefined)
-    const onData = (chunk: Buffer): void => {
-      if (this.proc !== proc) return
-      const text = this.decoder.write(chunk)
+    this.pty = pty
+    pty.onData((text) => {
+      if (this.pty !== pty) return
       if (text) this.emitOutput(text)
-    }
-    proc.stdout?.on("data", onData)
-    proc.stderr?.on("data", onData)
-    proc.on("error", (error) => {
-      const wasCurrent = this.proc === proc
-      if (wasCurrent) this.proc = null
-      if (!wasCurrent) return
-      this.emitOutput(`[Relay terminal] ${shell.label} failed to start: ${error.message}\r\n`)
-      this.broadcast({ type: "exit", code: null })
     })
-    proc.on("exit", (code) => {
-      if (this.proc !== proc) return
-      this.proc = null
-      const tail = this.decoder.end()
-      if (tail) this.emitOutput(tail)
-      this.broadcast({ type: "exit", code })
+    pty.onExit(({ exitCode }) => {
+      scheduleHandleRelease(pty)
+      if (this.pty !== pty) return
+      this.pty = null
+      this.broadcast({ type: "exit", code: exitCode })
     })
     this.broadcast({
       type: "started",

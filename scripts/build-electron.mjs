@@ -9,6 +9,7 @@ await build({
   target: "node22",
   sourcemap: false,
   outfile: "dist-electron/server.mjs",
+  external: ["node-pty"],
   banner: {
     js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
   },

@@ -618,9 +618,9 @@ export interface TerminalShellInfo {
   detail: string | null
 }
 
-export interface TerminalCompletionCandidate {
-  name: string
-  isDirectory: boolean
+export interface TerminalResizeInput {
+  cols: number
+  rows: number
 }
 
 export type TerminalServerEvent =

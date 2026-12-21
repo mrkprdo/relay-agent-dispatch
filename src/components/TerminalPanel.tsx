@@ -1,111 +1,21 @@
-import { useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { PointerEvent as ReactPointerEvent } from "react"
+import { FitAddon } from "@xterm/addon-fit"
+import { Terminal, type ITheme } from "@xterm/xterm"
+import "@xterm/xterm/css/xterm.css"
 import type {
-  TerminalCompletionCandidate,
   TerminalServerEvent,
   TerminalShellId,
   TerminalShellInfo,
 } from "../../shared/types"
 import { api } from "../api"
-import {
-  commandCandidates,
-  commonPrefix,
-  filterCandidates,
-  mergeCompletion,
-  splitCompletionToken,
-} from "../lib/terminal-completion"
-import { terminalKeyAction } from "../lib/terminal-keys"
 import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
 
 const MIN_HEIGHT = 140
 const DEFAULT_HEIGHT = 280
-const MAX_LINE_COUNT = 2000
-
-class TerminalBuffer {
-  private lines: string[] = [""]
-  private col = 0
-  private escapeState = 0
-
-  reset(text = ""): void {
-    this.lines = [""]
-    this.col = 0
-    this.escapeState = 0
-    if (text) this.write(text)
-  }
-
-  text(): string {
-    return this.lines.join("\n")
-  }
-
-  write(data: string): void {
-    for (const ch of data) {
-      if (this.escapeState === 1) {
-        if (ch === "[") this.escapeState = 2
-        else if (ch === "]") this.escapeState = 3
-        else if (ch === "(" || ch === ")") this.escapeState = 5
-        else this.escapeState = 0
-        continue
-      }
-      if (this.escapeState === 2) {
-        const code = ch.codePointAt(0) ?? 0
-        if (code >= 0x40 && code <= 0x7e) this.escapeState = 0
-        continue
-      }
-      if (this.escapeState === 3) {
-        if (ch === "\x07") this.escapeState = 0
-        else if (ch === "\x1b") this.escapeState = 4
-        continue
-      }
-      if (this.escapeState === 4 || this.escapeState === 5) {
-        this.escapeState = 0
-        continue
-      }
-      if (ch === "\x1b") {
-        this.escapeState = 1
-      } else if (ch === "\n") {
-        this.lines.push("")
-        this.col = 0
-      } else if (ch === "\r") {
-        this.col = 0
-      } else if (ch === "\b") {
-        this.col = Math.max(0, this.col - 1)
-      } else if (ch === "\t") {
-        this.insert("\t")
-      } else if (ch.codePointAt(0)! >= 0x20) {
-        this.insert(ch)
-      }
-    }
-    if (this.lines.length > MAX_LINE_COUNT) {
-      this.lines.splice(0, this.lines.length - MAX_LINE_COUNT)
-    }
-  }
-
-  private insert(ch: string): void {
-    const last = this.lines.length - 1
-    const line = this.lines[last] ?? ""
-    if (this.col < line.length) {
-      this.lines[last] = line.slice(0, this.col) + ch + line.slice(this.col + 1)
-    } else if (this.col > line.length) {
-      this.lines[last] = line + " ".repeat(this.col - line.length) + ch
-    } else {
-      this.lines[last] = line + ch
-    }
-    this.col += 1
-  }
-}
-
-interface CompletionDropdown {
-  entries: TerminalCompletionCandidate[]
-  start: number
-  dirPart: string
-  quote: string
-  selectedIndex: number
-}
-
-function completionSeparator(shellId: TerminalShellId): string {
-  return shellId === "powershell" || shellId === "cmd" ? "\\" : "/"
-}
+const RESIZE_DEBOUNCE_MS = 120
+const INPUT_ERROR_COOLDOWN_MS = 3000
 
 interface TerminalPanelProps {
   open: boolean
@@ -139,6 +49,37 @@ function storedShellId(): TerminalShellId {
   return "powershell"
 }
 
+function monoFontFamily(): string {
+  const value = getComputedStyle(document.documentElement)
+    .getPropertyValue("--font-mono")
+    .trim()
+  return value || "Consolas, monospace"
+}
+
+function terminalTheme(): ITheme {
+  const styles = getComputedStyle(document.documentElement)
+  const read = (name: string, fallback: string): string =>
+    styles.getPropertyValue(name).trim() || fallback
+  const dark = document.documentElement.dataset.theme === "dark"
+  const foreground = read("--md-sys-color-on-surface", "#e6e6e6")
+  const background = read(
+    dark
+      ? "--md-sys-color-surface-container-lowest"
+      : "--md-sys-color-surface-container-low",
+    dark ? "#0b0f14" : "#f4f2f9",
+  )
+  return {
+    background,
+    foreground,
+    cursor: read("--md-sys-color-primary", foreground),
+    cursorAccent: background,
+    selectionBackground: read(
+      "--md-sys-color-primary-container",
+      "rgba(128, 128, 128, 0.4)",
+    ),
+  }
+}
+
 export function TerminalPanel({
   open,
   projectPath,
@@ -146,17 +87,14 @@ export function TerminalPanel({
   onToggle,
   onHeightChange,
 }: TerminalPanelProps) {
-  const bufferRef = useRef(new TerminalBuffer())
-  const outputRef = useRef<HTMLDivElement>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const stickRef = useRef(true)
-  const frameRef = useRef<number | null>(null)
-  const historyRef = useRef<string[]>([])
-  const historyIndexRef = useRef(-1)
-  const draftRef = useRef("")
-  const completionRequestRef = useRef(0)
-  const [renderTick, setRenderTick] = useState(0)
-  const [line, setLine] = useState("")
+  const hostRef = useRef<HTMLDivElement>(null)
+  const termRef = useRef<Terminal | null>(null)
+  const fitRef = useRef<FitAddon | null>(null)
+  const sizeRef = useRef({ cols: 0, rows: 0 })
+  const resizeTimerRef = useRef<number | null>(null)
+  const outputSeenRef = useRef(false)
+  const lastInputErrorRef = useRef(0)
+  const [hasOutput, setHasOutput] = useState(false)
   const [cwd, setCwd] = useState(projectPath)
   const [shell, setShell] = useState("")
   const [shells, setShells] = useState<TerminalShellInfo[]>(DEFAULT_SHELLS)
@@ -164,20 +102,23 @@ export function TerminalPanel({
   const [status, setStatus] = useState<"connecting" | "ready" | "exited" | "error">(
     "connecting",
   )
-  const [completions, setCompletions] = useState<CompletionDropdown | null>(null)
+  const [resizing, setResizing] = useState(false)
 
-  function scheduleRender(): void {
-    if (frameRef.current !== null) return
-    frameRef.current = window.requestAnimationFrame(() => {
-      frameRef.current = null
-      setRenderTick((tick) => tick + 1)
-    })
-  }
-
-  function appendNotice(message: string): void {
-    bufferRef.current.write(`${message}\r\n`)
-    scheduleRender()
-  }
+  const sendResize = useCallback(() => {
+    const term = termRef.current
+    const fit = fitRef.current
+    if (!term || !fit) return
+    try {
+      fit.fit()
+    } catch {
+      return
+    }
+    const cols = term.cols
+    const rows = term.rows
+    if (cols === sizeRef.current.cols && rows === sizeRef.current.rows) return
+    sizeRef.current = { cols, rows }
+    void api.terminalResize({ cols, rows }).catch(() => undefined)
+  }, [])
 
   useEffect(() => {
     try {
@@ -186,11 +127,6 @@ export function TerminalPanel({
       return
     }
   }, [shellId])
-
-  useEffect(() => {
-    completionRequestRef.current += 1
-    setCompletions(null)
-  }, [open, projectPath, shellId])
 
   useEffect(() => {
     if (!open) return
@@ -218,8 +154,108 @@ export function TerminalPanel({
 
   useEffect(() => {
     if (!open) return
+    const host = hostRef.current
+    if (!host) return
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily: monoFontFamily(),
+      fontSize: 13,
+      lineHeight: 1.2,
+      scrollback: 5000,
+      theme: terminalTheme(),
+      windowsPty: navigator.userAgent.includes("Windows")
+        ? { backend: "conpty" }
+        : undefined,
+    })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(host)
+    term.textarea?.setAttribute("aria-label", "Terminal input")
+    termRef.current = term
+    fitRef.current = fit
+    sizeRef.current = { cols: 0, rows: 0 }
+
+    const inputSubscription = term.onData((data) => {
+      void api.terminalInput(data).catch((caught: unknown) => {
+        const now = Date.now()
+        if (now - lastInputErrorRef.current < INPUT_ERROR_COOLDOWN_MS) return
+        lastInputErrorRef.current = now
+        const message =
+          caught instanceof Error ? caught.message : "Could not reach the Relay server"
+        term.write(`\r\n[Relay terminal] ${message}\r\n`)
+      })
+    })
+
+    const copySelection = (): void => {
+      void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined)
+    }
+
+    term.attachCustomKeyEventHandler((event) => {
+      if (event.type !== "keydown") return true
+      const plainCtrl = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
+      if (plainCtrl && (event.key === "j" || event.key === "`")) return false
+      if (plainCtrl && event.key.toLowerCase() === "c" && term.hasSelection()) {
+        copySelection()
+        term.clearSelection()
+        return false
+      }
+      if (
+        event.ctrlKey &&
+        event.shiftKey &&
+        event.key.toLowerCase() === "c" &&
+        term.hasSelection()
+      ) {
+        copySelection()
+        return false
+      }
+      return true
+    })
+
+    const frame = window.requestAnimationFrame(() => {
+      sendResize()
+      term.focus()
+    })
+
+    const resizeObserver = new ResizeObserver(() => {
+      if (resizeTimerRef.current !== null) window.clearTimeout(resizeTimerRef.current)
+      resizeTimerRef.current = window.setTimeout(() => {
+        resizeTimerRef.current = null
+        sendResize()
+      }, RESIZE_DEBOUNCE_MS)
+    })
+    resizeObserver.observe(host)
+
+    const themeObserver = new MutationObserver(() => {
+      term.options.theme = terminalTheme()
+    })
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    })
+
+    return () => {
+      window.cancelAnimationFrame(frame)
+      resizeObserver.disconnect()
+      themeObserver.disconnect()
+      if (resizeTimerRef.current !== null) {
+        window.clearTimeout(resizeTimerRef.current)
+        resizeTimerRef.current = null
+      }
+      inputSubscription.dispose()
+      term.dispose()
+      termRef.current = null
+      fitRef.current = null
+    }
+  }, [open, sendResize])
+
+  useEffect(() => {
+    if (!open) return
     setStatus("connecting")
     const source = new EventSource(`/api/terminal/events?shell=${shellId}`)
+    source.onopen = () => {
+      sizeRef.current = { cols: 0, rows: 0 }
+      sendResize()
+    }
     source.onmessage = (event) => {
       let payload: TerminalServerEvent
       try {
@@ -227,175 +263,59 @@ export function TerminalPanel({
       } catch {
         return
       }
+      const term = termRef.current
       if (payload.type === "replay") {
-        bufferRef.current.reset(payload.data)
         setCwd(payload.cwd)
         setShell(payload.shell)
         setShellId(payload.shellId)
         setStatus(payload.running ? "ready" : "exited")
-        scheduleRender()
+        if (term) {
+          term.reset()
+          if (payload.data) term.write(payload.data)
+        }
+        outputSeenRef.current = payload.data.length > 0
+        setHasOutput(outputSeenRef.current)
       } else if (payload.type === "output") {
-        bufferRef.current.write(payload.data)
-        scheduleRender()
+        term?.write(payload.data)
+        if (!outputSeenRef.current) {
+          outputSeenRef.current = true
+          setHasOutput(true)
+        }
       } else if (payload.type === "started") {
         setCwd(payload.cwd)
         setShell(payload.shell)
         setShellId(payload.shellId)
         setStatus("ready")
       } else if (payload.type === "exit") {
-        bufferRef.current.write(
+        term?.write(
           `\r\n[Shell exited${payload.code === null ? "" : ` (${payload.code})`} — starting a new shell resets to the project folder]\r\n`,
         )
         setStatus("exited")
-        scheduleRender()
       }
     }
     source.onerror = () => {
       if (source.readyState === EventSource.CLOSED) setStatus("error")
     }
     return () => source.close()
-  }, [open, projectPath, shellId])
-
-  useEffect(() => {
-    if (!open) return
-    const frame = window.requestAnimationFrame(() => inputRef.current?.focus())
-    return () => window.cancelAnimationFrame(frame)
-  }, [open])
-
-  useEffect(() => {
-    if (!stickRef.current) return
-    const element = outputRef.current
-    if (element) element.scrollTop = element.scrollHeight
-  }, [renderTick, open])
-
-  useEffect(
-    () => () => {
-      if (frameRef.current !== null) window.cancelAnimationFrame(frameRef.current)
-    },
-    [],
-  )
-
-  function restoreCaret(caret: number): void {
-    window.requestAnimationFrame(() => {
-      inputRef.current?.setSelectionRange(caret, caret)
-    })
-  }
-
-  function replaceLine(nextLine: string, caret: number): void {
-    setLine(nextLine)
-    restoreCaret(caret)
-  }
-
-  function closeCompletions(): void {
-    completionRequestRef.current += 1
-    setCompletions(null)
-  }
-
-  function applyCompletion(
-    entry: TerminalCompletionCandidate,
-    snapshot: CompletionDropdown,
-  ): void {
-    const caret = inputRef.current?.selectionStart ?? line.length
-    const nameStart = snapshot.start + snapshot.quote.length + snapshot.dirPart.length
-    const completed =
-      entry.name +
-      (entry.isDirectory ? completionSeparator(shellId) : " ")
-    const nextLine = line.slice(0, nameStart) + completed + line.slice(caret)
-    closeCompletions()
-    replaceLine(nextLine, nameStart + completed.length)
-  }
-
-  async function startCompletion(): Promise<void> {
-    const caret = inputRef.current?.selectionStart ?? line.length
-    const split = splitCompletionToken(line, caret)
-    const separator = completionSeparator(shellId)
-    const requestID = (completionRequestRef.current += 1)
-    let candidates: TerminalCompletionCandidate[]
-    if (split.isFirstToken) {
-      candidates = commandCandidates(shellId, historyRef.current).map((name) => ({
-        name,
-        isDirectory: false,
-      }))
-    } else {
-      try {
-        candidates = await api.terminalCompletions(split.dirPart)
-      } catch {
-        candidates = []
-      }
-      if (requestID !== completionRequestRef.current) return
-    }
-    const filtered = filterCandidates(candidates, split.namePrefix)
-    if (filtered.length === 0) return
-    if (filtered.length === 1) {
-      const entry = filtered[0]
-      if (!entry) return
-      const result = mergeCompletion(line, caret, entry, separator)
-      replaceLine(result.line, result.caret)
-      return
-    }
-    const prefix = commonPrefix(filtered.map((entry) => entry.name))
-    if (prefix.length > split.namePrefix.length) {
-      const nameStart = split.start + split.quote.length + split.dirPart.length
-      replaceLine(
-        line.slice(0, nameStart) + prefix + line.slice(caret),
-        nameStart + prefix.length,
-      )
-      return
-    }
-    setCompletions({
-      entries: filtered,
-      start: split.start,
-      dirPart: split.dirPart,
-      quote: split.quote,
-      selectedIndex: -1,
-    })
-  }
-
-  async function submitLine(): Promise<void> {
-    closeCompletions()
-    const value = line
-    setLine("")
-    historyIndexRef.current = -1
-    draftRef.current = ""
-    if (!value.trim()) return
-    historyRef.current = [...historyRef.current, value].slice(-200)
-    const lowered = value.trim().toLowerCase()
-    if (lowered === "clear" || lowered === "cls") {
-      bufferRef.current.reset()
-      scheduleRender()
-      return
-    }
-    try {
-      await api.terminalInput(`${value}\n`)
-    } catch (caught) {
-      appendNotice(
-        `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}`,
-      )
-    }
-  }
+  }, [open, projectPath, shellId, sendResize])
 
   async function interrupt(): Promise<void> {
-    closeCompletions()
-    setLine("")
-    historyIndexRef.current = -1
-    draftRef.current = ""
-    appendNotice("^C")
     try {
       await api.terminalInterrupt()
     } catch (caught) {
-      appendNotice(
-        `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}`,
+      termRef.current?.write(
+        `\r\n[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}\r\n`,
       )
     }
   }
 
   async function restart(): Promise<void> {
-    appendNotice("[Relay terminal] Restarting shell…")
+    termRef.current?.write("\r\n[Relay terminal] Restarting shell…\r\n")
     try {
       await api.terminalRestart()
     } catch (caught) {
-      appendNotice(
-        `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not restart the shell"}`,
+      termRef.current?.write(
+        `\r\n[Relay terminal] ${caught instanceof Error ? caught.message : "Could not restart the shell"}\r\n`,
       )
     }
   }
@@ -406,159 +326,47 @@ export function TerminalPanel({
       await api.terminalRestart(next)
       setShellId(next)
     } catch (caught) {
-      appendNotice(
-        `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not restart the shell"}`,
+      termRef.current?.write(
+        `\r\n[Relay terminal] ${caught instanceof Error ? caught.message : "Could not restart the shell"}\r\n`,
       )
     }
   }
 
-  function onInputKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
-    const plainKey =
-      !event.ctrlKey && !event.altKey && !event.metaKey
-    if (completions && plainKey) {
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        event.preventDefault()
-        const count = completions.entries.length
-        if (count > 0) {
-          const selectedIndex =
-            event.key === "ArrowDown"
-              ? (completions.selectedIndex + 1) % count
-              : completions.selectedIndex <= 0
-                ? count - 1
-                : completions.selectedIndex - 1
-          setCompletions({ ...completions, selectedIndex })
-        }
-        return
-      }
-      if (event.key === "Enter") {
-        event.preventDefault()
-        const entry = completions.entries[completions.selectedIndex]
-        if (entry) applyCompletion(entry, completions)
-        return
-      }
-      if (event.key === "Escape") {
-        event.preventDefault()
-        closeCompletions()
-        return
-      }
-      if (event.key === "Tab") {
-        event.preventDefault()
-        const count = completions.entries.length
-        if (count > 0) {
-          const selectedIndex = event.shiftKey
-            ? completions.selectedIndex <= 0
-              ? count - 1
-              : completions.selectedIndex - 1
-            : (completions.selectedIndex + 1) % count
-          setCompletions({ ...completions, selectedIndex })
-        }
-        return
-      }
-    }
-    if (event.key === "Tab" && plainKey) {
-      event.preventDefault()
-      void startCompletion()
-      return
-    }
-    const input = inputRef.current
-    const hasSelection =
-      window.getSelection()?.isCollapsed === false ||
-      (input !== null && input.selectionStart !== input.selectionEnd)
-    const action = terminalKeyAction(event, { hasSelection })
-    if (action) {
-      if (action.type === "interrupt") {
-        event.preventDefault()
-        void interrupt()
-        return
-      }
-      if (action.type === "send") {
-        event.preventDefault()
-        void api
-          .terminalInput(action.data)
-          .catch((caught: unknown) => {
-            appendNotice(
-              `[Relay terminal] ${caught instanceof Error ? caught.message : "Could not reach the Relay server"}`,
-            )
-          })
-        return
-      }
-      if (action.type === "clear-output") {
-        event.preventDefault()
-        bufferRef.current.reset()
-        scheduleRender()
-        return
-      }
-      if (action.type === "submit-line") {
-        event.preventDefault()
-        void submitLine()
-        return
-      }
-      event.preventDefault()
-      const caret = input?.selectionStart ?? line.length
-      if (action.edit === "home") {
-        restoreCaret(0)
-      } else if (action.edit === "end") {
-        restoreCaret(line.length)
-      } else if (action.edit === "kill-to-end") {
-        replaceLine(line.slice(0, caret), caret)
-      } else if (action.edit === "kill-line") {
-        replaceLine("", 0)
-      } else {
-        let start = caret
-        while (start > 0 && /\s/.test(line.charAt(start - 1))) start -= 1
-        while (start > 0 && !/\s/.test(line.charAt(start - 1))) start -= 1
-        replaceLine(line.slice(0, start) + line.slice(caret), start)
-      }
-      return
-    }
-    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      const history = historyRef.current
-      if (history.length === 0) return
-      event.preventDefault()
-      if (historyIndexRef.current === -1) draftRef.current = line
-      if (event.key === "ArrowUp") {
-        historyIndexRef.current =
-          historyIndexRef.current === -1
-            ? history.length - 1
-            : Math.max(0, historyIndexRef.current - 1)
-        const value = history[historyIndexRef.current]
-        if (value !== undefined) setLine(value)
-      } else if (historyIndexRef.current === -1) {
-        return
-      } else if (historyIndexRef.current < history.length - 1) {
-        historyIndexRef.current += 1
-        const value = history[historyIndexRef.current]
-        if (value !== undefined) setLine(value)
-      } else {
-        historyIndexRef.current = -1
-        setLine(draftRef.current)
-      }
-    }
-  }
-
-  function onOutputScroll(): void {
-    const element = outputRef.current
-    if (!element) return
-    stickRef.current =
-      element.scrollHeight - element.scrollTop - element.clientHeight < 48
-  }
-
-  function onResizePointerDown(event: ReactPointerEvent<HTMLDivElement>): void {
+  function onBorderPointerDown(event: ReactPointerEvent<HTMLElement>): void {
+    if (event.button !== 0 || event.target !== event.currentTarget) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (event.clientY - rect.top > 8) return
     event.preventDefault()
     const startY = event.clientY
     const startHeight = height
+    const previousCursor = document.body.style.cursor
+    const previousSelect = document.body.style.userSelect
+    document.body.style.cursor = "ns-resize"
+    document.body.style.userSelect = "none"
+    setResizing(true)
     const onMove = (moveEvent: PointerEvent): void => {
       onHeightChange(clampTerminalHeight(startHeight + (startY - moveEvent.clientY)))
     }
-    const onUp = (): void => {
+    const onEnd = (): void => {
       window.removeEventListener("pointermove", onMove)
-      window.removeEventListener("pointerup", onUp)
+      window.removeEventListener("pointerup", onEnd)
+      window.removeEventListener("pointercancel", onEnd)
+      document.body.style.cursor = previousCursor
+      document.body.style.userSelect = previousSelect
+      setResizing(false)
     }
     window.addEventListener("pointermove", onMove)
-    window.addEventListener("pointerup", onUp)
+    window.addEventListener("pointerup", onEnd)
+    window.addEventListener("pointercancel", onEnd)
   }
 
-  const text = bufferRef.current.text()
+  function onBorderDoubleClick(event: React.MouseEvent<HTMLElement>): void {
+    if (event.target !== event.currentTarget) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    if (event.clientY - rect.top > 8) return
+    onHeightChange(DEFAULT_HEIGHT)
+  }
+
   const statusLabel =
     status === "ready"
       ? "Ready"
@@ -573,23 +381,14 @@ export function TerminalPanel({
     <div className="terminal-dock">
       {open ? (
         <section
-          className="terminal-panel"
+          className={`terminal-panel${resizing ? " is-resizing" : ""}`}
           style={{ height }}
           aria-label="Project terminal"
+          onPointerDown={onBorderPointerDown}
+          onDoubleClick={onBorderDoubleClick}
         >
-          <div
-            className="terminal-resize"
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="Resize terminal"
-            title="Drag to resize · double-click to reset"
-            onPointerDown={onResizePointerDown}
-            onDoubleClick={() => onHeightChange(DEFAULT_HEIGHT)}
-          >
-            <span />
-          </div>
           <div className="terminal-head">
-            <Icon name="terminal" size={16} />
+            <Icon name="terminal" size={14} />
             <span className="terminal-head__title">Terminal</span>
             <span className="terminal-head__cwd" title={cwd}>
               {cwd}
@@ -658,101 +457,14 @@ export function TerminalPanel({
               <Icon name="chevron-down" size={17} />
             </button>
           </div>
-          <div
-            className="terminal-output"
-            ref={outputRef}
-            onScroll={onOutputScroll}
-            onMouseUp={() => {
-              if (window.getSelection()?.isCollapsed) inputRef.current?.focus()
-            }}
-          >
-            <pre className="terminal-output__text">
-              {text || ""}
-            </pre>
-            {!text.trim() ? (
-              <p className="terminal-output__hint">
-                Commands run in your shell, in the project folder. Try{" "}
-                <code>git status</code>. Press Tab to complete commands and
-                paths, and Ctrl+C to interrupt a running command. Full-screen
-                apps need a real terminal window.
+          <div className="terminal-host" ref={hostRef}>
+            {!hasOutput ? (
+              <p className="terminal-hint">
+                {projectPath
+                  ? "Your shell runs in the project folder. Try git status. Tab completes, Ctrl+C interrupts, and full-screen apps like vim work here."
+                  : "Choose a project folder to run commands there."}
               </p>
             ) : null}
-          </div>
-          <div className="terminal-inputwrap">
-            {completions ? (
-              <div
-                className="terminal-completions"
-                id="terminal-completions"
-                role="listbox"
-                aria-label="Terminal completions"
-              >
-                {completions.entries.map((entry, index) => (
-                  <div
-                    key={`${entry.name}-${index}`}
-                    id={`terminal-completion-${index}`}
-                    role="option"
-                    aria-selected={index === completions.selectedIndex}
-                    className={
-                      index === completions.selectedIndex
-                        ? "terminal-completions__option is-selected"
-                        : "terminal-completions__option"
-                    }
-                    ref={(element) => {
-                      if (index === completions.selectedIndex) {
-                        element?.scrollIntoView({ block: "nearest" })
-                      }
-                    }}
-                    onMouseDown={(mouseEvent) => {
-                      mouseEvent.preventDefault()
-                      applyCompletion(entry, completions)
-                    }}
-                  >
-                    {entry.name}
-                    {entry.isDirectory ? completionSeparator(shellId) : ""}
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            <form
-              className="terminal-inputrow"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void submitLine()
-              }}
-            >
-              <span className="terminal-inputrow__prompt" aria-hidden="true">
-                ›
-              </span>
-              <input
-                ref={inputRef}
-                className="terminal-inputrow__input"
-                value={line}
-                onChange={(event) => setLine(event.target.value)}
-                onKeyDown={onInputKeyDown}
-                onBlur={() => closeCompletions()}
-                placeholder={
-                  projectPath
-                    ? "Type a command, then Enter"
-                    : "Choose a project folder to run commands there"
-                }
-                aria-label="Terminal command"
-                role="combobox"
-                aria-expanded={completions !== null}
-                aria-haspopup="listbox"
-                aria-controls={
-                  completions ? "terminal-completions" : undefined
-                }
-                aria-activedescendant={
-                  completions && completions.selectedIndex >= 0
-                    ? `terminal-completion-${completions.selectedIndex}`
-                    : undefined
-                }
-                autoComplete="off"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
-              />
-            </form>
           </div>
         </section>
       ) : null}

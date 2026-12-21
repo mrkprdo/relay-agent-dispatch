@@ -76,9 +76,9 @@ export function Topbar({
             : "Choose a project folder"
         }
       >
-        <Icon name="folder" size={18} />
+        <Icon name="folder" size={16} />
         <span className="project-chip__name">{projectName(state.settings.projectPath)}</span>
-        <Icon name="chevron-down" size={16} className="project-chip__chevron" />
+        <Icon name="chevron-down" size={14} className="project-chip__chevron" />
       </button>
 
       {state.settings.projectPath ? (
@@ -103,7 +103,7 @@ export function Topbar({
           title="Analytics"
           aria-label="Analytics"
         >
-          <Icon name="chart" size={20} />
+          <Icon name="chart" size={18} />
           Analytics
         </button>
         {state.settings.projectPath ? (
