@@ -306,14 +306,14 @@ test("Escape closes the search input and clears the query", () => {
   assert.ok(queuePanelSource.slice(escapeAt).includes("closeSearch()"), "Escape must call closeSearch")
 })
 
-test("search filter applies to the single merged job list", () => {
+test("search filter applies to the merged job list and attention grouping", () => {
   assert.ok(queuePanelSource.includes("filterQueueTasks("), "visible list must use the filter helper")
   assert.ok(
     queuePanelSource.includes("[...activeTasks, ...[...historyTasks].reverse()]"),
     "merged list must keep active jobs first and newest history first",
   )
   assert.ok(
-    queuePanelSource.includes("filterQueueTasks(orderedTasks, appliedQuery)"),
+    /filterQueueTasks\(\s*orderedTasks,\s*appliedQuery,/.test(queuePanelSource),
     "filter input must come from the merged list",
   )
   const tasks = [
@@ -326,11 +326,16 @@ test("search filter applies to the single merged job list", () => {
   const newest = html.indexOf('data-job-id="h-new"')
   const oldest = html.indexOf('data-job-id="h-old"')
   assert.ok(active !== -1 && newest !== -1 && oldest !== -1, "every job must render")
-  assert.ok(active < newest && newest < oldest, "merged list must stack active jobs above history")
+  assert.ok(newest < active && active < oldest, "failed jobs must sit in the Needs you group before the rest")
 })
 
 test("no-match query shows the no-matching-jobs text", () => {
-  assert.ok(queuePanelSource.includes("No matching jobs. Try a different search."), "no-match text must exist")
+  assert.ok(
+    queuePanelSource.includes("No matching jobs. Try a different search or filter."),
+    "no-match text must exist",
+  )
+  assert.ok(queuePanelSource.includes("queue__filters"), "queue filter controls must exist")
+  assert.ok(queuePanelSource.includes("Needs you"), "Needs you group label must exist")
 })
 
 test("queue search styles exist", () => {

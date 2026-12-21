@@ -236,6 +236,115 @@ async function ensureRepoForPath(projectPath: string): Promise<EnsureRepoResult>
 
 const ensureRepoInFlight = new Map<string, Promise<EnsureRepoResult>>()
 
+export interface GitInitPreview {
+  needed: boolean
+  files: string[]
+  totalFiles: number
+  truncated: boolean
+  existingRepo: boolean
+  branch: string | null
+}
+
+const IGNORED_INIT_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".next",
+  ".nuxt",
+  "dist",
+  "build",
+  "out",
+  "target",
+  ".venv",
+  "venv",
+  "__pycache__",
+  ".cache",
+])
+
+async function listProjectFiles(root: string, cap = 500): Promise<{
+  files: string[]
+  totalFiles: number
+  truncated: boolean
+}> {
+  const files: string[] = []
+  let totalFiles = 0
+  const walk = async (dir: string, prefix: string): Promise<void> => {
+    let entries
+    try {
+      entries = await readdir(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        if (IGNORED_INIT_DIRS.has(entry.name)) continue
+        await walk(join(dir, entry.name), prefix ? `${prefix}/${entry.name}` : entry.name)
+        continue
+      }
+      if (!entry.isFile()) continue
+      totalFiles += 1
+      if (files.length < cap) {
+        files.push(prefix ? `${prefix}/${entry.name}` : entry.name)
+      }
+    }
+  }
+  await walk(root, "")
+  return { files, totalFiles, truncated: totalFiles > files.length }
+}
+
+export async function previewRepoInit(path: string): Promise<GitInitPreview> {
+  const info = await stat(path).catch(() => null)
+  if (!info) {
+    throw new Error(
+      `Project folder not found: ${path}. It may have been renamed, moved, or deleted.`,
+    )
+  }
+  if (!info.isDirectory()) throw new Error(`Not a directory: ${path}`)
+  if (!(await isGitAvailable())) throw new Error(GIT_NOT_INSTALLED_MESSAGE)
+  const projectPath = await canonicalPath(path)
+  const bare = await tryGit(projectPath, ["rev-parse", "--is-bare-repository"])
+  if (bare?.stdout.trim() === "true") {
+    throw new Error(
+      `The project folder is a bare git repository, so Relay cannot run a job worktree there: ${path}`,
+    )
+  }
+  const toplevel = await tryGit(projectPath, ["rev-parse", "--show-toplevel"])
+  const rootText = toplevel?.stdout.trim()
+  if (rootText) {
+    const root = await canonicalPath(rootText)
+    const head = await tryGit(projectPath, ["rev-parse", "-q", "--verify", "HEAD"])
+    const repo = await inspectRepo(projectPath)
+    if (head?.stdout.trim() && repo) {
+      return {
+        needed: false,
+        files: [],
+        totalFiles: 0,
+        truncated: false,
+        existingRepo: true,
+        branch: repo.branch,
+      }
+    }
+    const listed = await listProjectFiles(root)
+    return {
+      needed: true,
+      files: listed.files,
+      totalFiles: listed.totalFiles,
+      truncated: listed.truncated,
+      existingRepo: true,
+      branch: null,
+    }
+  }
+  const listed = await listProjectFiles(projectPath)
+  return {
+    needed: true,
+    files: listed.files,
+    totalFiles: listed.totalFiles,
+    truncated: listed.truncated,
+    existingRepo: false,
+    branch: null,
+  }
+}
+
 export async function ensureRepo(path: string): Promise<EnsureRepoResult> {
   const projectPath = await canonicalPath(path)
   const key = process.platform === "win32" ? projectPath.toLowerCase() : projectPath
@@ -283,6 +392,10 @@ export class DiffFileNotFoundError extends Error {
 async function headCommitAt(cwd: string): Promise<string | null> {
   const result = await tryGit(cwd, ["rev-parse", "HEAD"])
   return result?.stdout.trim() || null
+}
+
+export async function currentHeadCommit(cwd: string): Promise<string | null> {
+  return headCommitAt(cwd)
 }
 
 async function resolveCommit(cwd: string, ref: string): Promise<string | null> {
@@ -768,6 +881,65 @@ export async function mergeWorktree(
       localChangeError: restored.error,
       baseAheadBy,
       baseCommit,
+    }
+  })
+}
+
+export interface RevertResult {
+  revertedCommit: string
+  message: string
+}
+
+export async function revertMergeCommit(worktree: TaskWorktree): Promise<RevertResult> {
+  return serializeMerge(worktree.repoRoot, async () => {
+    const current = await tryGit(worktree.repoRoot, [
+      "rev-parse",
+      "--abbrev-ref",
+      "HEAD",
+    ])
+    const currentBranch = current?.stdout.trim()
+    if (currentBranch !== worktree.baseBranch) {
+      throw new Error(
+        `The project checkout is on ${currentBranch || "an unknown branch"}, not ${worktree.baseBranch}`,
+      )
+    }
+    const status = await git(worktree.repoRoot, ["status", "--porcelain"])
+    if (status.stdout.trim()) {
+      throw new Error(
+        "The project checkout has uncommitted changes. Commit or stash them before reverting a merged job.",
+      )
+    }
+    const mergeCommit = worktree.mergedCommit
+    if (!mergeCommit) {
+      throw new Error("This job has no stored merge commit to revert.")
+    }
+    const resolved = await resolveCommit(worktree.repoRoot, mergeCommit)
+    if (!resolved) {
+      throw new Error(`The stored merge commit ${mergeCommit} is no longer available.`)
+    }
+    const check = await tryGit(worktree.repoRoot, ["cat-file", "-p", resolved])
+    const parentCount = (check?.stdout.match(/^parent /gm) ?? []).length
+    if (parentCount < 2) {
+      throw new Error("The stored merge commit is not a merge commit and cannot be reverted with -m 1.")
+    }
+    try {
+      await git(worktree.repoRoot, ["revert", "-m", "1", "--no-edit", resolved])
+    } catch (error) {
+      const conflicts = await unmergedFiles(worktree.repoRoot)
+      await tryGit(worktree.repoRoot, ["revert", "--abort"])
+      const detail = (error as GitFailure).stderr?.trim()
+      if (conflicts.length > 0) {
+        throw new Error(
+          `Revert conflicts in ${conflicts.join(", ")}. Resolve them manually or revert after reconciling the branch.`,
+        )
+      }
+      throw new Error(detail || "Git could not revert the merge commit")
+    }
+    const revertedCommit = await headCommitAt(worktree.repoRoot)
+    if (!revertedCommit) throw new Error("Revert finished without a new HEAD commit")
+    return {
+      revertedCommit,
+      message: `Reverted merge commit ${resolved.slice(0, 8)} in ${worktree.baseBranch}`,
     }
   })
 }

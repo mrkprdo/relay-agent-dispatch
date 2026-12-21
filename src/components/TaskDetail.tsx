@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import type {
   AppState,
   ForkTaskInput,
+  GitInitPreview,
+  GithubStatus,
   InquiryAnswer,
   ModelChoice,
   Settings,
@@ -11,7 +13,7 @@ import type {
   VerificationStatus,
   WorktreeMode,
 } from "../../shared/types"
-import { isPreviewableImage } from "../../shared/types"
+import { isPreviewableImage, taskMode } from "../../shared/types"
 import { canForkTask } from "../../shared/fork"
 import { specialtyAgentLabel } from "../../shared/agents"
 import {
@@ -50,6 +52,7 @@ type AnyStatus = TaskStatus | SubtaskStatus | VerificationStatus
 function statusIcon(status: AnyStatus): IconName {
   if (status === "done" || status === "passed") return "check"
   if (status === "failed") return "alert"
+  if (status === "review") return "git"
   if (status === "blocked" || status === "cancelled") return "stop"
   if (
     status === "running" ||
@@ -99,6 +102,15 @@ interface TaskDetailProps {
     decision: "once" | "always" | "reject",
   ) => void
   onInquiry: (inquiryID: string, sessionID: string, answer: InquiryAnswer) => void
+  gitInitPreview?: GitInitPreview | null
+  onInitGit?: () => void
+  onApprove?: () => void
+  onReject?: () => void
+  onRevert?: () => void
+  githubStatus?: GithubStatus | null
+  onOpenPr?: () => void
+  onRefreshPr?: () => void
+  onSyncPr?: () => void
   onBack?: () => void
 }
 
@@ -121,6 +133,15 @@ export function TaskDetail({
   onTranscript,
   onPermission,
   onInquiry,
+  gitInitPreview,
+  onInitGit,
+  onApprove,
+  onReject,
+  onRevert,
+  githubStatus,
+  onOpenPr,
+  onRefreshPr,
+  onSyncPr,
   onBack,
 }: TaskDetailProps) {
   const [permissionBusy, setPermissionBusy] = useState<string | null>(null)
@@ -147,6 +168,7 @@ export function TaskDetail({
     return (
       <section className="detail detail--empty">
         <ConnectionBanner state={state} onSettings={onSettings} />
+        <GitInitBanner preview={gitInitPreview} onInitGit={onInitGit} />
         <EmptyState
           state={state}
           onNew={onNew}
@@ -159,9 +181,12 @@ export function TaskDetail({
   }
 
   const active = ACTIVE.includes(task.status)
+  const review = task.status === "review"
   const queued = task.status === "queued"
   const finished =
     task.status === "done" || task.status === "failed" || task.status === "cancelled"
+  const merged = task.worktree?.status === "merged"
+  const reverted = Boolean(task.worktree?.revertedCommit ?? task.revertedCommit)
   const doneSubtasks = task.subtasks.filter((subtask) => subtask.status === "done").length
   const failedSubtasks = task.subtasks.filter((subtask) => subtask.status === "failed").length
   const followUpTargets = task.subtasks.filter((subtask) => subtask.sessionID)
@@ -218,6 +243,7 @@ export function TaskDetail({
         ) : (
           <ProjectBanner onSettings={onSettings} />
         )}
+        <GitInitBanner preview={gitInitPreview} onInitGit={onInitGit} />
 
         {onBack ? (
           <button className="button button--text detail__back" onClick={onBack}>
@@ -274,15 +300,27 @@ export function TaskDetail({
                   {effortOverride}
                 </span>
               ) : null}
-              {task.quickShot ? (
+              {taskMode(task) === "ask" ? (
                 <span
                   className="meta-chip"
-                  title="Direct LLM query and response — no scan, plan, verify, or merge"
+                  title="Direct conversation — no scan, plan, verify, or automatic merge"
                 >
                   <Icon name="bolt" size={16} />
-                  Quick shot
+                  Ask
                 </span>
-              ) : null}
+              ) : (
+                <span
+                  className="meta-chip"
+                  title={
+                    taskMode(task) === "auto"
+                      ? "Auto: one direct implementation session, then verification and landing policy"
+                      : "Planned: recon, planner, subagents, pre-verification, and verifier"
+                  }
+                >
+                  <Icon name="layers" size={16} />
+                  {taskMode(task) === "auto" ? "Auto" : "Planned"}
+                </span>
+              )}
               {task.forkedFrom ? (
                 <span
                   className="meta-chip"
@@ -396,6 +434,26 @@ export function TaskDetail({
                 <Icon name="stop" size={16} />
                 Cancel job
               </button>
+            ) : null}
+            {review ? (
+              <>
+                <button
+                  className="button button--filled"
+                  onClick={onApprove}
+                  title="Merge the verified branch into the checked-out base branch"
+                >
+                  <Icon name="check" size={18} />
+                  Approve merge
+                </button>
+                <button
+                  className="button button--tonal"
+                  onClick={onReject}
+                  title="Reject this job and keep its branch for inspection"
+                >
+                  <Icon name="stop" size={16} />
+                  Reject branch
+                </button>
+              </>
             ) : null}
             {finished && followUpTargets.length > 0 ? (
               <button
@@ -820,7 +878,7 @@ export function TaskDetail({
                         <MarkdownText text={followUp.text} className="subtask__instructions" />
 
                         {followUp.error ? (
-                          <div className="inline-error">{followUp.error}</div>
+                          <div className="inline-error" role="alert">{followUp.error}</div>
                         ) : null}
 
                         {followUp.result ? (
@@ -969,15 +1027,23 @@ export function TaskDetail({
                   </p>
                 ) : null}
                 <p className="body-copy">
-                  {worktree.status === "merged"
-                    ? `Merged into ${worktree.baseBranch}`
-                    : worktree.status === "expired"
-                      ? "Expired worktree — Relay removed the worktree"
-                      : worktree.error
-                        ? `Left unmerged for review — ${worktree.error}`
-                        : worktree.status === "failed"
-                          ? "Left unmerged for review"
-                          : "Worktree active"}
+                  {reverted
+                    ? `Merge reverted in ${worktree.baseBranch}${
+                        worktree.revertedCommit
+                          ? ` at ${worktree.revertedCommit.slice(0, 8)}`
+                          : ""
+                      }`
+                    : worktree.status === "merged"
+                      ? `Merged into ${worktree.baseBranch}`
+                      : worktree.status === "expired"
+                        ? task.error ?? "Expired worktree — Relay removed the worktree"
+                        : worktree.error
+                          ? `Left unmerged for review — ${worktree.error}`
+                          : worktree.status === "failed"
+                            ? "Left unmerged for review"
+                            : review
+                              ? "Committed on the job branch and waiting for approval"
+                              : "Worktree active"}
                 </p>
                 <div className="card__actions">
                   <button
@@ -987,7 +1053,93 @@ export function TaskDetail({
                     <Icon name="git" size={18} />
                     View changes
                   </button>
+                  {merged && !reverted && onRevert ? (
+                    <button
+                      className="button button--outlined"
+                      onClick={onRevert}
+                      title="Revert this job's merge commit in the checked-out base branch"
+                    >
+                      <Icon name="retry" size={16} />
+                      Revert merge
+                    </button>
+                  ) : null}
                 </div>
+                {!merged && worktree.status !== "expired" && (onOpenPr || task.pullRequest) ? (
+                  <div className="pr-panel">
+                    {task.pullRequest ? (
+                      <div className="pr-panel__status">
+                        <a
+                          className="button button--outlined button--small"
+                          href={task.pullRequest.url}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          <Icon name="external" size={14} />
+                          Pull request #{task.pullRequest.number}
+                        </a>
+                        <span className="pr-panel__checks">
+                          {task.pullRequest.checks.length === 0
+                            ? "No checks reported yet"
+                            : `${task.pullRequest.checks.filter((check) => check.state === "SUCCESS").length} passed · ${
+                                task.pullRequest.checks.filter((check) =>
+                                  ["FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED"].includes(
+                                    check.state,
+                                  ),
+                                ).length
+                              } failed · ${
+                                task.pullRequest.checks.filter(
+                                  (check) =>
+                                    !["SUCCESS", "FAILURE", "ERROR", "TIMED_OUT", "ACTION_REQUIRED", "CANCELLED"].includes(
+                                      check.state,
+                                    ),
+                                ).length
+                              } pending`}
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className="card__actions">
+                      {onOpenPr && !reverted ? (
+                        <button
+                          className="button button--outlined button--small"
+                          onClick={onOpenPr}
+                          disabled={
+                            !githubStatus?.available || !githubStatus?.authenticated
+                          }
+                          title={
+                            githubStatus?.error ??
+                            (task.pullRequest
+                              ? "Push the job branch and refresh its draft pull request"
+                              : "Push the job branch and open a draft pull request")
+                          }
+                        >
+                          <Icon name="git" size={16} />
+                          {task.pullRequest ? "Push branch" : "Open draft PR"}
+                        </button>
+                      ) : null}
+                      {task.pullRequest && onRefreshPr ? (
+                        <button
+                          className="button button--text button--small"
+                          onClick={onRefreshPr}
+                        >
+                          Refresh checks
+                        </button>
+                      ) : null}
+                      {task.pullRequest && onSyncPr ? (
+                        <button
+                          className="button button--text button--small"
+                          onClick={onSyncPr}
+                          disabled={active || queued}
+                          title="Send failing checks and new review comments to the job session"
+                        >
+                          Send PR feedback
+                        </button>
+                      ) : null}
+                    </div>
+                    {githubStatus && (!githubStatus.available || !githubStatus.authenticated) ? (
+                      <p className="section-note">{githubStatus.error}</p>
+                    ) : null}
+                  </div>
+                ) : null}
               </section>
             ) : null}
 
@@ -1410,6 +1562,37 @@ function ConnectionBanner({
         <button className="button button--outlined button--small" onClick={onSettings}>
           Open settings
         </button>
+      </div>
+    </div>
+  )
+}
+
+function GitInitBanner({
+  preview,
+  onInitGit,
+}: {
+  preview?: GitInitPreview | null
+  onInitGit?: () => void
+}) {
+  if (!preview?.needed) return null
+  return (
+    <div className="banner banner--warning" role="status">
+      <div className="banner__head">
+        <span className="banner__icon">
+          <Icon name="git" size={22} />
+        </span>
+        <div className="banner__body">
+          <strong>This folder is not a Git repository</strong>
+          <p>
+            Relay needs Git before it can isolate a job or create a branch. Review the files
+            that an initial commit would include before continuing.
+          </p>
+        </div>
+        {onInitGit ? (
+          <button className="button button--outlined button--small" onClick={onInitGit}>
+            Initialize Git…
+          </button>
+        ) : null}
       </div>
     </div>
   )

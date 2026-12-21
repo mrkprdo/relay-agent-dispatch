@@ -5,8 +5,10 @@ import type {
   CreateTaskInput,
   DirectoryListing,
   ForkTaskInput,
+  GitInitPreview,
   GitPushResult,
   GitStatus,
+  GithubStatus,
   InquiryAnswer,
   RetryTaskInput,
   ServerAgent,
@@ -32,11 +34,26 @@ export interface AttachmentCleanupResult {
   dirsRemoved: number
 }
 
+export function relayToken(): string {
+  if (typeof document === "undefined") return ""
+  return (
+    document
+      .querySelector<HTMLMetaElement>('meta[name="relay-api-token"]')
+      ?.content.trim() ?? ""
+  )
+}
+
+export function relayAuthHeaders(): Record<string, string> {
+  const token = relayToken()
+  return token ? { "x-relay-token": token } : {}
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
     headers: {
       "content-type": "application/json",
+      ...relayAuthHeaders(),
       ...(init?.headers ?? {}),
     },
   })
@@ -66,6 +83,12 @@ export const api = {
   cleanupAttachments: () =>
     request<AttachmentCleanupResult>("/api/attachments/cleanup", { method: "POST" }),
   gitStatus: () => request<GitStatus>("/api/git/status"),
+  gitInitPreview: () => request<GitInitPreview>("/api/project/git-init"),
+  initGitRepo: () =>
+    request<{ state: AppState; initialized: boolean }>("/api/project/git-init", {
+      method: "POST",
+      body: "{}",
+    }),
   gitFetch: () => request<GitStatus>("/api/git/fetch", { method: "POST" }),
   gitPush: () => request<GitPushResult>("/api/git/push", { method: "POST" }),
   terminalInput: (data: string) =>
@@ -159,6 +182,23 @@ export const api = {
       method: "POST",
       body: JSON.stringify(input),
     }),
+  landTask: (id: string, action: "approve" | "reject", removeWorktree = false) =>
+    request<AppState>(`/api/tasks/${id}/land`, {
+      method: "POST",
+      body: JSON.stringify({ action, removeWorktree }),
+    }),
+  revertTask: (id: string) =>
+    request<AppState>(`/api/tasks/${id}/revert`, { method: "POST", body: "{}" }),
+  githubStatus: () => request<GithubStatus>("/api/github/status"),
+  openPullRequest: (id: string) =>
+    request<AppState>(`/api/tasks/${id}/pr`, { method: "POST", body: "{}" }),
+  refreshPullRequestChecks: (id: string) =>
+    request<AppState>(`/api/tasks/${id}/pr/checks`, { method: "POST", body: "{}" }),
+  syncPullRequestFeedback: (id: string) =>
+    request<{ state: AppState; sent: boolean; message?: string }>(
+      `/api/tasks/${id}/pr/sync`,
+      { method: "POST", body: "{}" },
+    ),
   cancelTask: (id: string) =>
     request<AppState>(`/api/tasks/${id}/cancel`, { method: "POST" }),
   startQueue: () =>
@@ -185,7 +225,9 @@ export const api = {
       }`,
     ),
   taskTranscript: async (taskID: string): Promise<Blob> => {
-    const response = await fetch(`/api/tasks/${taskID}/transcript.txt`)
+    const response = await fetch(`/api/tasks/${taskID}/transcript.txt`, {
+      headers: relayAuthHeaders(),
+    })
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as { error?: string } | null
       throw new Error(body?.error ?? `Request failed (${response.status})`)

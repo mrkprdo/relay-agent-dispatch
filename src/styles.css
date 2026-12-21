@@ -600,6 +600,60 @@ body:has(.sheet-backdrop, .attachment-preview-overlay) .topbar.is-electron {
   color: var(--md-sys-color-on-primary-container);
 }
 
+.queue__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 14px 8px;
+}
+
+.queue__filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: var(--md-sys-shape-corner-full);
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.6875rem;
+  font-weight: 500;
+  transition: background-color var(--md-sys-motion-duration-short) linear;
+}
+
+.queue__filter:hover {
+  background: var(--md-sys-color-surface-container-high);
+}
+
+.queue__filter.is-selected {
+  background: var(--md-sys-color-secondary-container);
+  color: var(--md-sys-color-on-secondary-container);
+}
+
+.queue__filter-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.queue__group-label {
+  padding: 6px 6px 2px;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.analytics__outcomes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.analytics__range-control {
+  display: inline-flex;
+  margin-left: auto;
+}
+
 .queue__new::before {
   background: var(--md-sys-color-primary-container);
 }
@@ -933,6 +987,11 @@ button.runner__now:hover {
 }
 
 .job-card__avatar--cancelled {
+  background: var(--md-sys-color-warning-container);
+  color: var(--md-sys-color-on-warning-container);
+}
+
+.job-card__avatar--review {
   background: var(--md-sys-color-warning-container);
   color: var(--md-sys-color-on-warning-container);
 }
@@ -6737,8 +6796,8 @@ html[data-theme="dark"] .terminal-panel {
 
   .job-header__actions {
     width: 100%;
-    flex-wrap: nowrap;
-    overflow-x: auto;
+    flex-wrap: wrap;
+    overflow-x: visible;
   }
 
   .job-header__actions .button {
@@ -6979,6 +7038,14 @@ html[data-theme="dark"] .terminal-panel {
   .analytics__table {
     min-width: 640px;
   }
+
+  .analytics__outcomes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .button { min-height: 44px; height: auto; }
+  .icon-button { width: 44px; height: 44px; }
+  .topbar .icon-button { width: 40px; height: 40px; }
+  .mini-button { min-width: 36px; min-height: 36px; }
+  .queue__filter { min-height: 36px; }
+  .select--small { height: 44px; }
 }
 
 @media (max-width: 560px) {
@@ -7065,7 +7132,7 @@ html[data-theme="dark"] .terminal-panel {
 
   .job-header__actions {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
   }
 
   .job-header__actions .icon-button {
@@ -7202,10 +7269,15 @@ html[data-theme="dark"] .terminal-panel {
   .terminal-head__cwd {
     display: none;
   }
+
+  .analytics__outcomes { grid-template-columns: 1fr; }
 }
 
 /* Density pass: compact spacing/type, shorter chrome. */
-.topbar { height: 44px; padding: 0 12px; gap: 8px; }
+.topbar { padding: 0 12px; gap: 8px; }
+@media (min-width: 861px) {
+  .topbar { height: 44px; }
+}
 .topbar .button--small { height: 32px; }
 .queue__subtitle { display: none; }
 .queue { border-radius: 18px; }
@@ -7239,6 +7311,15 @@ html[data-theme="dark"] .terminal-panel {
 .button--small { height: 28px; padding: 0 10px; font-size: 0.75rem; }
 .icon-button { width: 40px; height: 40px; }
 .fab, .new-job-fab { padding: 0 16px; min-height: 44px; }
+.new-task-mode { flex-wrap: wrap; align-items: center; gap: 8px; justify-content: flex-end; }
+.new-task-mode__field { display: flex; align-items: center; gap: 8px; }
+.new-task-mode__hint { flex: 1 1 100%; margin-top: -2px; color: var(--md-sys-color-on-surface-variant); font-size: 0.6875rem; line-height: 1.1rem; text-align: left; }
+.pr-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--md-sys-color-outline-variant); }
+.pr-panel__status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.pr-panel__checks { color: var(--md-sys-color-on-surface-variant); font-size: 0.75rem; }
+.pr-panel .section-note { margin-top: 0; }
+.select--small { height: 32px; padding: 0 26px 0 10px; border-radius: var(--md-sys-shape-corner-medium); font-size: 0.75rem; }
+
 .log-list { gap: 2px; }
 .log { padding: 3px 0; }
 .usage-row { padding: 5px 0; }

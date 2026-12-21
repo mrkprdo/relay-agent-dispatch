@@ -254,10 +254,10 @@ export function FollowUpSheet({
             }}
           />
           <span className="check-row__text">
-            <span className="check-row__label">Quick shot</span>
+            <span className="check-row__label">Ask only (no merge)</span>
             <span className="check-row__desc">
-              Direct LLM query and response in this session — skips the verifier, commit,
-              and merge. The reply is recorded on the follow-up.
+              Direct conversation in this session — skips the verifier, commit, and merge.
+              Uncheck to run the full follow-up, verify it, and follow the landing policy.
             </span>
           </span>
         </label>
@@ -331,7 +331,7 @@ export function FollowUpSheet({
         ) : null}
 
         {error ? (
-          <div className="inline-error">
+          <div className="inline-error" role="alert">
             <Icon name="alert" size={15} />
             {error}
           </div>

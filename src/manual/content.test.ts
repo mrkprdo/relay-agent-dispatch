@@ -66,18 +66,15 @@ test("every section names a real exported component in its file", () => {
   }
 })
 
-test("docs describe git auto-init and missing-git guidance without stale repository wording", () => {
+test("docs describe guided git initialization and missing-git guidance without silent setup", () => {
   const readme = readFileSync(join(root, "README.md"), "utf8")
   const manual = readFileSync(join(here, "content.ts"), "utf8")
   for (const text of [readme, manual]) {
     assert.match(text, /Git is not installed or not on PATH/)
     assert.match(text, /Initialized a git repository in/)
     assert.match(text, /initial commit/)
-    assert.match(text, /Quick shots (also initialize|initialize a plain folder)/)
-    assert.doesNotMatch(
-      text,
-      /initialize one first|Pick a repository|must be a git repository/i,
-    )
+    assert.match(text, /Initialize Git/)
+    assert.match(text, /never initialize[sd]? Git silently|does not initialize Git silently/i)
   }
 })
 

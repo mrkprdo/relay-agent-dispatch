@@ -32,14 +32,15 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "Topbar",
     file: "src/components/Topbar.tsx",
     paragraphs: [
-      "Relay is a local dispatch queue for OpenCode agents. Queue up coding jobs and walk away: Relay scans your repository once, turns each job into a dependency-aware plan, runs the subtasks as parallel OpenCode sessions in an isolated git worktree, verifies the result in a fresh session, then commits and merges verified work back into the branch you had checked out.",
-      "The pipeline goes queued, planning, running, reviewing, then done. A read-only recon session briefs the repo once and that brief is cached and reused for every job until you rescan. A harness then plans 1 to 12 subtasks with dependencies, files, and acceptance checks.",
-      "Subagents run in parallel in a temporary worktree. When verification is on, a pre-verification subagent then runs the relevant checks itself and adds or updates tests where applicable — it must return a structured pass before anything lands — and a fresh verifier session reviews the real diff against the brief and each acceptance criterion, re-running a check only where its inspection finds a gap pre-verification could have missed, and fixes small gaps. Successful verified jobs merge into your checked-out branch. Failed or unverified work stays on its own relay/<task id> branch for review, and Relay never pushes on its own.",
+      "Relay is a local dispatch queue for OpenCode agents. Queue coding jobs and walk away: Relay runs each job in an isolated git worktree, verifies the result in a fresh session, then either waits for review or merges verified work into the branch you had checked out, depending on the landing policy.",
+      "Jobs have three modes. Auto is the default for simple changes: one direct implementation session, then verification and the landing policy. Planned runs a read-only recon brief, a planner, dependency-aware subtasks, pre-verification, and a fresh verifier. Ask is a direct conversation in the job worktree; edits stay on the job branch and are not merged unless you follow up as a full job.",
+      "New installs default to Review before merge. A verified job is committed on its relay/<task id> branch and waits for Approve merge or Reject branch in the job workspace. Failed or unverified work stays on its branch for review, and Relay never pushes automatically. Optional draft pull requests can be opened manually when GitHub CLI is signed in.",
     ],
     bullets: [
       "Queued jobs run in order, one at a time, or immediately with Start now.",
       "Different projects run in parallel, each in its own worktree.",
-      "Nothing is pushed automatically.",
+      "Nothing is pushed automatically. You can open a draft pull request explicitly.",
+      "Merged jobs can be reverted safely when the base checkout is clean.",
     ],
   },
   {
@@ -48,15 +49,15 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "App",
     file: "src/App.tsx",
     paragraphs: [
-      "Start OpenCode so its local service is running, then launch Relay in a browser or as the desktop app. Source runs need Node 22 or newer, OpenCode V2 installed and running, and Git on your PATH. The project folder does not need to be a git repository ahead of time: when a normal job starts, Relay checks for Git and, if the folder is not already inside a repository, runs git init there and makes an initial commit of the existing non-ignored files (or an empty commit when there is nothing to add), because every job runs in its own worktree and merges back into the checked-out branch. Quick shots run in their own worktree too, but are not merged automatically.",
-      "Choose a project with the project chip in the top bar, check Settings if you want anything other than the defaults, then add a job. The first job scans the repository, and later jobs reuse the cached brief, so use Rescan after large changes.",
+      "Start OpenCode so its local service is running, then launch Relay in a browser or as the desktop app. Source runs need Node 22 or newer, OpenCode V2 installed and running, and Git on your PATH. Choose a project folder in the top bar. If the folder is not a git repository yet, Relay shows an Initialize Git banner; review the files that would be included and confirm before Relay runs git init on main and makes one initial commit.",
+      "Choose a landing policy in Settings, then add a job. Auto mode goes straight to one implementation session and verification. Planned mode scans the repository when needed, and later jobs reuse the cached brief until you rescan.",
     ],
     bullets: [
       "Step 1: Start the local OpenCode service, then launch Relay.",
-      "Step 2: Choose a project folder in the top bar; Relay initializes it as a git repository when the first normal job starts, if needed.",
-      "Step 3: Review Settings, especially models, effort, and permissions.",
-      "Step 4: Add a job with New job, then watch it run in the workspace.",
-      "Step 5: Collect the result from your working tree, or review the kept branch if the job did not merge.",
+      "Step 2: Choose a project folder in the top bar. Confirm Git initialization when the banner asks.",
+      "Step 3: Review Settings, especially landing policy, permissions, models, and budgets.",
+      "Step 4: Add a job with New job or add several prompts at once with the bulk button, then watch it run.",
+      "Step 5: Approve, reject, open a draft pull request, or revert from the job workspace.",
     ],
   },
   {
@@ -66,7 +67,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/components/ProjectSwitcher.tsx",
     paragraphs: [
       "Relay keeps a separate queue, history, and cached repo brief per project, and restores the last active project on startup. Switching projects only changes the view, and running jobs keep going in the background.",
-      "A project folder does not need to be a git repository ahead of time. When a normal job starts, Relay checks for Git; if the folder is not already inside a repository, it runs git init in that folder (never in an ancestor folder, and never nested inside an existing repository) and makes one initial commit of the existing non-ignored files, or an empty commit when there is nothing to add. Existing repositories, including a project in a subdirectory of one, are used untouched. Every job runs in its own worktree and merges back into the branch that was checked out when the job started. A detached HEAD or a bare repository is reported as an error instead of being converted. Quick shots also initialize a plain folder this way so they can run in a worktree.",
+      "A project folder does not need to be a git repository ahead of time. Relay never initializes Git silently. Choose Initialize Git in the project banner to preview the files that will be committed and confirm; Relay then runs git init on main, makes one initial commit, and logs Initialized a git repository in <path> with an initial commit. Ignored files are excluded, but unignored secrets or large files would be committed, so review the list first. Existing repositories, including a project in a subdirectory of one, are used untouched. A detached HEAD or a bare repository is reported as an error instead of being converted.",
       "Removing a project deletes its Relay history but leaves the folder and OpenCode sessions untouched.",
     ],
   },
@@ -78,8 +79,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     paragraphs: [
       "Add a job with New job (Ctrl+N, or n when you are not typing): give the job a prompt in the required Prompt field. The Prompt field states the outcome, the constraints, and how to know the job is done. Good prompts name the files and checks that matter. The Title field is optional. Leave the Title field blank and the server makes a title from the Prompt field.",
       "Choose Start now to dispatch immediately or Add to queue to wait its turn. You can override the effort for this job alone, and you can attach files or paste a screenshot straight into the prompt field if you use one.",
-      "Press Ctrl+Enter to start now. Press Alt+Enter to add the job to the queue.",
-      "Tick Quick shot to talk directly to the agent, like a normal chat: it can read and edit files, run commands, and ask questions in its own worktree, with no scan, plan, or verification. Follow-ups continue in the same session. Press Ctrl+Shift+N to toggle Quick shot while the form is open.",
+      "Choose a job mode. Auto runs one direct implementation session, then verifies and follows the landing policy. Planned runs recon, a planner, subagents, pre-verification, and a fresh verifier. Ask is a direct conversation in the job worktree: it can read and edit files, but edits stay on the job branch and are not merged unless you follow up as a full job. Press Ctrl+Shift+N to switch between Auto and Ask while the form is open.",
+      "Saved templates from Settings or the relay CLI appear in the Template picker and fill the prompt and mode. Press Ctrl+Enter to start now. Press Alt+Enter to add the job to the queue.",
     ],
   },
   {
@@ -89,8 +90,8 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     file: "src/components/QueuePanel.tsx",
     paragraphs: [
       "Jobs run in order, one queued job at a time, or immediately with Start now and Run now. Different projects run in parallel, each in its own worktree.",
-      "The Active tab shows waiting and running jobs, and the History tab shows finished ones. Queued jobs can be moved up and down, and badges call out jobs that are waiting on a permission or an agent question.",
-      "Run queue starts or resumes queued work, and pausing the queue or turning off Auto-run new jobs in Settings holds it. The queue footer shows whether Relay is connected to the local server.",
+      "Use the filter chips to show All, Needs you, Active, or History. Needs you collects jobs waiting on a permission or question, jobs ready for review, and failed jobs. Search matches titles, prompts, sequence numbers, status, mode, branch, error, and summary text. Queued jobs can be moved up and down.",
+      "Use the bulk add button in the queue heading to paste one prompt per line and queue several Auto jobs at once. Run queue starts or resumes queued work, and pausing the queue or turning off Auto-run new jobs in Settings holds it.",
     ],
   },
   {
@@ -101,7 +102,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     paragraphs: [
       "The job workspace keeps everything inspectable in one place: pipeline stages, brief, plan, verification, outcome, and event log, with linked session transcripts one click away.",
       "Download a single session transcript from its sheet, or download the whole job, including the harness, subagents, verifier, and follow-ups, as one .txt file for offline review. Cost and token use are shown per job.",
-      "If a permission or agent question needs you, it surfaces on the job so you can answer it there.",
+      "If a permission or agent question needs you, it surfaces on the job so you can answer it there. Desktop notifications and tray status call out jobs that need input, reach review, merge, or fail.",
+      "In Review before merge mode, a verified job shows Approve merge and Reject branch. Reject keeps the branch for inspection. A merged job can be reverted from its Changes card when the base checkout is clean and the revert does not conflict.",
+      "When GitHub CLI is installed and signed in, the Changes card can open a draft pull request. Refresh checks reads CI status, and Send PR feedback routes failing checks or new review comments into the job session for a follow-up.",
     ],
   },
   {
@@ -110,7 +113,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "TaskDetail",
     file: "src/components/TaskDetail.tsx",
     paragraphs: [
-      "Steer a finished subagent session with a follow-up message. It keeps its transcript and edits, then re-verifies and re-merges, and Relay asks first when a follow-up needs a worktree on a job that has none.",
+      "Steer a finished subagent session with a follow-up message. It keeps its transcript and edits, then re-verifies and follows the landing policy, and Relay asks first when a follow-up needs a worktree on a job that has none. Tick Ask only (no merge) to keep chatting without verification, commit, or merge.",
       "Retry a job now or in queue, from a fresh worktree or continuing the old one, to run its brief again without retyping it.",
       "Fork job starts a brand-new job from a finished done or failed job. Its brief carries the source brief, outcome, plan results, verification issues, and follow-ups, its attachments are copied, and its effort is inherited. It begins from the current HEAD in a fresh worktree with fresh sessions, pointing at the old branch when that was left unmerged, so inspect the source branch from the brief when you need the old changes.",
     ],
@@ -118,7 +121,7 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       "Follow up continues a finished session with its transcript and edits intact.",
       "Retry runs the same job again, now or from the queue.",
       "Fork creates a new prefilled job and does not reuse the source sessions or worktree.",
-      "Quick shots are not forkable.",
+      "Ask jobs are not forkable. A full follow-up can still promote an Ask job to verification and landing.",
     ],
   },
   {
@@ -139,9 +142,13 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     paragraphs: [
       "Everything in the Settings sheet applies immediately and is saved in data/state.json. Leave the planner, subagent, and verifier models on Server default to skip choosing them. Each of the basic three roles has its own model, effort, and OpenCode agent, and a job can override the effort for that job alone.",
       "The planner plans the job read-only with the plan agent by default (the harness model and agent in settings). The default subagent is 3-in-1 — it codes, investigates, and tests, and it also handles quick shots — and subagents and the verifier run with the build agent by default. The verifier checks the completed work in a fresh session and, when left on 'Same as subagent', inherits the subagent model, agent, and effort. Effort is the model reasoning variant.",
-      "Defaults are up to 3 parallel subagents per job, 3 concurrent jobs per project, and 6 subtasks per job, with auto-run, auto-approve, and verification on.",
+      "Defaults are review before merge, up to 3 parallel subagents per job, 3 concurrent jobs per project, and 6 subtasks per job, with auto-run, auto-approve, verification, and budget limits on.",
     ],
     bullets: [
+      "Landing policy: Review before merge commits verified work to the job branch and waits for Approve merge or Reject branch. Auto-merge verified jobs lands automatically after verification.",
+      "Budgets and watchdog: max job cost, max job tokens, max job minutes, max daily project cost, and stall timeout stop a run or queue with a logged reason. Leave a field blank to disable that limit.",
+      "Relay instructions: optional Settings action adds the generated Relay block to AGENTS.md or CLAUDE.md and commits it. Relay never prompts for or writes this on project open.",
+      "Job templates: saved presets from Settings or the relay CLI appear in the New job Template picker.",
       "Basic three roles: Planner (read-only), Subagent (the default subagent, 3-in-1 for coding, investigating, and testing, including quick shots), and Verifier (inherits the subagent model, agent, and effort when left on 'Same as subagent').",
       "Specialty subagents: turn on the specialty toggle under Subagent to let the planner assign the built-in investigator (read-only), coder, and QA/tester profiles per subtask instead of only the default subagent.",
       "Custom specialty agents: use Add to create a profile with a name and verbose role text for the planner to read, optionally its own model, effort, and OpenCode agent, and a read-only mark when it must not edit files. Remove profiles you no longer need.",
@@ -165,11 +172,11 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "GitStatusButton",
     file: "src/components/GitStatus.tsx",
     paragraphs: [
-      "Every job gets a relay/<task id> branch and worktree. A verified job is committed and merged into the branch you had checked out when the job started, with your uncommitted edits set aside and restored around the merge. After a successful merge, Relay removes the temporary worktree and deletes the relay/<task id> branch. Failed, unverified, or conflicted jobs keep both their worktree and branch for review. A follow-up or retry after a merge starts in a new worktree created from the current HEAD.",
+      "Every job gets a relay/<task id> branch and worktree. A verified job is committed on the branch. Under Review before merge it waits for approval; under Auto-merge verified jobs it merges into the branch you had checked out when the job started, with your uncommitted edits set aside and restored around the merge. After a successful merge, Relay removes the temporary worktree and deletes the relay/<task id> branch. Failed, unverified, conflicted, or rejected work keeps its branch for review. A follow-up or retry after a merge starts in a new worktree created from the current HEAD.",
       "The top-bar git chip shows branch, ahead and behind counts, and changed files, and opens the full git status sheet with branch, upstream, position, remote, object format, and working tree changes, plus Refresh, Fetch, and Push.",
       "Push is only enabled on a branch with an upstream that is ahead and not behind, and it sends committed history only. It stays available while jobs run because each job works in its own worktree, but the server refuses a push while a merge is actually in progress or the checkout has unresolved conflicts.",
-      "Relay never pushes automatically, so publish with the chip Push button when the branch is ahead.",
-      "On a job that ran in a worktree, the Changes card in the job detail shows the branch and its base branch plus the stored file and line counts. View changes opens a larger popup with the changed file list and side-by-side or unified diffs, available while the job is running and after a successful merge; older merged jobs whose branch was already deleted may report the diff as unavailable.",
+      "Relay never pushes automatically, so publish with the chip Push button when the branch is ahead. Opening a draft pull request from a job explicitly pushes that job branch to origin and uses GitHub CLI.",
+      "On a job that ran in a worktree, the Changes card in the job detail shows the branch and its base branch plus the stored file and line counts. View changes opens a larger popup with the changed file list and side-by-side or unified diffs, available while the job is running and after a successful merge; older merged jobs whose branch was already deleted may report the diff as unavailable. Revert merge reverses a landed merge commit when the base checkout is clean and the revert does not conflict.",
     ],
   },
   {
@@ -233,9 +240,9 @@ export const MANUAL_SECTIONS: ManualSection[] = [
     component: "SettingsSheet",
     file: "src/components/SettingsSheet.tsx",
     paragraphs: [
-      "Relay is local only. The server binds to 127.0.0.1 and has no authentication of its own, so do not expose it to a network. The built-in terminal panel runs shell commands with your privileges in the project folder.",
-      "Auto-approve is on by default, which gives agents file and shell access in the job worktree, and verified work merges into your checkout automatically. Only run Relay on repositories you can restore.",
-      "State stays on your machine in data/state.json, with settings, queues, logs, cached briefs, and any service password or Telegram token you entered. Job attachments live in data/attachments/<job id>/ beside it. Nothing leaves the machine except OpenCode calls and, if enabled, Telegram API calls.",
+      "Relay is local only. The server binds to 127.0.0.1, rejects non-loopback Host headers, validates Origin on changes, and requires a per-launch API token for API, SSE, terminal, and browser requests. Do not expose it to a network. The built-in terminal panel runs shell commands with your privileges in the project folder.",
+      "Auto-approve is on by default, which gives agents file and shell access in the job worktree. New installs use Review before merge, so verified work waits for approval before it reaches your checkout. Only run Relay on repositories you can restore.",
+      "State stays on your machine in data/state.json, with settings, queues, logs, cached briefs, templates, and any service password or Telegram token you entered. Job attachments live in data/attachments/<job id>/ beside it. Nothing leaves the machine except OpenCode calls, explicit GitHub CLI actions, and, if enabled, Telegram API calls.",
     ],
     bullets: [
       "Tokens are stored in plaintext in data/state.json, with no app-level encryption, because any key kept on the same machine would be readable by the same attackers.",
@@ -260,12 +267,14 @@ export const MANUAL_SECTIONS: ManualSection[] = [
       "My checkout is unchanged after a job finished: the branch was not merged, because verification failed, you switched branches, or the merge conflicted. The job log says why and the relay/<task id> branch is kept for review. If restoring your uncommitted edits conflicted after a merge, resolve the markers and drop the relay-autostash stash when satisfied.",
       "The remote is behind after a merge: Relay never pushes. Use the git chip Push, which sends committed history only, so commit remaining working-tree changes first.",
       "Push fails with a SHA-256 and SHA-1 mismatch: the local repository and the remote use different object formats. Relay probes the remote with a dry-run fetch (cached for a few minutes) and shows the SHA-256 notice only when the remote actually rejects the local format, while Fetch and Push are still attempted. Confirm with git rev-parse --show-object-format, unset a sha256 global init.defaultObjectFormat so future repositories are SHA-1, or convert an existing checkout manually outside Relay before pushing yourself.",
-      "A normal job in a plain folder: Relay no longer fails these. When a normal (non-quick-shot) job starts, Relay checks for Git and, if the project folder is not already inside a git repository, runs git init there and makes one initial commit of the existing non-ignored files (or an empty commit when there is nothing to add), logging Initialized a git repository in <path> with an initial commit. Existing repositories, including a project folder inside a subdirectory of one, are used untouched. A detached HEAD or a bare repository is still an error and is never converted. Quick shots initialize a plain folder the same way so they can run in a worktree.",
+      "A normal job in a plain folder: Relay does not initialize Git silently. When the project is not a git repository, a banner previews the files and asks for confirmation. After you confirm, Relay runs git init on main and logs Initialized a git repository in <path> with an initial commit. Existing repositories, including a project folder inside a subdirectory of one, are used untouched. A detached HEAD or a bare repository is still an error and is never converted.",
+      "A job stopped with Budget exceeded or Run stalled: a configured cost, token, wall-time, daily-cost, or stall limit stopped the run and left its branch unmerged. Raise or clear the limit in Settings, then retry or follow up.",
+      "GitHub draft pull requests fail: install GitHub CLI, run gh auth login, and confirm the project has an origin remote that can receive the job branch. Relay shows the exact gh error on the job.",
       "Git is not installed or not on PATH: Relay cannot find the git executable, so it cannot check, initialize, or use a repository. Install Git or put it on PATH, then retry. This is distinct from Not a git repository, which the git status chip shows for a folder that simply is not inside a repository.",
       "Telegram bot is silent: check the token in Settings, confirm your chat ID is allowed, and that the machine can reach api.telegram.org. Test bot shows the exact API error.",
-      "Limitations: single-user and local-only, with no cloud sync, multi-user auth, or remote deployment.",
+      "Limitations: single-user and local-only, with no cloud sync, multi-user auth, or remote deployment. GitHub handoff requires GitHub CLI; Relay does not run background cloud jobs.",
       "Jobs are isolated per job, not per subtask, so subtasks of one job share its worktree and the planner is told to avoid same-file parallelism. Concurrent jobs branch from the same HEAD. Relay checks the base branch at merge time. Relay merges an advanced base branch into the job branch before Relay merges the job branch into the base branch. Changes to the same files can conflict at merge time, and Relay leaves the later job branch unmerged for review.",
-      "Relay does not push and does not wait for remote CI. Fork carries text context and copies attachments only, and quick shots are not forkable.",
+      "Relay does not push unless you click Push or Open draft PR, and it does not wait for remote CI automatically. Use Refresh checks and Send PR feedback on a job to route failed checks or new review comments into its session. Fork carries text context and copies attachments only, and Ask jobs are not forkable.",
     ],
   },
 ]

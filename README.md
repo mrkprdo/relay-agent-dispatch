@@ -1,40 +1,53 @@
 # Relay
 
-A local dispatch queue for OpenCode agents. Queue up coding jobs and walk away: Relay scans your repository once, turns each job into a dependency-aware plan, runs the subtasks as parallel OpenCode sessions in an isolated git worktree, verifies the result in a fresh session, then commits and merges verified work back into your checked-out branch. Failed or unverified work stays on its own branch for review. Relay never pushes on its own.
+A local dispatch queue for OpenCode agents. Add coding jobs, let Relay run them in isolated git worktrees, verify the result, and either wait for your approval or merge verified work into your checked-out branch. Failed, unverified, or rejected work stays on its branch for review. Relay never pushes automatically.
 
+## Quickstart
+
+```sh
+npm install
+npm run build
+npm start          # open http://127.0.0.1:4310
 ```
-queued → planning → running → reviewing → done
-```
+
+1. Start OpenCode V2 and choose a project folder.
+2. Pick a landing policy in Settings. New installs default to **Review before merge**.
+3. Add a job with mode **Auto** (one implementation session plus verification), **Planned** (recon, planner, subtasks, pre-verification, verifier), or **Ask** (direct conversation, not merged).
+4. Approve merge, reject, open a draft pull request, or revert from the job workspace.
 
 ## Features
 
-- **Unattended queue** — Jobs run in order, one queued job at a time, or immediately with **Start now** / **Run now**. Different projects run in parallel, each in its own worktree. Pause the queue anytime; see [How to use](#how-to-use).
-- **Inspect → Dispatch → Verify pipeline** — A read-only recon session briefs the repo once (cached and reused for every job, rescan on demand). A harness then plans 1–12 subtasks with dependencies, files, and acceptance checks. Subagents run in parallel in a temporary worktree, and a fresh verifier session checks the result, runs your checks, and fixes small gaps. When verification is on, Relay also appends a pre-verification subagent (id `preverify`, the QA profile or the default subagent) after the implementation subtasks: it runs the relevant checks itself, adds or updates unit/e2e tests where applicable, and must return a structured pass reporting its test coverage before the fresh verifier runs — a failed or unstructured pre-verification fails the job and leaves the branch unmerged. Follow-ups re-run pre-verification before re-verifying.
-- **Safe handoff** — Every job gets a `relay/<task id>` branch and worktree. Successful, verified jobs merge into the branch you had checked out when the job started (your uncommitted edits are set aside and restored around the merge); everything else keeps its branch for review. Nothing is pushed automatically — the top-bar git chip shows branch, ahead/behind, and changed files, with manual **Fetch** and **Push**.
-- **Everything inspectable** — Pipeline stages, brief, plan, verification, outcome, and event log live in one workspace, and every harness, subagent, and verifier transcript is one click away. Download a single session's transcript from its sheet, or download the whole job (harness, subagents, verifier, and follow-ups) as one `.txt` file for offline review. Cost and token use are shown per job.
-- **Follow up, retry, and fork** — Steer a finished subagent session with a follow-up message (it keeps its transcript and edits, then re-verifies and re-merges; Relay asks first when a follow-up needs a worktree on a job that has none), or retry a job now or in queue, from a fresh worktree or continuing the old one. **Fork job** starts a brand-new job from a finished done or failed job: its brief carries the source brief, outcome, plan results, verification issues, and follow-ups, its attachments are copied, its effort is inherited, and it begins from the current HEAD in a fresh worktree and fresh sessions (pointing at the old branch when that was left unmerged). A **Quick shot** talks directly to the agent in its own worktree — it can read and edit files, run commands, and ask questions, with no scan, plan, or verification; follow-ups continue in the same session. A quick-shot job can still be followed up as a full job: leave **Quick shot** unchecked on the follow-up and Relay continues in the same session and worktree, then verifies, commits, and merges.
-- **Attachments** — Add screenshots, documents, or logs (up to 10 files, 10 MB each, 20 MB total) to a job's prompts — planner, subagents, and verifier all see them. Image attachments and pasted screenshots show previews (thumbnail plus enlarged view). Files are stored locally under `data/attachments/<job id>/`; **Settings → Attachment files → Clear unused attachment files** removes only unreferenced leftovers.
-- **Permissions and questions** — Auto-approve is on by default, or turn it off and approve edits and shell commands yourself. Subagents can raise a blocking question that waits for your answer in the UI.
-- **Telegram remote control** — Optionally drive the queue from your phone via an allowlisted-only bot: just chat with a read-only agent in plain text, or use slash commands to add jobs, run/pause, retry, cancel, follow up, approve permissions, and answer questions. No public URL or webhook needed.
-- **Built-in terminal, themes, shortcuts** — A real pseudo-terminal (ConPTY) docked at the bottom (`Ctrl+J`) running PowerShell, Command Prompt, Git Bash, or WSL, so full-screen programs like `vim` and interactive `opencode` sessions work, with light/dark/system themes and a choice of source color, and keyboard shortcuts (`Ctrl+N` new job, `Ctrl+Tab` cycle projects). Each project keeps its own terminal session, and switching projects does not stop it or the processes running in it.
-- **In-app manual** — The top-bar **Book** button opens the Relay manual with a guide to every feature and the full keyboard shortcut tables. It opens by itself on first launch only; tick **Show on startup** in its footer (or in Settings → Appearance) to have it open on every launch.
-- **Web or desktop** — Run it in the browser or as a Windows desktop app (below), with local-folder or URL update feeds.
+- **Unattended queue** — Jobs run in order, one queued job at a time, or immediately with **Start now** / **Run now**. Different projects run in parallel, each in its own worktree. Filter by **All**, **Needs you**, **Active**, or **History**; search matches title, prompt, status, mode, branch, errors, and summaries. Pause the queue anytime.
+- **Three job modes** — **Auto** runs one direct implementation session, then verifies and follows the landing policy. **Planned** adds a read-only recon brief, a planner, parallel subtasks, pre-verification, and a fresh verifier. **Ask** is a direct conversation in the job worktree: edits stay on the job branch and are not merged unless you follow up as a full job.
+- **Safe handoff and review gate** — Every job gets a `relay/<task id>` branch and worktree. Verified jobs commit on the branch. Under **Review before merge**, the job waits for **Approve merge** or **Reject branch**. Under **Auto-merge verified jobs**, verified work merges into the base branch with uncommitted edits set aside and restored. Merged jobs can be reverted when the checkout is clean. Nothing is pushed automatically; the git chip offers manual **Fetch** and **Push**.
+- **Budgets and watchdog** — Limits for job cost, tokens, wall time, daily project cost, and stalled runs stop work with a logged reason instead of running overnight without a cap.
+- **GitHub draft PR handoff** — With GitHub CLI signed in, push a job branch and open a draft PR with summary, verification, test files, tokens, and cost. Refresh CI checks, and send failing checks or new review comments back into the job session.
+- **Notifications and tray** — Native desktop notifications and tray status call out permission requests, agent questions, jobs ready for review, merged jobs, and failures.
+- **Everything inspectable** — Pipeline stages, brief, plan, verification, outcome, event log, and per-job diffs live in one workspace. Open any harness, subagent, or verifier transcript, or download a single session / whole-job `.txt` transcript. Cost and token use are shown per job; Analytics adds merge rate, cost per merged job, verification pass rate, human touches, test files touched, time to land, and a time-range filter.
+- **Follow up, retry, and fork** — Steer a finished session with a follow-up, tick **Ask only (no merge)** to keep chatting, or run the full follow-up to verify and land. Retry now or in queue from a fresh or reused worktree. **Fork job** starts a fresh job carrying the source brief, outcome, verification issues, plan results, follow-ups, copied attachments, and effort.
+- **Bulk add, templates, and CLI** — Paste one prompt per line to queue several Auto jobs. Save templates and drive Relay from a terminal with `npm run relay -- add "<prompt>" --now`, `status`, `jobs`, and `template save`.
+- **Attachments** — Add up to 10 screenshots, documents, or logs (10 MB each, 20 MB total). Image attachments and pasted screenshots show previews. Files stay local under `data/attachments/<job id>/`; **Settings → Attachment files → Clear unused attachment files** removes only unreferenced leftovers.
+- **Permissions and questions** — Auto-approve is on by default, or turn it off and approve edits and shell commands yourself. Subagents can raise a blocking question when **Allow agent questions** is on.
+- **Optional Relay instructions** — Settings can append a generated Relay block to `AGENTS.md` or `CLAUDE.md` and commit it. Relay never prompts for or writes this on first open.
+- **Telegram remote control** — Optional allowlisted bot over long polling with plain-text chat and slash commands for status, new jobs, queue control, retries, cancel, follow-up, permissions, and questions. No public URL or webhook needed.
+- **Built-in terminal, themes, shortcuts, manual** — A real ConPTY terminal docked at the bottom (`Ctrl+J`) with PowerShell, Command Prompt, Git Bash, or WSL; light/dark/system themes; keyboard shortcuts; and an in-app manual via the **Book** button.
+- **Web or desktop** — Run in the browser or as a Windows desktop app with local-folder or URL update feeds.
 
 ## Screenshots
 
 _Screenshots use a demo project (`my-app`) with sample history. Regenerate them any time with `npm run screenshots` (after `npm run build`); see [Development](#development)._
 
-**Queue and job workspace** — jobs run `queued → planning → running → reviewing → done`; the workspace shows the Inspect → Dispatch → Verify pipeline, brief, outcome, plan, and event log, with cost and token use per job:
+**Queue and job workspace** — jobs run queued, planning, running, verifying, needs review, then done; the workspace shows the pipeline, brief, outcome, plan, verification, changes, token usage, and event log:
 
 ![Relay queue and a finished job's workspace in light mode: pipeline, brief, outcome, plan, and event log](docs/screenshots/queue-light.png)
 
 ![The same queue and job workspace in dark mode](docs/screenshots/queue-dark.png)
 
-**New job** — a prompt plus an optional brief, with attachments (or a pasted screenshot), per-job effort overrides, and the Quick shot mode. Dispatch immediately with **Start now** or **Add to queue**:
+**New job** — a prompt plus an optional title, attachments (or a pasted screenshot), per-job effort overrides, a template picker, and Auto / Planned / Ask modes. Dispatch immediately with **Start now** or **Add to queue**:
 
-![New job sheet with a filled-in prompt and brief, attachments drop zone, Quick shot checkbox, effort selectors, and Start now / Add to queue buttons](docs/screenshots/new-job.png)
+![New job sheet with a filled-in prompt, mode selector, effort selectors, and Start now / Add to queue buttons](docs/screenshots/new-job.png)
 
-**Settings** — OpenCode connection, Telegram remote control, app updates, models and agents, limits, autonomy, and appearance. Everything applies immediately:
+**Settings** — OpenCode connection, Telegram remote control, app updates, project folder, optional Relay instructions, models and agents, limits, budgets, landing policy, autonomy, and appearance. Everything applies immediately:
 
 ![Settings sheet showing the OpenCode service connection and Telegram remote control sections](docs/screenshots/settings.png)
 
@@ -58,7 +71,8 @@ _Screenshots use a demo project (`my-app`) with sample history. Regenerate them 
 
 - Node 22 or newer
 - OpenCode V2 installed and running (`opencode --version` should report `2.x`)
-- Git on `PATH` — Relay checks for Git when a normal job starts. The project folder does not need to be a git repository ahead of time: if it is not already inside one, Relay runs `git init` there and makes an initial commit of the existing non-ignored files (or an empty commit when there is nothing to add), so the job can run in its own worktree and merges back into the checked-out branch. Quick shots also initialize a plain folder this way so they can run in a worktree.
+- Git on `PATH`. A non-git folder is never initialized silently: Relay shows an **Initialize Git** banner with a preview of files, then runs `git init` on `main` and makes one initial commit only after you confirm.
+- Optional: GitHub CLI (`gh`) signed in with `gh auth login` for draft pull requests and CI feedback
 - Optional: outbound HTTPS to `api.telegram.org` for Telegram control
 
 Relay auto-discovers the local OpenCode service through its standard service registration and uses its credentials automatically. You can instead point Relay at an explicit URL and password in Settings. On Windows PowerShell, if the unsigned `npm.ps1` shim is blocked, use `npm.cmd` in place of `npm`.
@@ -103,11 +117,11 @@ Official releases and nightly builds are published by `.github/workflows/release
 ## How to use
 
 1. **Start OpenCode** so its local service is running (`opencode.cmd service status` shows the address on Windows), then launch Relay.
-2. **Choose a project** with the project chip in the top bar. Relay keeps a separate queue, history, and cached repo brief per project, and restores the last active project on startup. Switching projects only changes the view — running jobs keep going.
-3. **Check Settings** (gear icon) if you want anything other than the defaults: harness and subagent models and effort levels (leave both on **Server default** to skip this), concurrency caps, auto-run, auto-approve, verification, and Telegram. Defaults: up to 3 parallel subagents per job, 3 concurrent jobs per project, 6 subtasks per job, agents `plan` (harness, read-only) and `build` (subagents), with auto-run, auto-approve, and verification on. The top-bar **Book** button opens the in-app Relay manual at any time. It appears by itself on first launch, and the **Show on startup** checkbox in the manual footer or under Settings → Appearance opts you in or out of it opening on future launches.
-4. **Add a job** with **New job** (`Ctrl+N`, or `n` when not typing): a prompt (required) plus an optional brief that states the outcome, constraints, and how to know it's done — leaving the brief empty runs the prompt alone. Optionally attach files — or paste a screenshot straight into the brief — override the effort for this job, or tick **Quick shot** (or press `Ctrl+Shift+N` in the form) to chat directly with the agent in its own worktree. Then **Start now** to dispatch immediately or **Add to queue**. The first job scans the repository; later jobs reuse the cached brief (use **Rescan** after large changes).
-5. **Watch it run** in the workspace: pipeline stages, plan, event log, and linked session transcripts. Download a single session transcript from its sheet, or the full job transcript as a `.txt` file, to review offline. If a permission or agent question needs you, it surfaces on the job (and in Telegram, if enabled). **Run queue** starts or resumes queued work; pausing or turning off **Auto-run new jobs** in Settings holds it.
-6. **Collect the result**. A verified job is committed and merged into the branch you had checked out, so it shows up in your working tree — uncommitted edits you had were set aside and restored around the merge. A failed, cancelled, conflicting, or unverified job keeps its `relay/<task id>` branch unmerged for review; open the job to see why, then **Follow up**, **Retry now**, or **Retry in queue**, or merge the branch yourself. For a done or failed job, the **Fork job** button on the job workspace creates a prefilled new job that carries the important context of the old one, with attachments copied and effort inherited — it is a brand-new job with fresh sessions and a fresh worktree from the current HEAD, not a resumed session. To publish, open the top-bar git chip and click **Push** when the branch is ahead of its upstream — Relay never pushes automatically.
+2. **Choose a project** with the project chip in the top bar. If the folder is not a Git repository, review the banner and confirm **Initialize Git** when ready. Relay keeps a separate queue, history, and cached repo brief per project and restores the last active project on startup.
+3. **Check Settings** if you want anything other than the defaults. New installs use **Review before merge**, verification on, auto-run on, auto-approve on, and default budgets (job cost $5, 2M tokens, 60 minutes, daily project cost $20, stall timeout 10 minutes). Clear a budget field to disable that limit. The top-bar **Book** button opens the Relay manual at any time; it opens automatically on first launch only unless **Show on startup** is enabled.
+4. **Add a job** with **New job** (`Ctrl+N`, or `n` when not typing): choose **Auto**, **Planned**, or **Ask** (or press `Ctrl+Shift+N` in the form to toggle Ask), optionally pick a saved template, write the prompt, attach files or paste a screenshot, and override effort if needed. Use **Start now** or **Add to queue**. The bulk add button in the queue heading queues several Auto jobs from one prompt per line.
+5. **Watch it run** in the workspace: pipeline stages, plan, event log, and linked session transcripts. Filters show **Needs you**, **Active**, **History**, or **All**. Native notifications and tray status call out blockers and results. **Run queue** resumes queued work; pausing or turning off **Auto-run new jobs** holds it.
+6. **Review and land**. Verified work waits at **Needs review** under the default policy: inspect the diff, then **Approve merge** or **Reject branch**. Approved work merges into the base branch; merged jobs can be reverted from the Changes card. Under **Auto-merge verified jobs**, verified work lands automatically. **Open draft PR** pushes the job branch and opens a GitHub draft pull request; **Refresh checks** and **Send PR feedback** route failed checks or new review comments into the job session. After landing, publish with the git chip **Push** when the base branch is ahead.
 
 The git chip also opens the full git status: branch, upstream, ahead/behind, remote, and changed files, with **Refresh**, **Fetch**, and **Push**. Push is only enabled on a branch with an upstream that is ahead and not behind; it sends committed history only, and stays available while jobs run because each job works in its own worktree. The server still refuses a push while a merge is actually in progress or the checkout has unresolved conflicts.
 
@@ -121,12 +135,17 @@ Everything in the Settings sheet applies immediately and is saved in `data/state
 | Harness / subagent model, agent, effort | Who plans the job (`plan` by default, read-only) and who runs subtasks and verification (`build` by default). Effort is the model's reasoning variant; a job can override it. |
 | Max parallel subagents (1–8, default 3) | Concurrent sessions inside one job. |
 | Max concurrent jobs (1–8, default 3) | Jobs from one project running at once via Start now / Run now. Queued jobs still start one at a time, only when nothing is running. |
-| Max subtasks per job (1–12, default 6) | Hard cap on the harness plan. |
+| Max subtasks per job (1–12, default 6) | Hard cap on the planned-mode plan. |
+| Landing policy | **Review before merge** (default for new installs) commits verified work and waits for Approve merge / Reject branch. **Auto-merge verified jobs** merges after verification. Legacy settings without the field keep auto-merge. |
+| Max job cost / tokens / minutes | Stop a job when cost in USD, total tokens, or wall minutes exceed the limit. Blank disables that limit. |
+| Max daily project cost | Stop new work when today's project cost exceeds the limit. Blank disables it. |
+| Stall timeout | Stop a run with no activity or pending input for that many minutes. Blank disables it. |
 | Auto-run new jobs | Start each project's queue as soon as a job is added. Pause the queue to hold work. |
 | Auto-approve permissions | On: sessions get an allow-all ruleset. Off: edits and shell commands wait for your approval. |
 | Allow agent questions | Let subagents/verifier ask a blocking question instead of guessing. Off by default. |
-| Verify with a fresh session | Append the pre-verification subagent (runs the checks, adds or updates tests where applicable, must return a structured pass) and run a separate verifier after dispatch. Skipped if any subtask, including pre-verification, failed. |
+| Verify with a fresh session | In Planned mode, append the pre-verification subagent and run a separate fresh verifier; in Auto mode, run the fresh verifier. Skipped if an implementation subtask failed. |
 | Stop queue on failure | Pause the project's queue after a failed or cancelled job. |
+| Relay instructions | Optional explicit action to append or update the generated Relay block in `AGENTS.md` / `CLAUDE.md` and commit that file. Relay never prompts on project open. |
 
 Shortcuts: `Ctrl+J` / `` Ctrl+` `` toggles the terminal panel, `Ctrl+F` searches jobs, `Ctrl+N` opens the new-job sheet, `Ctrl+Tab` / `Ctrl+Shift+Tab` cycles projects. Inside the terminal it is a normal shell: `Tab` completes in the shell itself, `Ctrl+C` copies a selection or interrupts the running command, and `Ctrl+V` pastes. In a browser, Chrome may reserve some of these (such as `Ctrl+N`); they work reliably in the desktop app.
 
@@ -142,10 +161,26 @@ Telegram access is saved in `state.json` alongside all other settings — keys `
 
 ## Safety and data
 
-- **Local only.** The server binds to `127.0.0.1` and has no authentication of its own. Do not expose it to a network — the built-in terminal panel runs shell commands with your privileges in the project folder.
-- **Auto-approve is on by default**, which gives agents file and shell access in the job's worktree, and verified work merges into your checkout automatically. Only run Relay on repositories you can restore.
-- **State stays on your machine** in `data/state.json` (settings, queues, logs, cached briefs, and any service password or Telegram token you entered; the directory is gitignored). Tokens are stored in plaintext in that file — there is no app-level encryption, because any key kept on the same machine would be readable by the same attackers. Instead the server writes `state.json` owner-only (mode `0600`, data directory `0700` on POSIX) so other local users cannot read it. Full-disk encryption and normal OS account isolation are the intended protection; back up or copy that file only to places you trust. Job attachments live in `data/attachments/<job id>/` beside it, and image previews are served from those local files. Deleting a job or removing an attachment deletes its files; **Settings → Attachment files → Clear unused attachment files** removes only unreferenced leftovers (for example from interrupted saves) and never touches files used by existing jobs. Nothing leaves the machine except OpenCode calls and, if enabled, Telegram API calls.
+- **Local only and origin-checked.** The server binds to `127.0.0.1`, rejects non-loopback `Host` headers, validates `Origin` and `Sec-Fetch-Site` on requests, requires a per-launch API token (`data/relay-token`, sent as `x-relay-token` or an HttpOnly SameSite=Strict cookie), and adds baseline security headers. Do not expose it to a network — the built-in terminal panel runs shell commands with your privileges in the project folder.
+- **Review first by default.** New installs use **Review before merge**, so verified work waits for **Approve merge** before touching your checkout. Auto-approve is still on by default, which gives agents file and shell access in the job's worktree. Only run Relay on repositories you can restore.
+- **Explicit Git initialization.** Relay never runs `git init` on its own. The project banner previews files that an initial commit would include; unignored secrets or large files would be committed, so review the list and add them to `.gitignore` first if needed.
+- **State stays on your machine** in `data/state.json` (settings, queues, logs, cached briefs, templates, and any service password or Telegram token you entered; the directory is gitignored). Tokens are stored in plaintext in that file — there is no app-level encryption, because any key kept on the same machine would be readable by the same attackers. Instead the server writes `state.json` owner-only (mode `0600`, data directory `0700` on POSIX) so other local users cannot read it. Full-disk encryption and normal OS account isolation are the intended protection; back up or copy that file only to places you trust. Job attachments live in `data/attachments/<job id>/` beside it, and image previews are served from those local files. Deleting a job or removing an attachment deletes its files; **Settings → Attachment files → Clear unused attachment files** removes only unreferenced leftovers (for example from interrupted saves) and never touches files used by existing jobs. Nothing leaves the machine except OpenCode calls, explicit GitHub CLI actions, and, if enabled, Telegram API calls.
 - **Deleting a job** removes its worktree and branch. Removing a project deletes its Relay history but leaves the folder and OpenCode sessions untouched.
+
+## CLI and templates
+
+The built-in CLI uses the same authenticated local API and token file:
+
+```sh
+npm run relay -- status
+npm run relay -- jobs
+npm run relay -- add "Fix the login redirect loop" --now --auto
+npm run relay -- add --template=fix-tests --now
+npm run relay -- template save "fix-tests" "Run the failing tests and fix the root cause." --mode=planned
+npm run relay -- templates
+```
+
+Set `RELAY_URL` (default `http://127.0.0.1:4310`), `RELAY_API_TOKEN`, or `RELAY_DATA_DIR` when the server uses a non-default location. Saved templates appear in the New job **Template** picker.
 
 ## Development
 
@@ -153,18 +188,18 @@ Telegram access is saved in `state.json` alongside all other settings — keys `
 npm run typecheck   # TypeScript
 npm test            # full test suite (server, shared, src, electron, scripts)
 npm run build       # typecheck + client build + Electron bundles (compile only)
-npm run visual:check # build, then screenshot Relay at 390/920/1240/1920 widths and fail on horizontal overflow
+npm run visual:check # build, then screenshot Relay at 390/920/1240/1320/1920 widths, check overflow, topbar chips, and unexpected modals
 npm run screenshots # regenerate the README screenshots in docs/screenshots/ (needs a prior build)
 make test           # same test suite via the Makefile
 make build          # npm test, then npm run build
 make package        # npm test, then npm run package
 ```
 
-`make build` and `make package` run `npm test` before compiling/packaging, so the tests gate the Makefile build; `npm run build` itself stays compile-only. See `docs/test-coverage.md` for the coverage definition and inventory.
+`make build` and `make package` run `npm test` before compiling/packaging, so the tests gate the Makefile build; `npm run build` itself stays compile-only. See `docs/test-coverage.md` for the coverage definition and inventory, `docs/signing.md` for Windows code signing, and `docs/demo.md` for a safe disposable demo project.
 
-`npm run visual:check` runs a full build first, serves the built app against a fresh temporary data directory (never your real `data/`), captures offscreen screenshots plus per-capture metrics JSON under the gitignored `test-results/visual/`, and exits non-zero if any capture shows unfiltered horizontal overflow. These audit screenshots are never committed; see `docs/visual-layout-audit.md` for the audit and the responsive contract tests in `src/styles-responsive.test.ts`. The README screenshots under `docs/screenshots/` are committed and are regenerated with `npm run screenshots`, which serves the built app against a disposable demo project and temporary data directory (never your real `data/`).
+`npm run visual:check` runs a full build first, serves the built app against a fresh temporary data directory (never your real `data/`), captures offscreen screenshots plus per-capture metrics JSON under the gitignored `test-results/visual/`, fails on unexpected modals, hidden topbar chips, or clipped job actions, and exits non-zero on failures. The README screenshots under `docs/screenshots/` are regenerated with `npm run screenshots`, which uses a disposable demo project and temporary data directory and refuses unintended modals.
 
-Layout: `shared/types.ts` (state and API types), `server/` (store, OpenCode client, prompts, engine runners, git worktrees, Telegram, terminal, HTTP/SSE API), `src/` (React UI), `electron/main.ts` (desktop shell). The engine is per-project: recon → plan → dispatch → verify → commit/merge handoff. Session completion is polled (~1.5s), and the browser receives full state snapshots over server-sent events.
+Layout: `shared/types.ts` (state and API types), `server/` (store, OpenCode client, prompts, engine runners, git worktrees, budgets, GitHub handoff, Telegram, terminal, HTTP/SSE API, security), `src/` (React UI), `electron/main.ts` (desktop shell, tray, notifications). Session completion is polled (~1.5s), and the browser receives full state snapshots over server-sent events.
 
 ## License
 
@@ -180,7 +215,9 @@ Relay is released under the [MIT License](LICENSE). Anyone may use, copy, modify
 - **My checkout is unchanged after a job finished** — The branch wasn't merged: verification failed, you switched branches, or the merge conflicted. The job log says why; the `relay/<task id>` branch is kept for review. If restoring your uncommitted edits conflicted after a merge, resolve the markers and drop the `relay-autostash` stash when satisfied.
 - **The remote is behind after a merge** — Relay never pushes. Use the git chip's **Push** (committed history only; commit remaining working-tree changes first).
 - **Push fails with "the receiving end does not support this repository's hash algorithm" / "mismatched algorithms" / "the remote end hung up unexpectedly"** — the local repository and the remote use different object formats (SHA-1 vs SHA-256). Relay probes the remote with a dry-run fetch (cached for a few minutes) and shows the SHA-256 notice in the git sheet only when the remote actually rejects the local format; Fetch and Push are still attempted normally and report the real error when the remote rejects them. Confirm with `git rev-parse --show-object-format` and `git config --get extensions.objectformat`. Prevent recurrence: check `git config --global --get init.defaultObjectFormat`; if it is `sha256`, unset it with `git config --global --unset init.defaultObjectFormat` so future `git init` creates SHA-1 repositories. To convert an existing checkout, do it manually, outside Relay (Relay never converts): quit Relay / finish running jobs and remove extra worktrees first, then from the project folder run `node scripts/convert-to-sha1.mjs .` — it keeps the old `.git` as a sibling `*.git-sha256-backup-*` directory until the push succeeds, leaves the working tree and ignored files such as `data/` untouched, changes all commit hashes and invalidates commit signatures, and refuses dirty trees, linked worktrees, and repositories with remote-tracking history. Verify manually: `git rev-parse --show-object-format` shows `sha1` and `git status` is clean, then publish yourself with `git push`.
-- **A normal job in a plain folder** — Relay no longer fails these. When a normal (non-quick-shot) job starts, Relay checks for Git; if the project folder is not already inside a git repository, it runs `git init` in that folder and makes one initial commit containing the existing non-ignored files (or an empty commit when there is nothing to add), then logs `Initialized a git repository in <path> with an initial commit`. Existing repositories, including a project folder inside a subdirectory of one, are used untouched; only the selected folder is initialized, never an ancestor. A detached HEAD or a bare repository is still reported as an error and is never converted. Quick shots initialize a plain folder the same way so they can run in a worktree.
+- **A job in a plain folder** — Relay does not initialize Git silently. When a project is not a git repository, a banner shows an **Initialize Git** confirmation with a preview of files that would enter the initial commit. After you confirm, Relay runs `git init` on `main`, commits those files, and logs `Initialized a git repository in <path> with an initial commit`. Existing repositories, including a project folder inside a subdirectory of one, are used untouched; only the selected folder is initialized, never an ancestor. A detached HEAD or a bare repository is an error and is never converted.
+- **A job stopped with Budget exceeded or Run stalled** — A configured cost, token, wall-time, daily-cost, or stall limit stopped the run and left the branch unmerged. Raise or clear the limit in Settings, then retry or follow up.
+- **Draft pull request fails** — Install GitHub CLI, run `gh auth login`, confirm the project has an `origin` remote, and confirm the job branch is still available. Relay shows the exact `gh` or `git push` error in the workspace.
 - **"Git is not installed or not on PATH"** — Relay cannot find the `git` executable, so it cannot check, initialize, or use a repository. Install Git or put it on `PATH`, then retry. This message is distinct from "Not a git repository", which only reports that a folder is not inside a repository.
 - **Telegram bot is silent** — Check the token in Settings, confirm your chat ID is allowed, and that the machine can reach `api.telegram.org`. **Test bot** shows the exact API error.
 
@@ -188,5 +225,6 @@ Relay is released under the [MIT License](LICENSE). Anyone may use, copy, modify
 
 - Single-user and local-only: no cloud sync, multi-user auth, or remote deployment. Telegram control is limited to allowlisted chat IDs with no per-user roles.
 - Jobs are isolated per job, not per subtask: subtasks of one job share its worktree (the planner is told to avoid same-file parallelism). Concurrent jobs branch from the same `HEAD`. Relay checks the base branch at merge time. Relay merges an advanced base branch into the job branch before Relay merges the job branch into the base branch. Changes to the same files can conflict at merge time, and Relay leaves the later job branch unmerged for review.
-- Relay does not push and does not wait for remote CI. The terminal panel is a real pseudo-terminal (ConPTY on Windows), so full-screen programs (vim, less, an interactive `opencode` session) run inside it. `Ctrl+C` copies a selection, or interrupts the running command when nothing is selected, and `Tab` completes inside the shell itself. A `cd` typed into the shell is not tracked by the rest of the app.
-- Fork carries text context and copies attachments only: it does not reuse the source job's worktree or OpenCode sessions, so inspect the source branch from the brief when you need the old changes; quick shots are not forkable in v1.
+- Relay does not push unless you click **Push** or **Open draft PR**, and it does not wait for remote CI automatically. Use **Refresh checks** and **Send PR feedback** on a job to route failed checks or new review comments into its session. The terminal panel is a real pseudo-terminal (ConPTY on Windows), so full-screen programs (vim, less, an interactive `opencode` session) run inside it. `Ctrl+C` copies a selection, or interrupts the running command when nothing is selected, and `Tab` completes inside the shell itself. A `cd` typed into the shell is not tracked by the rest of the app.
+- Fork carries text context and copies attachments only: it does not reuse the source job's worktree or OpenCode sessions, so inspect the source branch from the brief when you need the old changes; Ask jobs are not forkable, but a full follow-up can promote them.
+- GitHub handoff requires GitHub CLI and does not run cloud jobs; no multi-user auth or remote deployment.

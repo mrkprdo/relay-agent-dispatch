@@ -23,6 +23,33 @@ const controls: RelayWindowControls = {
     return () =>
       ipcRenderer.removeListener(WINDOW_CONTROL_CHANNELS.maximizedChanged, listener)
   },
+  notify: (payload) =>
+    ipcRenderer.send(WINDOW_CONTROL_CHANNELS.notify, {
+      title: String(payload?.title ?? "Relay"),
+      body: String(payload?.body ?? ""),
+      jobID: typeof payload?.jobID === "string" ? payload.jobID : null,
+      projectPath: typeof payload?.projectPath === "string" ? payload.projectPath : null,
+    }),
+  setTrayState: (state) =>
+    ipcRenderer.send(WINDOW_CONTROL_CHANNELS.trayState, {
+      active: Number.isFinite(state?.active) ? Math.max(0, Math.round(state.active)) : 0,
+      attention: Number.isFinite(state?.attention)
+        ? Math.max(0, Math.round(state.attention))
+        : 0,
+      label: String(state?.label ?? ""),
+    }),
+  onFocusTask: (callback) => {
+    const listener = (
+      _event: IpcRendererEvent,
+      payload: { jobID?: unknown; projectPath?: unknown },
+    ) =>
+      callback({
+        jobID: typeof payload?.jobID === "string" ? payload.jobID : null,
+        projectPath: typeof payload?.projectPath === "string" ? payload.projectPath : null,
+      })
+    ipcRenderer.on(WINDOW_CONTROL_CHANNELS.focusTask, listener)
+    return () => ipcRenderer.removeListener(WINDOW_CONTROL_CHANNELS.focusTask, listener)
+  },
 }
 
 contextBridge.exposeInMainWorld("relayWindow", controls)

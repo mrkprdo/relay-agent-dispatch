@@ -34,14 +34,17 @@ test("quick shots run a single direct prompt in a worktree with no plan or verif
   process.env.RELAY_DATA_DIR = dataDir
   const { Store, projectKey } = await import("./store")
   const { Engine } = await import("./engine")
+  const { ensureRepo } = await import("./git")
 
   await mkdir(repoDir, { recursive: true })
   await writeFile(join(repoDir, "README.md"), "relay\n", "utf8")
+  await ensureRepo(repoDir)
 
   const store = await Store.load()
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = true
     state.settings.maxConcurrentJobs = 2
   })
@@ -185,6 +188,7 @@ test("telegram chat turns create a read-only session, reuse it, and retry stale 
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
   })
 
   const sessions: Array<{ title: string; directory: string; readOnly?: boolean }> = []

@@ -56,24 +56,27 @@ test("Sheet keeps the autoFocus target instead of focus on the first field", () 
   assert.ok(sheet.includes("panel.contains(active)"), "Sheet must keep focus inside the panel")
 })
 
-test("toggles quick shot with Ctrl+Shift+N while the sheet is open", () => {
+test("toggles Ask mode with Ctrl+Shift+N while the sheet is open", () => {
   assert.ok(source.includes("shortcutForKey(event)"), "the sheet must use the shared shortcut mapping")
-  assert.ok(source.includes('"new-quick-shot"'), "Ctrl+Shift+N must map to the quick-shot action")
-  assert.ok(source.includes("setQuickShot((value) => !value)"), "the shortcut must toggle quick shot")
+  assert.ok(source.includes('"new-quick-shot"'), "Ctrl+Shift+N must map to the ask action")
+  assert.ok(
+    source.includes('setMode((value) => (value === "ask" ? "auto" : "ask"))'),
+    "the shortcut must toggle Ask mode",
+  )
   assert.ok(
     source.includes('aria-keyshortcuts="Control+Shift+N"'),
-    "the Quick shot checkbox must advertise its shortcut",
+    "the Job mode select must advertise its shortcut",
   )
 })
 
-test("quick shot shows a help button instead of the shortcut keys and description", () => {
-  const start = source.indexOf("check-row--compact")
+test("mode row shows a help button and current-mode description", () => {
+  const start = source.indexOf("new-task-mode")
   const end = source.indexOf("</div>", start)
-  assert.ok(start >= 0 && end > start, "the quick shot row must exist")
+  assert.ok(start >= 0 && end > start, "the mode row must exist")
   const row = source.slice(start, end)
-  assert.ok(row.includes("<DocsButton"), "the quick shot row must show a help button")
-  assert.ok(!row.includes("<kbd"), "the quick shot row must not show the shortcut keys")
-  assert.ok(!row.includes("check-row__desc"), "the quick shot row must not show the description")
+  assert.ok(row.includes("<DocsButton"), "the mode row must show a help button")
+  assert.ok(row.includes("<select"), "the mode row must show a mode selector")
+  assert.ok(!row.includes("<kbd"), "the mode row must not show shortcut keys")
 })
 
 test("shows Ctrl Enter and Alt Enter hints in the footer", () => {

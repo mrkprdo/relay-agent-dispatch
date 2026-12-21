@@ -78,9 +78,24 @@ export interface AnalyticsInsights {
   residualShare: number
 }
 
+export interface AnalyticsOutcomes {
+  mergedJobs: number
+  failedJobs: number
+  cancelledJobs: number
+  reviewJobs: number
+  mergeRate: number
+  verificationPassRate: number
+  costPerMergedJob: number
+  interventionsPerJob: number
+  totalInterventions: number
+  testFilesTouched: number
+  averageTimeToLandMs: number
+}
+
 export interface Analytics {
   totals: AnalyticsTotals
   insights: AnalyticsInsights
+  outcomes: AnalyticsOutcomes
   perDay: AnalyticsPerDay[]
   perJob: AnalyticsPerJob[]
   perModel: AnalyticsPerModel[]
@@ -441,5 +456,62 @@ export function buildAnalytics(tasks: readonly Task[]): Analytics {
     residualShare: totals.totalTokens > 0 ? residualTokens / totals.totalTokens : 0,
   }
 
-  return { totals, insights, perDay, perJob, perModel, events }
+  const mergedTasks = tasks.filter(
+    (task) => task.worktree?.status === "merged" || task.mergedAt != null,
+  )
+  const failedCount = tasks.filter((task) => task.status === "failed").length
+  const cancelledCount = tasks.filter((task) => task.status === "cancelled").length
+  const reviewCount = tasks.filter((task) => task.status === "review").length
+  const settledTasks = tasks.filter((task) =>
+    ["done", "failed", "cancelled"].includes(task.status),
+  )
+  const verificationPassed = tasks.filter(
+    (task) => task.verification.status === "passed",
+  ).length
+  const verificationDecided = tasks.filter((task) =>
+    ["passed", "failed"].includes(task.verification.status),
+  ).length
+  const totalInterventions = tasks.reduce((sum, task) => {
+    const followUps = task.followUps?.length ?? 0
+    const reviewDecision =
+      task.reviewState === "approved" || task.reviewState === "rejected" ? 1 : 0
+    const revert = task.revertedAt || task.worktree?.revertedAt ? 1 : 0
+    return sum + followUps + reviewDecision + revert
+  }, 0)
+  const testFilePattern =
+    /(^|[/\\])(__tests__|tests?|specs?)([/\\])|\.(test|spec)\.[cm]?[jt]sx?$/i
+  const testFiles = new Set<string>()
+  for (const task of tasks) {
+    for (const subtask of task.subtasks) {
+      for (const file of subtask.files) {
+        if (testFilePattern.test(file)) testFiles.add(file)
+      }
+    }
+  }
+  const landed = mergedTasks.filter(
+    (task) => task.finishedAt !== null && Number.isFinite(task.finishedAt),
+  )
+  const totalTimeToLand = landed.reduce(
+    (sum, task) => sum + Math.max(0, (task.finishedAt as number) - task.createdAt),
+    0,
+  )
+  const outcomes: AnalyticsOutcomes = {
+    mergedJobs: mergedTasks.length,
+    failedJobs: failedCount,
+    cancelledJobs: cancelledCount,
+    reviewJobs: reviewCount,
+    mergeRate: settledTasks.length > 0 ? mergedTasks.length / settledTasks.length : 0,
+    verificationPassRate:
+      verificationDecided > 0 ? verificationPassed / verificationDecided : 0,
+    costPerMergedJob:
+      mergedTasks.length > 0
+        ? mergedTasks.reduce((sum, task) => sum + count(task.cost), 0) / mergedTasks.length
+        : 0,
+    interventionsPerJob: tasks.length > 0 ? totalInterventions / tasks.length : 0,
+    totalInterventions,
+    testFilesTouched: testFiles.size,
+    averageTimeToLandMs: landed.length > 0 ? totalTimeToLand / landed.length : 0,
+  }
+
+  return { totals, insights, outcomes, perDay, perJob, perModel, events }
 }

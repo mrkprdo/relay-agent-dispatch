@@ -56,6 +56,7 @@ test("jobs and retries can start now or join the queue", async () => {
   store.activateProject(dataDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.maxConcurrentJobs = 2
   })
 

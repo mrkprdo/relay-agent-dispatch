@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs"
+﻿import { existsSync, realpathSync } from "node:fs"
 import { stat } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import type {
@@ -10,6 +10,7 @@ import type {
   AttachmentInput,
   FollowUp,
   InquiryAnswer,
+  LandingPolicy,
   ModelChoice,
   PendingPermission,
   ProjectContext,
@@ -18,9 +19,11 @@ import type {
   Subtask,
   Task,
   TaskEffort,
+  TaskMode,
   TokenUsage,
   WorktreeMode,
 } from "../shared/types"
+import { taskMode as resolveTaskMode } from "../shared/types"
 import { withEffort } from "../shared/effort"
 import {
   agentCatalog,
@@ -44,6 +47,7 @@ import {
   Runtime,
   type RunResult,
 } from "./opencode"
+import { budgetBreachReason } from "./budgets"
 import { toPendingInquiry } from "./inquiries"
 import {
   deleteTaskAttachments,
@@ -61,15 +65,18 @@ import {
   cleanupMergedWorktree,
   commitWorktree,
   createWorktree,
+  currentHeadCommit,
   deleteWorktree,
-  ensureRepo,
   ensureWorktree,
   expireWorktree,
+  GIT_NOT_INSTALLED_MESSAGE,
   inspectRepo,
+  isGitAvailable,
   isMerged,
   listManagedWorktreeDirs,
   mergeWorktree,
   removeManagedWorktreeDir,
+  revertMergeCommit,
   taskDiffSummary,
   worktreeHeadCommit,
   type RepoInfo,
@@ -84,6 +91,7 @@ import {
   type ProjectRecord,
 } from "./store"
 import {
+  autoPlan,
   fallbackPlan,
   followUpPrompt,
   jobText,
@@ -169,7 +177,13 @@ function sessionModel(
 interface RunContext {
   taskID: string
   controller: AbortController
+  startedAt: number
+  lastActivityAt: number
+  watchdog: NodeJS.Timeout | null
+  stopReason: string | null
 }
+
+const WATCHDOG_INTERVAL_MS = 1000
 
 export class Engine {
   private runs = new Map<string, RunContext>()
@@ -182,7 +196,6 @@ export class Engine {
   private permissionTasks = new Map<string, string>()
   private inquiryTasks = new Map<string, string>()
   private repo: RepoInfo | null | undefined
-  private pendingRepoInitPath: string | null = null
 
   constructor(
     private readonly store: Store,
@@ -225,10 +238,15 @@ export class Engine {
   }
 
   private touch(mutator?: () => void): void {
+    const now = Date.now()
+    for (const run of this.runs.values()) {
+      run.lastActivityAt = now
+    }
     this.store.update(() => {
       mutator?.()
-      this.record.lastActiveAt = Date.now()
+      this.record.lastActiveAt = now
     })
+    for (const taskID of this.runs.keys()) this.checkRunBudgets(taskID)
   }
 
   private updateRunner(mutator: (runner: RunnerState) => void): void {
@@ -243,26 +261,19 @@ export class Engine {
 
   invalidateRepo(): void {
     this.repo = undefined
-    this.pendingRepoInitPath = null
   }
 
   private async requireRepo(): Promise<RepoInfo> {
     if (this.repo) return this.repo
-    const ensured = await ensureRepo(this.record.path)
-    this.repo = ensured.repo
-    if (ensured.initialized) this.pendingRepoInitPath = ensured.repo.root
-    return ensured.repo
-  }
-
-  private consumeRepoInitLog(task: Task): void {
-    if (!this.pendingRepoInitPath) return
-    const path = this.pendingRepoInitPath
-    this.pendingRepoInitPath = null
-    addLog(
-      task,
-      "info",
-      `Initialized a git repository in ${path} with an initial commit`,
-    )
+    if (!(await isGitAvailable())) throw new Error(GIT_NOT_INSTALLED_MESSAGE)
+    const repo = await inspectRepo(this.record.path)
+    if (!repo) {
+      throw new Error(
+        "This project is not a git repository. Initialize Git for this project before running jobs.",
+      )
+    }
+    this.repo = repo
+    return repo
   }
 
   private async requireFolder(): Promise<string> {
@@ -372,15 +383,28 @@ export class Engine {
 
   private registerRun(task: Task): AbortSignal {
     if (this.runs.has(task.id)) throw new Error("This job is already running")
-    const context: RunContext = { taskID: task.id, controller: new AbortController() }
+    const now = Date.now()
+    const context: RunContext = {
+      taskID: task.id,
+      controller: new AbortController(),
+      startedAt: now,
+      lastActivityAt: now,
+      watchdog: null,
+      stopReason: null,
+    }
     this.runs.set(task.id, context)
     this.currentRunID = task.id
     this.record.runner.currentTaskID = task.id
+    context.watchdog = setInterval(() => this.checkRunBudgets(task.id), WATCHDOG_INTERVAL_MS)
+    context.watchdog.unref?.()
     this.touch()
+    queueMicrotask(() => this.checkRunBudgets(task.id))
     return context.controller.signal
   }
 
   private finishRun(task: Task): void {
+    const run = this.runs.get(task.id)
+    if (run?.watchdog) clearInterval(run.watchdog)
     this.runs.delete(task.id)
     this.currentRunID = this.runs.size
       ? ([...this.runs.keys()].at(-1) ?? null)
@@ -397,6 +421,46 @@ export class Engine {
     if (!this.queueRunning) queueMicrotask(() => this.autoStart(true))
   }
 
+  private taskSessionIDs(task: Task): string[] {
+    return [
+      task.harnessSessionID,
+      ...task.subtasks.map((subtask) => subtask.sessionID),
+      task.verification.sessionID,
+      ...(task.followUps ?? []).map((followUp) => followUp.sessionID),
+    ].filter((sessionID, index, list): sessionID is string =>
+      Boolean(sessionID) && list.indexOf(sessionID) === index,
+    )
+  }
+
+  private stopRunForReason(task: Task, run: RunContext, reason: string): void {
+    if (run.stopReason || run.controller.signal.aborted) return
+    run.stopReason = reason
+    addLog(task, "error", reason)
+    for (const sessionID of this.taskSessionIDs(task)) {
+      void this.runtime.interrupt(sessionID)
+    }
+    run.controller.abort()
+    this.store.update(() => {
+      this.record.lastActiveAt = Date.now()
+    })
+  }
+
+  private checkRunBudgets(taskID: string): void {
+    const run = this.runs.get(taskID)
+    if (!run || run.stopReason) return
+    const task = this.record.tasks.find((item) => item.id === taskID)
+    if (!task) return
+    const reason = budgetBreachReason({
+      task,
+      allTasks: this.record.tasks,
+      settings: this.store.settings,
+      startedAt: run.startedAt,
+      lastActivityAt: run.lastActivityAt,
+      nowMs: Date.now(),
+    })
+    if (reason) this.stopRunForReason(task, run, reason)
+  }
+
   private startTaskRun(task: Task): void {
     const signal = this.registerRun(task)
     void this.executeTask(task, signal)
@@ -410,7 +474,7 @@ export class Engine {
     if (this.runs.has(task.id)) throw new Error("This job is already running")
     await this.requireFolder()
     this.assertCapacity()
-    if (task.quickShot !== true) await this.requireRepo()
+    if (resolveTaskMode(task) !== "ask") await this.requireRepo()
     if (this.runs.has(task.id) || task.status !== "queued") {
       throw new Error("This job is no longer queued")
     }
@@ -424,17 +488,24 @@ export class Engine {
     effort: TaskEffort = {},
     quickShot = false,
     attachments: PreparedAttachment[] = [],
+    mode?: TaskMode,
   ): Promise<Task> {
+    const effectiveMode: TaskMode = mode ?? (quickShot ? "ask" : "planned")
     await this.requireFolder()
     this.assertCapacity()
-    if (!quickShot) await this.requireRepo()
+    if (effectiveMode !== "ask") await this.requireRepo()
     const task = await this.addTask(
       title,
       brief,
       effort,
-      quickShot ? "Quick shot added to run now" : "Job added to run now",
-      quickShot,
+      effectiveMode === "ask"
+        ? "Ask added to run now"
+        : effectiveMode === "auto"
+          ? "Auto job added to run now"
+          : "Job added to run now",
+      effectiveMode === "ask",
       attachments,
+      effectiveMode,
     )
     this.startTaskRun(task)
     return task
@@ -504,7 +575,7 @@ export class Engine {
     if (startNow) {
       await this.requireFolder()
       this.assertCapacity()
-      if (task.quickShot !== true) await this.requireRepo()
+      if (resolveTaskMode(task) !== "ask") await this.requireRepo()
       this.resetTask(task, effectiveWorktreeMode, continueSessions)
       this.startTaskRun(task)
       return
@@ -550,7 +621,10 @@ export class Engine {
       const previousStatus = task.worktree.status
       const worktree = await createWorktree(repo, task.id, "new")
       task.worktree = worktree
-      this.consumeRepoInitLog(task)
+      task.mergedAt = null
+      task.revertedAt = null
+      task.revertedCommit = null
+      task.reviewState = null
       addLog(
         task,
         "info",
@@ -569,7 +643,6 @@ export class Engine {
       const repo = await this.requireRepo()
       const worktree = await createWorktree(repo, task.id, "continue")
       task.worktree = worktree
-      this.consumeRepoInitLog(task)
       addLog(
         task,
         "info",
@@ -779,8 +852,16 @@ export class Engine {
       usage.finish(run)
 
       if (run.outcome !== "succeeded") {
+        const stopReason = this.runs.get(task.id)?.stopReason
         followUp.status = "failed"
-        followUp.error = run.error ?? `Session outcome: ${run.outcome}`
+        followUp.error = stopReason ?? run.error ?? `Session outcome: ${run.outcome}`
+        if (stopReason) {
+          task.status = "failed"
+          task.finishedAt = Date.now()
+          task.error = stopReason
+          addLog(task, "error", stopReason, followUp.sessionID)
+          return
+        }
         restore()
         addLog(
           task,
@@ -804,19 +885,27 @@ export class Engine {
         followUp.sessionID,
       )
     } catch (error) {
+      const stopReason = this.runs.get(task.id)?.stopReason
       followUp.status = "failed"
       const cancelled =
         error instanceof CancelledError || this.cancelled.has(task.id)
-      followUp.error = cancelled ? "Cancelled" : formatError(error)
-      restore()
-      addLog(
-        task,
-        cancelled ? "warn" : "error",
-        cancelled
-          ? `Quick follow-up cancelled on subagent ${subtask.id}`
-          : `Quick follow-up failed: ${followUp.error}`,
-        followUp.sessionID,
-      )
+      followUp.error = stopReason ?? (cancelled ? "Cancelled" : formatError(error))
+      if (stopReason) {
+        task.status = "failed"
+        task.finishedAt = Date.now()
+        task.error = stopReason
+        addLog(task, "error", stopReason, followUp.sessionID)
+      } else {
+        restore()
+        addLog(
+          task,
+          cancelled ? "warn" : "error",
+          cancelled
+            ? `Quick follow-up cancelled on subagent ${subtask.id}`
+            : `Quick follow-up failed: ${followUp.error}`,
+          followUp.sessionID,
+        )
+      }
     } finally {
       followUp.finishedAt = Date.now()
       this.clearPermissionsForTask(task.id)
@@ -911,8 +1000,17 @@ export class Engine {
       usage.finish(run)
 
       if (run.outcome !== "succeeded") {
+        const stopReason = this.runs.get(task.id)?.stopReason
         followUp.status = "failed"
-        followUp.error = run.error ?? `Session outcome: ${run.outcome}`
+        followUp.error = stopReason ?? run.error ?? `Session outcome: ${run.outcome}`
+        if (stopReason) {
+          task.status = "failed"
+          task.finishedAt = Date.now()
+          task.error = stopReason
+          addLog(task, "error", stopReason, followUp.sessionID)
+          await this.commitTaskWorktree(task, true)
+          return
+        }
         task.status = previousStatus
         task.finishedAt = previousFinishedAt
         task.error = previousError
@@ -1060,9 +1158,23 @@ export class Engine {
           this.touch()
           try {
             await this.commitTaskWorktree(task)
-            await this.mergeTaskWorktree(task)
-            task.status = "done"
-            task.error = null
+            if (
+              task.verification.status !== "failed" &&
+              this.landingPolicyFor(task) === "review"
+            ) {
+              task.status = "review"
+              task.reviewState = "pending"
+              task.error = null
+              addLog(
+                task,
+                "success",
+                `Ready for review after follow-up: ${task.worktree.branch} is committed and left unmerged until approved`,
+              )
+            } else {
+              await this.mergeTaskWorktree(task)
+              task.status = "done"
+              task.error = null
+            }
           } catch (error) {
             if (error instanceof CancelledError || this.cancelled.has(task.id)) {
               throw error
@@ -1095,8 +1207,12 @@ export class Engine {
         task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
         addLog(task, "error", task.error)
       }
-      if (isPromotion && task.status === "done") {
+      if (task.status === "done" && task.mergedAt == null) {
+        task.mergedAt = Date.now()
+      }
+      if (isPromotion && (task.status === "done" || task.status === "review")) {
         task.quickShot = false
+        task.mode = "planned"
       }
       task.finishedAt = Date.now()
     } catch (error) {
@@ -1112,7 +1228,15 @@ export class Engine {
       ) {
         await this.commitTaskWorktree(task, true)
       }
-      if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+      const earlyStopReason = this.runs.get(task.id)?.stopReason
+      if (earlyStopReason) {
+        followUp.status = "failed"
+        followUp.error = earlyStopReason
+        task.status = "failed"
+        task.finishedAt = Date.now()
+        task.error = earlyStopReason
+        addLog(task, "error", earlyStopReason, followUp.sessionID)
+      } else if (error instanceof CancelledError || this.cancelled.has(task.id)) {
         followUp.status = "failed"
         followUp.error = "Cancelled"
         task.status = "cancelled"
@@ -1140,6 +1264,8 @@ export class Engine {
     continueSessions = false,
   ): void {
     this.cancelled.delete(task.id)
+    const activeRun = this.runs.get(task.id)
+    if (activeRun) activeRun.stopReason = null
     const resume =
       continueSessions && Boolean(task.plan) && task.subtasks.length > 0
     task.status = "queued"
@@ -1169,6 +1295,11 @@ export class Engine {
     }
     task.summary = null
     task.error = null
+    task.reviewState = null
+    task.mergedAt = null
+    task.revertedAt = null
+    task.revertedCommit = null
+    task.landingPolicy = undefined
     addLog(
       task,
       "info",
@@ -1274,7 +1405,6 @@ export class Engine {
     this.throwIfCancelled(task)
 
     const repo = await this.requireRepo()
-    this.consumeRepoInitLog(task)
     const worktree = await createWorktree(repo, task.id, "new")
     task.worktree = worktree
     const workspacePath = worktree.workspace
@@ -1435,8 +1565,13 @@ export class Engine {
     }
   }
 
+  private landingPolicyFor(task: Task): LandingPolicy {
+    return task.landingPolicy ?? this.store.settings.landingPolicy
+  }
+
   private async executeTask(task: Task, signal: AbortSignal): Promise<void> {
-    if (task.quickShot) {
+    const mode = resolveTaskMode(task)
+    if (mode === "ask") {
       await this.executeQuickTask(task, signal)
       return
     }
@@ -1450,7 +1585,7 @@ export class Engine {
     const resume =
       task.continueSessions === true && Boolean(task.plan) && task.subtasks.length > 0
     task.continueSessions = undefined
-    task.status = resume ? "running" : "planning"
+    task.status = resume || mode === "auto" ? "running" : "planning"
     task.startedAt = Date.now()
     task.finishedAt = null
     task.error = null
@@ -1484,24 +1619,28 @@ export class Engine {
     const worktreeMode = task.worktreeMode ?? "new"
     task.worktreeMode = undefined
     addLog(task, "info", `Job started in ${projectPath}`)
-    addLog(task, "info", `Planner: ${describeChoice(plannerProfile.model, plannerProfile.effort)}`)
+    addLog(task, "info", `Mode: ${mode === "auto" ? "Auto (direct implementation + verification)" : "Planned"}`)
+    if (mode === "planned") {
+      addLog(task, "info", `Planner: ${describeChoice(plannerProfile.model, plannerProfile.effort)}`)
+    }
     addLog(
       task,
       "info",
       `Default Subagents: ${describeChoice(defaultSubagentProfile.model, defaultSubagentProfile.effort)}`,
     )
     addLog(task, "info", `Verifier: ${describeChoice(verifierProfile.model, verifierProfile.effort)}`)
-    addLog(
-      task,
-      "info",
-      settings.useSpecialtySubagents
-        ? `Specialty subagents: on (${catalog.length - 1} profiles)`
-        : "Specialty subagents: off",
-    )
+    if (mode === "planned") {
+      addLog(
+        task,
+        "info",
+        settings.useSpecialtySubagents
+          ? `Specialty subagents: on (${catalog.length - 1} profiles)`
+          : "Specialty subagents: off",
+      )
+    }
     this.touch()
 
     const repo = await this.requireRepo()
-    this.consumeRepoInitLog(task)
     const worktree = await createWorktree(repo, task.id, worktreeMode)
     task.worktree = worktree
     const workspacePath = worktree.workspace
@@ -1522,7 +1661,13 @@ export class Engine {
         )
       }
     }
-    if (resume && settings.verify && task.plan && !task.subtasks.some((item) => item.id === PREVERIFY_SUBTASK_ID)) {
+    if (
+      resume &&
+      settings.verify &&
+      mode === "planned" &&
+      task.plan &&
+      !task.subtasks.some((item) => item.id === PREVERIFY_SUBTASK_ID)
+    ) {
       task.plan = withPreverifySubtask(task.plan)
       const canonical = task.plan.subtasks.find((item) => item.id === PREVERIFY_SUBTASK_ID)
       if (canonical) {
@@ -1564,10 +1709,42 @@ export class Engine {
     })
     if (!health.ok) throw new Error(health.error ?? "OpenCode service is not reachable")
 
-    const project = await this.ensureProject(task, projectPath, signal)
-    this.throwIfCancelled(task)
+    let project: ProjectContext
+    if (mode === "auto") {
+      project = {
+        path: projectPath,
+        brief:
+          "Auto mode: inspect the repository directly in the job worktree. Do not rely on a cached project brief.",
+        scannedAt: Date.now(),
+        reconSessionID: null,
+        scanning: false,
+        error: null,
+      }
+      if (!resume) {
+        const plan = autoPlan(task)
+        task.plan = plan
+        task.subtasks = plan.subtasks.map((item) => ({
+          ...item,
+          status: "pending",
+          sessionID: null,
+          result: null,
+          error: null,
+          cost: 0,
+          tokens: zeroTokenUsage(),
+          startedAt: null,
+          finishedAt: null,
+        }))
+        task.status = "running"
+        addLog(task, "info", "Auto mode ready with one direct implementation session")
+        this.touch()
+        this.throwIfCancelled(task)
+      }
+    } else {
+      project = await this.ensureProject(task, projectPath, signal)
+      this.throwIfCancelled(task)
+    }
 
-    if (!resume) {
+    if (!resume && mode === "planned") {
       const planSession = await this.runtime.createSession({
         title: `Harness · #${task.seq} ${task.title}`.slice(0, 120),
         directory: workspacePath,
@@ -1643,6 +1820,8 @@ export class Engine {
     }
 
     await this.dispatchSubtasks(task, project, workspacePath, signal, files)
+    const runStopReason = this.runs.get(task.id)?.stopReason
+    if (runStopReason) throw new Error(runStopReason)
     this.throwIfCancelled(task)
 
     const failed = task.subtasks.filter((subtask) => subtask.status === "failed").length
@@ -1684,23 +1863,41 @@ export class Engine {
           `Left ${task.worktree.branch} unmerged because the job failed`,
         )
       }
-    } else {
-      if (task.worktree) {
-        task.status = "reviewing"
-        this.touch()
-        await this.commitTaskWorktree(task)
-        await this.mergeTaskWorktree(task)
-      }
-      if (task.verification.status === "failed") {
-        task.status = "failed"
-        task.error = "Verification failed; the branch is left unmerged for review."
-      } else if (task.worktree && task.worktree.status !== "merged") {
-        task.status = "failed"
-        task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
-        addLog(task, "error", task.error)
+    } else if (task.worktree) {
+      task.status = "reviewing"
+      this.touch()
+      await this.commitTaskWorktree(task)
+      if (task.verification.status !== "failed" && this.landingPolicyFor(task) === "review") {
+        task.status = "review"
+        task.reviewState = "pending"
+        task.error = null
+        addLog(
+          task,
+          "success",
+          `Ready for review: ${task.worktree.branch} is committed and left unmerged until approved`,
+        )
       } else {
-        task.status = "done"
+        await this.mergeTaskWorktree(task)
+        if (task.verification.status === "failed") {
+          task.status = "failed"
+          task.reviewState = null
+          task.error = "Verification failed; the branch is left unmerged for review."
+        } else if (task.worktree.status !== "merged") {
+          task.status = "failed"
+          task.reviewState = null
+          task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
+          addLog(task, "error", task.error)
+        } else {
+          task.status = "done"
+          task.reviewState = "approved"
+          task.mergedAt = Date.now()
+        }
       }
+    } else if (task.verification.status === "failed") {
+      task.status = "failed"
+      task.error = "Verification failed; the branch is left unmerged for review."
+    } else {
+      task.status = "done"
     }
     task.finishedAt = Date.now()
     task.summary =
@@ -1711,15 +1908,18 @@ export class Engine {
           .filter(Boolean)
           .join("\n\n") || `${task.subtasks.length} subtask(s) completed.`,
       )
+    const outcomeLevel =
+      task.status === "done" || task.status === "review" ? "success" : "error"
     addLog(
       task,
-      task.status === "done" ? "success" : "error",
+      outcomeLevel,
       `Job ${task.status} in ${Math.round((task.finishedAt - (task.startedAt ?? task.finishedAt)) / 1000)}s`,
     )
     this.touch()
   }
 
   private async failTask(task: Task, error: unknown): Promise<void> {
+    const stopReason = this.runs.get(task.id)?.stopReason ?? null
     if (task.verification.status === "running") {
       task.verification.status = "failed"
       task.verification.error = "Verification did not finish"
@@ -1740,7 +1940,11 @@ export class Engine {
         )
       }
     }
-    if (error instanceof CancelledError || this.cancelled.has(task.id)) {
+    if (stopReason) {
+      task.status = "failed"
+      task.finishedAt = Date.now()
+      task.error = stopReason
+    } else if (error instanceof CancelledError || this.cancelled.has(task.id)) {
       task.status = "cancelled"
       task.finishedAt = Date.now()
       task.error = null
@@ -2588,6 +2792,7 @@ export class Engine {
       merged = true
       worktree.status = "merged"
       worktree.error = null
+      worktree.mergedCommit = await currentHeadCommit(worktree.repoRoot)
       if (result.baseAheadBy > 0) {
         worktree.baseCommit = result.baseCommit
         addLog(
@@ -2673,6 +2878,77 @@ export class Engine {
         `Merged, but could not clean up ${worktree.path}: ${formatError(error)}`,
       )
     }
+    this.touch()
+  }
+
+  async approveTask(taskID: string): Promise<void> {
+    const task = this.findTask(taskID)
+    if (!task) throw new Error("Job not found")
+    if (task.status !== "review") throw new Error("This job is not waiting for review")
+    if (this.runs.has(task.id)) throw new Error("This job is still running")
+    if (!task.worktree) throw new Error("This job has no worktree to merge")
+    if (task.verification.status === "failed") {
+      throw new Error("Verification failed; retry or follow up before merging")
+    }
+    const worktree = task.worktree
+    await ensureWorktree(worktree)
+    await this.mergeTaskWorktree(task)
+    if (task.worktree?.status === "merged") {
+      task.status = "done"
+      task.reviewState = "approved"
+      task.error = null
+      task.mergedAt = Date.now()
+      task.finishedAt = Date.now()
+      addLog(task, "success", `Approved and merged ${task.worktree.branch} into ${task.worktree.baseBranch}`)
+      this.touch()
+      return
+    }
+    const reason = task.worktree?.error ?? "Merge did not finish"
+    task.status = "failed"
+    task.reviewState = null
+    task.error = `Merge failed: ${reason}; the branch is left unmerged for review.`
+    task.finishedAt = Date.now()
+    addLog(task, "error", task.error)
+    this.touch()
+    throw new Error(reason)
+  }
+
+  async rejectTask(taskID: string, removeWorktree = false): Promise<void> {
+    const task = this.findTask(taskID)
+    if (!task) throw new Error("Job not found")
+    if (task.status !== "review") throw new Error("This job is not waiting for review")
+    if (this.runs.has(task.id)) throw new Error("This job is still running")
+    if (removeWorktree && task.worktree) {
+      await deleteWorktree(task.worktree)
+      task.worktree.status = "expired"
+      task.worktree.error = "Rejected and removed during review"
+    } else if (task.worktree) {
+      task.worktree.error = "Rejected during review; branch kept for inspection"
+    }
+    task.status = "cancelled"
+    task.reviewState = "rejected"
+    task.error = removeWorktree
+      ? "Rejected during review; the worktree and branch were removed."
+      : "Rejected during review; the branch was kept for inspection."
+    task.finishedAt = Date.now()
+    addLog(task, "warn", task.error)
+    this.touch()
+  }
+
+  async revertTask(taskID: string): Promise<void> {
+    const task = this.findTask(taskID)
+    if (!task) throw new Error("Job not found")
+    if (task.status !== "done" || task.worktree?.status !== "merged") {
+      throw new Error("Only a merged, done job can be reverted")
+    }
+    if (this.runs.has(task.id)) throw new Error("Wait for this job to finish before reverting it")
+    if (task.worktree.revertedCommit) throw new Error("This job merge was already reverted")
+    const result = await revertMergeCommit(task.worktree)
+    task.worktree.revertedCommit = result.revertedCommit
+    task.worktree.revertedAt = Date.now()
+    task.revertedCommit = result.revertedCommit
+    task.revertedAt = Date.now()
+    addLog(task, "success", result.message)
     this.touch()
   }
 
@@ -2865,6 +3141,7 @@ export class Engine {
     message: string,
     quickShot = false,
     attachments: PreparedAttachment[] = [],
+    mode?: TaskMode,
   ): Promise<Task> {
     const seq = this.record.tasks.reduce((max, task) => Math.max(max, task.seq), 0) + 1
     const task = createTask(
@@ -2874,6 +3151,7 @@ export class Engine {
       effort,
       quickShot,
       attachments.map((attachment) => attachment.meta),
+      mode,
     )
     await saveAttachments(task.id, attachments)
     addLog(task, "info", message)
@@ -2889,14 +3167,21 @@ export class Engine {
     effort: TaskEffort = {},
     quickShot = false,
     attachments: PreparedAttachment[] = [],
+    mode?: TaskMode,
   ): Promise<Task> {
+    const effectiveMode: TaskMode = mode ?? (quickShot ? "ask" : "planned")
     const task = await this.addTask(
       title,
       brief,
       effort,
-      quickShot ? "Quick shot added to the queue" : "Job added to the queue",
-      quickShot,
+      effectiveMode === "ask"
+        ? "Ask added to the queue"
+        : effectiveMode === "auto"
+          ? "Auto job added to the queue"
+          : "Job added to the queue",
+      effectiveMode === "ask",
       attachments,
+      effectiveMode,
     )
     this.autoStart()
     return task

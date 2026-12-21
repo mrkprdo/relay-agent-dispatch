@@ -245,7 +245,7 @@ export const AttachmentInput = forwardRef<AttachmentInputHandle, AttachmentInput
       </div>
 
       {problems.map((problem) => (
-        <div className="inline-error" key={problem}>
+        <div className="inline-error" role="alert" key={problem}>
           <Icon name="alert" size={15} />
           {problem}
         </div>

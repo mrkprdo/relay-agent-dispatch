@@ -9,16 +9,22 @@ test("window control channels are the exact IPC contract strings", () => {
     close: "relay-window:close",
     isMaximized: "relay-window:is-maximized",
     maximizedChanged: "relay-window:maximized-changed",
+    notify: "relay-window:notify",
+    trayState: "relay-window:tray-state",
+    focusTask: "relay-window:focus-task",
   })
 })
 
-test("window control channels expose exactly the five expected keys", () => {
+test("window control channels expose exactly the eight expected keys", () => {
   assert.deepEqual(Object.keys(WINDOW_CONTROL_CHANNELS).sort(), [
     "close",
+    "focusTask",
     "isMaximized",
     "maximizedChanged",
     "minimize",
+    "notify",
     "toggleMaximize",
+    "trayState",
   ])
 })
 

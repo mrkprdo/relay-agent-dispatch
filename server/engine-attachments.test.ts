@@ -35,14 +35,17 @@ test("attachments reach quick shot and follow-up prompts and stay on the job", a
   const { Store, projectKey } = await import("./store")
   const { Engine } = await import("./engine")
   const { prepareAttachments } = await import("./attachments")
+  const { ensureRepo } = await import("./git")
 
   await mkdir(repoDir, { recursive: true })
   await writeFile(join(repoDir, "README.md"), "relay\n", "utf8")
+  await ensureRepo(repoDir)
 
   const store = await Store.load()
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = false
   })
 

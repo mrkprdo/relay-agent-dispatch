@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process"
+﻿import { spawn, spawnSync } from "node:child_process"
 import {
   existsSync,
   mkdirSync,
@@ -64,6 +64,7 @@ async function stopServer(server) {
     try {
       await fetch(`http://127.0.0.1:${port}/api/shutdown`, {
         method: "POST",
+        headers: { "x-relay-token": "relay-visual-token" },
         signal: AbortSignal.timeout(3000),
       })
     } catch {
@@ -98,6 +99,7 @@ async function startServer(dataDir, updateDir) {
     RELAY_DATA_DIR: dataDir,
     RELAY_UPDATE_DIR: updateDir,
     RELAY_CLIENT_DIR: clientDir,
+    RELAY_API_TOKEN: "relay-visual-token",
   }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(process.execPath, [serverEntry], {
@@ -120,6 +122,7 @@ async function startServer(dataDir, updateDir) {
     }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/state`, {
+        headers: { "x-relay-token": "relay-visual-token" },
         signal: AbortSignal.timeout(2000),
       })
       if (response.status === 200) {
@@ -742,6 +745,7 @@ function makeCaptures(baseUrl) {
     url: `${baseUrl}${spec.path}`,
     width: spec.width,
     height: spec.height,
+    expectModal: Boolean(spec.expectModal || spec.path.includes("sheet=") || spec.name === "git-status"),
     png: join(screenshotsDir, `${spec.name}.png`),
     metrics: join(metricsDir, `${spec.name}.json`),
     ...(spec.localStorage ? { localStorage: spec.localStorage } : {}),

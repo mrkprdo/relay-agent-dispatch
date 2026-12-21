@@ -239,7 +239,7 @@ export function JobDiffSheet({ open, taskID, title, onClose }: JobDiffSheetProps
       Loading diff…
     </div>
   ) : fileError ? (
-    <div className="inline-error">
+    <div className="inline-error" role="alert">
       <Icon name="alert" size={15} />
       {fileError}
     </div>
@@ -264,7 +264,7 @@ export function JobDiffSheet({ open, taskID, title, onClose }: JobDiffSheetProps
   const body = (
     <div className="job-diff">
       {summaryError ? (
-        <div className="inline-error">
+        <div className="inline-error" role="alert">
           <Icon name="alert" size={15} />
           {summaryError}
         </div>

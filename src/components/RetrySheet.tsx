@@ -144,7 +144,7 @@ export function RetrySheet({
       </label>
 
       {error ? (
-        <div className="inline-error">
+        <div className="inline-error" role="alert">
           <Icon name="alert" size={15} />
           {error}
         </div>

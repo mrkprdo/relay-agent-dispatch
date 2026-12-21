@@ -58,12 +58,14 @@ test("every update channel is referenced in both main and preload, with no extra
 })
 
 test("window controls use send/on for actions, invoke/handle for isMaximized, and send/on for maximized changes", () => {
-  assert.deepEqual(callKeys(preloadSource, "ipcRenderer.send", "WINDOW_CONTROL_CHANNELS"), ["close", "minimize", "toggleMaximize"])
+  assert.deepEqual(callKeys(preloadSource, "ipcRenderer.send", "WINDOW_CONTROL_CHANNELS"), ["close", "minimize", "notify", "toggleMaximize", "trayState"])
   assert.deepEqual(callKeys(preloadSource, "ipcRenderer.invoke", "WINDOW_CONTROL_CHANNELS"), ["isMaximized"])
-  assert.deepEqual(callKeys(mainSource, "ipcMain.on", "WINDOW_CONTROL_CHANNELS"), ["close", "minimize", "toggleMaximize"])
+  assert.deepEqual(callKeys(mainSource, "ipcMain.on", "WINDOW_CONTROL_CHANNELS"), ["close", "minimize", "notify", "toggleMaximize", "trayState"])
   assert.deepEqual(callKeys(mainSource, "ipcMain.handle", "WINDOW_CONTROL_CHANNELS"), ["isMaximized"])
   assert.ok(preloadSource.includes("ipcRenderer.on(WINDOW_CONTROL_CHANNELS.maximizedChanged, listener)"))
   assert.ok(preloadSource.includes("ipcRenderer.removeListener(WINDOW_CONTROL_CHANNELS.maximizedChanged, listener)"))
+  assert.ok(preloadSource.includes("ipcRenderer.on(WINDOW_CONTROL_CHANNELS.focusTask, listener)"))
+  assert.ok(preloadSource.includes("ipcRenderer.removeListener(WINDOW_CONTROL_CHANNELS.focusTask, listener)"))
   assert.match(mainSource, /webContents\.send\(\s*WINDOW_CONTROL_CHANNELS\.maximizedChanged/)
   for (const eventName of ["maximize", "unmaximize", "restore"]) {
     assert.ok(mainSource.includes(`win.on("${eventName}", notifyMaximized)`), `main must notify maximized changes on ${eventName}`)

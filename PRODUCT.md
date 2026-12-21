@@ -8,44 +8,38 @@ web
 
 ## Stack
 
-delegated: React + Vite front end, Node/Express local server, TypeScript, `@opencode/client` for the OpenCode V2 HTTP API. Single local process serves the built client and talks to the local OpenCode service.
+React + Vite front end, Node/Express local server, TypeScript, `@opencode/client` for the OpenCode V2 HTTP API, Electron shell for the Windows desktop app. One local process serves the built client and talks to the local OpenCode service.
 
 ## Users
 
-Developers running OpenCode on a local repository. They have a backlog of issues, features, and chores and want a queue of unattended coding jobs that can run while they work on something else. They check in periodically from the UI or Telegram to watch progress, unblock permissions, and review what changed.
+Developers running OpenCode on a local repository. They have a backlog of issues, features, and chores and want a queue of unattended coding jobs that can run while they work on something else. They check in periodically from the UI, desktop notifications, or Telegram to watch progress, unblock permissions, answer questions, and review what changed.
 
 ## Product Purpose
 
-Relay is a dispatch queue for OpenCode agents. A job is added with a prompt (required) and an optional brief; leaving the brief empty runs the prompt alone. A harness inspects the repository once, turns each job into a dependency-aware set of subtasks, runs those subtasks as parallel OpenCode sessions in an isolated git worktree, pre-verifies the result with an appended test-covering subagent (when verification is on) and verifies it in a fresh session, commits the worktree, merges successful work into the checked-out base branch while setting uncommitted edits aside and restoring them, and then picks up the next job. Pushing is never automatic; the project git chip shows branch, upstream, ahead/behind, and changed files, and can fetch or push the checked-out branch on demand. Failed, cancelled, unverified, or conflicting jobs keep their branch for review. Jobs and projects can run concurrently.
+Relay is a dispatch queue for OpenCode agents. A job is added with a prompt and a mode: **Auto** (one direct implementation session, then verification and the landing policy), **Planned** (cached read-only recon, a planner, dependency-aware subtasks, pre-verification, and a fresh verifier), or **Ask** (direct conversation in the job worktree, not merged). Each editing job runs in an isolated git worktree. Verified work follows the project landing policy: **Review before merge** (the default for new installs, waiting for Approve merge or Reject branch) or **Auto-merge verified jobs**. Merged jobs can be reverted when the checkout is clean. Relay never pushes automatically; users can push the checked-out branch, open a GitHub draft pull request, refresh CI checks, and route failing checks or new review comments back into a job session. Failed, cancelled, rejected, or conflicting jobs keep their branch for review.
 
 ## Positioning
 
-Most agent UIs start a conversation. Relay runs a queue: repository recon is cached and reused, task decomposition is explicit and inspectable, subagent sessions are dispatched under a concurrency cap, and the next job starts without a human in the loop.
+Most agent UIs start a conversation. Relay runs a queue and a trust loop: isolated worktrees, explicit verification, spend and time limits, review before landing, revert, draft PR handoff, and outcome analytics. Frontier models do not remove the need for that trust layer; Relay keeps planning optional and makes safe handoff the product.
 
 ## Operating Context
 
-Runs on the developer's machine beside an OpenCode service (auto-discovered through the local service registration, or pointed at a URL). Each job operates in a temporary git worktree and does not touch the selected checkout while it runs; successful verified work merges back at the handoff, with any uncommitted edits stashed and restored around the merge. Pushing the checked-out branch is a manual action from the project git chip. Harness, subagents, and verifier are separate OpenCode sessions so each can be inspected independently.
+Runs on the developer's machine beside an OpenCode service (auto-discovered through local service registration or pointed at a URL). Each editing job operates in a temporary git worktree and does not touch the selected checkout while it runs. A non-git folder is initialized only after explicit user confirmation with a file preview. Successful verified work merges at approval or immediately under the auto-merge policy, with uncommitted edits stashed and restored around the merge. Pushing the checked-out branch is manual. Harness, subagents, and verifier are separate OpenCode sessions so each can be inspected independently.
 
 ## Capabilities and Constraints
 
-- Add, reorder, edit, remove, run, retry, and cancel jobs. New jobs can start immediately or join the queue; retries offer the same now-or-queue choice, plus a default-on option to continue the previous plan and sessions (finished subtasks stay done, unfinished ones resume in their original sessions) instead of starting from scratch. The job composer can override harness or subagent effort per job, inheriting the global level or forcing the model default. Queued jobs start only when nothing else is running and wait for every job to finish before the next one starts; Start now and Run now jobs fill the remaining slots up to the configured cap. Pausing a project's queue holds its new work until resumed. Jobs and projects run concurrently up to the configured cap.
-- Per-project runners, queues, history, and cached project briefs. The last active project is restored on startup; a switcher lists recent projects and their job counts. Switching the view never stops a run, opening the same folder focuses the existing project, and removing an idle project clears its Relay history without touching the folder.
-- Cached project brief produced by a read-only recon session; rescan on demand.
-- Harness planning uses a read-only agent and returns strict JSON.
-- Subtasks support dependencies, a maximum count, and a parallel session cap.
-- Each job gets a temporary branch and worktree. Every job ends with a commit gate on its branch, including failed and cancelled runs. Successful verified work merges into the checked-out base branch; uncommitted edits there are stashed and restored around the merge. Relay never pushes automatically. A failed verification or a failed merge marks the job failed — done requires the branch to be merged into the base branch — and failed, cancelled, conflicting, or unverified work stays on the branch for review. Deleting a job removes its worktree and branch.
-- Manual project git status and push: the active project's branch, upstream, ahead/behind counts, remote URL, and changed-file list, with explicit Refresh, Fetch, and Push actions. Push targets the checked-out branch's upstream, sends committed history only, and is blocked while jobs run, during a merge, with unresolved conflicts, on a detached HEAD, without an upstream, when behind, or when nothing is ahead.
-- Auto-approve permissions by default; otherwise pending requests surface in the UI.
-- Optional agent questions: subagents and the verifier can raise a form when a decision only the user can make blocks them. The job waits for an answer. Off by default.
-- Optional fresh-session verification pass, preceded (when verification is on) by an engine-appended pre-verification subagent that depends on every implementation subtask, runs the relevant checks itself, adds or updates tests where applicable, and must return a structured pass reporting its test coverage before the final verifier runs; a failed or unstructured pre-verification fails the job and leaves the branch unmerged. The appended subtask is Relay-owned and sits outside the planner's max-subtasks cap, and follow-ups re-run it before re-verifying.
-- Follow-ups reopen a finished subagent session with a steering message, keep its full transcript and edits, update the subtask report, re-run pre-verification, and re-verify when enabled. A failed pre-verification, re-verification, or failed re-merge marks the job failed and leaves the branch unmerged.
-- Fork job (finished done or failed jobs only; not quick shots or cancellations): creates a brand-new job with fresh OpenCode sessions and a fresh worktree from the current HEAD, leaving the source job untouched. Its brief carries the source brief, outcome and error, verification summary and issues, plan goal/context with each subtask's status, files, result, and error, follow-up text and results, and branch guidance (already merged, or a `git diff <base>...<branch>` hint when the old branch was left unmerged). Top-level attachments are copied with new ids by default, and effort is inherited.
-- Quick shot (new-job and follow-up checkbox): a single direct prompt and response. New quick-shot jobs skip the scan, plan, subtasks, verification, and worktree, run read-only in the project folder, and do not require a git repository; quick follow-ups skip verification/commit/merge and leave the job unchanged. A quick-shot job can also be followed up as a full job: with **Quick shot** unchecked, Relay creates a worktree from the current HEAD on confirmation and continues in a fresh edit-capable session with the quick-shot Q&A as context, then verifies, commits, and merges like a full follow-up.
-- Optional Telegram remote control over long polling: job notifications, inline permission approvals, agent-question answering, job creation with now-or-queue start, queue start/pause, project switching, retry with now-or-queue choice, cancel, delete, follow-up, and rescan. Only allowlisted chat IDs can command it; no webhook or public URL is required.
-- Settings cover service URL/credentials, active project, models, model-variant effort for the harness and subagents, agents, concurrency, auto-run, auto-approve, agent questions, verification, stop-on-failure, and Telegram. Appearance (light/dark/system and source color) is stored locally in the browser.
-- State persists locally in `data/state.json`; secrets stay on the machine.
-- Single-user, multi-project, local-only server. No multi-tenant auth, remote deployment, or cloud sync. Telegram is an optional outbound control surface limited to allowlisted chats.
-- "Max subagents" is implemented as explicit controls: maximum subtasks per job, maximum parallel sessions inside a job, and maximum concurrent jobs per project.
+- Add, edit, remove, reorder, run, retry, cancel, and bulk-add jobs. Modes are Auto, Planned, and Ask. Retries offer now-or-queue plus continuing previous sessions. Save job templates and drive Relay from the built-in CLI.
+- Queues show All, Needs you (permissions, questions, ready for review, failed), Active, and History filters, with search across title, prompt, sequence, status, mode, branch, errors, and summaries. Projects run concurrently up to the configured cap; pausing a queue holds new work.
+- Per-project runners, queues, history, cached project briefs, optional explicit Relay instructions, and budgets: max job cost, max job tokens, max job minutes, max daily project cost, and stall timeout. A watchdog stops breached or stalled runs with a logged reason.
+- Each job gets a temporary `relay/<task id>` branch and worktree. Every job passes a commit gate. Verified work either waits in `review` status or merges according to the landing policy. Failed, rejected, or conflicting work keeps its branch for review or discards it on explicit reject. A merged job can be reverted from stored merge metadata when the checkout is clean.
+- GitHub handoff through the `gh` CLI: push a job branch, open or refresh a draft PR with summary, verification, tests, tokens, and cost, read check status, and send failing checks or new review comments into the job session as a follow-up.
+- Native desktop notifications and tray state for permission requests, agent questions, jobs ready for review, merged jobs, and failures. Optional Telegram bot over long polling with allowlisted chats, plain-text read-only chat, and slash commands.
+- Optional fresh-session verification: Auto mode runs one implementation session plus the verifier; Planned mode adds recon, planner, subtasks, and pre-verification before the verifier.
+- Follow-ups reopen a finished subagent session, keep transcript and edits, re-run verification and landing, or remain Ask-only without merge. Fork job copies brief, outcome, plan, verification issues, follow-ups, attachments, and effort into a fresh job. Ask jobs can be promoted through a full follow-up.
+- In-job diff viewer with split/unified views, transcript viewer/download per session and per job, event log, token/cost breakdown, and outcome analytics (merge rate, cost per merged job, verification pass rate, human touches, test files touched, time to land, time-range filter).
+- Settings cover service connection, landing policy, models/agents/effort, concurrency, budgets, auto-run, auto-approve, questions, verification, stop-on-failure, optional Relay instructions, Telegram, updates, and appearance.
+- Local API security: loopback Host allowlist, Origin and Sec-Fetch-Site validation, per-launch API token (`data/relay-token`), HttpOnly SameSite=Strict session cookie injected by the served client, and baseline security headers/CSP.
+- State persists locally in `data/state.json`; secrets stay on the machine. Single-user, multi-project, local-only server; no multi-tenant auth, remote deployment, or cloud sync.
 
 ## Evidence on Hand
 
@@ -54,11 +48,11 @@ No real usage data, customers, or benchmarks. Do not fabricate them.
 ## Product Principles
 
 1. The queue is the interface: current state, next action, and blockers must be legible at a glance.
-2. Every autonomous step is inspectable after the fact; sessions and transcripts are one click away.
-3. Context is prepared once and reused, not re-derived for every job.
-4. The system runs unattended but never hides a permission or a failure.
-5. Prefer local, boring infrastructure: one process, one JSON state file, the official client.
+2. Trust before autonomy: isolation, explicit review or policy, budgets, revert, and proof of work.
+3. Every autonomous step is inspectable after the fact; sessions and transcripts are one click away.
+4. Planning is adaptive: simple work gets one direct session; complex work can opt into a plan.
+5. Local, boring infrastructure: one process, one JSON state file, the official client, explicit external actions.
 
 ## Accessibility & Inclusion
 
-No product-specific standard established. Meet WCAG AA contrast, keyboard reachability, visible focus, and reduced-motion support.
+Meet WCAG AA contrast, keyboard reachability (including arrow keys for job cards), visible focus, live-region errors, reduced-motion support, and generous touch targets on narrow layouts.

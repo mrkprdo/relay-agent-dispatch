@@ -57,6 +57,7 @@ test("verification failures fail the job and leave the branch unmerged", async (
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = true
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1

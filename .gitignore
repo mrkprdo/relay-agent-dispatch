@@ -9,6 +9,7 @@ release/
 
 # local Relay state: settings, credentials, tasks, logs
 data/
+demo/
 
 # secrets and local overrides
 .env

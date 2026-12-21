@@ -68,10 +68,10 @@ Depth comes from surface tone first. Shadows are reserved for the FAB, modal she
 
 ## Layout
 
-- 64 px top app bar: relay mark, project chip, connection chip, scan, theme, settings. At ≤1080 px the connection chip compacts to an `Online`/`Offline` dot chip.
-- Desktop list–detail: a 372 px queue pane on `surface-container-low`, a white `surface-container-lowest` workspace, 12 px gap, both panes rounded 28 px.
-- Queue: title, run/pause, segmented Active/History, job cards, footer status. A 56 px extended FAB sits bottom-right when the workspace is not empty.
-- Workspace: job header with a 36 px title and status/meta chips, a full-width pipeline card, then a 1.55 / 0.85 grid of brief + plan + verification and outcome + event log.
+- 44 px top app bar on desktop; on ≤860 px it wraps so project and git chips stay visible. At ≤1080 px the connection chip compacts to an `Online`/`Offline` dot chip.
+- Desktop list–detail: a 340 px queue pane on `surface-container-low`, a white `surface-container-lowest` workspace, 12 px gap, both panes rounded 28 px. Queue includes All / Needs you / Active / History filters and attention grouping.
+- Queue: title, run/pause, job cards, empty state, footer status. A 56 px extended FAB sits bottom-right when the workspace is not empty.
+- Workspace: job header with title and status/meta chips, a full-width pipeline card, then a 1.55 / 0.85 grid of brief + plan + verification + follow-ups and outcome + changes + PR + token usage + event log. Review jobs show Approve merge and Reject branch; merged jobs show Revert merge.
 - Empty state: a two-column thesis with a geometric relay map (Inspect → Dispatch → Verify), recent projects, and direct actions.
 - Compact (≤860 px): the project chip and git chip share a second row (project chip truncates), the queue becomes a 56–62 vh panel, the workspace follows below; selecting a job scrolls to it and the back control returns to the queue; the FAB becomes a queue-header plus; the terminal dock bar stays pinned to the viewport bottom.
 - Window sizes: the desktop shell enforces a 920×620 minimum window, so the ≤860 px layouts apply in a browser window (supported down to 390 px wide there); the shell itself never goes below 920 px. At maximized widths the topbar and panes stretch full-width while detail content is capped at 1440 px and centered.
@@ -95,7 +95,7 @@ Depth comes from surface tone first. Shadows are reserved for the FAB, modal she
 
 - Material role pairs carry the contrast; body text meets 4.5:1.
 - Status is always icon/text plus color.
-- Visible 3 px secondary focus ring, focus trapping in sheets, Escape to close, 44 px icon targets, reduced-motion support, and responsive behavior down to 390 px in a browser window (the desktop shell minimum is 920×620).
+- Visible 3 px secondary focus ring, focus trapping in sheets, Escape to close, 44 px icon targets, arrow-key job card navigation, live-region inline errors, reduced-motion support, and responsive behavior down to 390 px in a browser window (the desktop shell minimum is 920×620).
 - Theme preference is local to the browser; it is not sent to the server.
 
 ## Files
@@ -103,4 +103,4 @@ Depth comes from surface tone first. Shadows are reserved for the FAB, modal she
 - `src/theme.tsx` — source colors, HCT scheme generation, CSS variables, mode resolution.
 - `src/styles.css` — system tokens, components, responsive rules, motion.
 - `public/fonts/RobotoFlex.woff2` — self-hosted variable typeface.
-- `src/components/` — Topbar, QueuePanel, TaskDetail, SubtaskCard, InquiryCard, Sheet, SettingsSheet, ProjectSwitcher, FolderPicker, TranscriptSheet, NewTaskSheet, FollowUpSheet.
+- `src/components/` — Topbar, QueuePanel, TaskDetail, SubtaskCard, InquiryCard, Sheet, SettingsSheet, ProjectSwitcher, FolderPicker, TranscriptSheet, NewTaskSheet, FollowUpSheet, BulkAddSheet.

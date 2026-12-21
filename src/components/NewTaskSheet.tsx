@@ -13,7 +13,9 @@ import type {
   ServerModel,
   Task,
   TaskEffort,
+  TaskMode,
 } from "../../shared/types"
+import { taskMode } from "../../shared/types"
 import { api } from "../api"
 import { filesFromClipboard } from "../lib/clipboard-files"
 import { effortOptions, variantsFor } from "../lib/models"
@@ -55,7 +57,7 @@ interface NewTaskSheetProps {
     brief: string,
     startNow: boolean,
     effort: TaskEffort,
-    quickShot: boolean,
+    mode: TaskMode,
     attachments: AttachmentInputData[],
     removedAttachmentIDs: string[],
   ) => Promise<void>
@@ -76,7 +78,8 @@ export function NewTaskSheet({
   const [harnessEffort, setHarnessEffort] = useState(INHERIT)
   const [subagentEffort, setSubagentEffort] = useState(INHERIT)
   const [verifierEffort, setVerifierEffort] = useState(INHERIT)
-  const [quickShot, setQuickShot] = useState(false)
+  const [mode, setMode] = useState<TaskMode>("auto")
+  const [templateID, setTemplateID] = useState("")
   const [stagedAttachments, setStagedAttachments] = useState<StagedAttachment[]>([])
   const [removedAttachmentIDs, setRemovedAttachmentIDs] = useState<string[]>([])
   const [models, setModels] = useState<ServerModel[]>([])
@@ -93,7 +96,8 @@ export function NewTaskSheet({
     setHarnessEffort(effortValue(task?.effort?.harness))
     setSubagentEffort(effortValue(task?.effort?.subagent))
     setVerifierEffort(effortValue(task?.effort?.verifier))
-    setQuickShot(task ? task.quickShot === true : quickShotPreset === true)
+    setMode(task ? taskMode(task) : quickShotPreset === true ? "ask" : "auto")
+    setTemplateID("")
     setStagedAttachments([])
     setRemovedAttachmentIDs([])
     setError(null)
@@ -140,7 +144,7 @@ export function NewTaskSheet({
       if (event.repeat) return
       if (shortcutForKey(event) !== "new-quick-shot") return
       event.preventDefault()
-      setQuickShot((value) => !value)
+      setMode((value) => (value === "ask" ? "auto" : "ask"))
     }
     window.addEventListener("keydown", onKeyDown)
     return () => window.removeEventListener("keydown", onKeyDown)
@@ -168,7 +172,7 @@ export function NewTaskSheet({
         brief.trim(),
         task ? false : startNow,
         effort,
-        quickShot,
+        mode,
         stagedAttachments.map(toAttachmentInput),
         removedAttachmentIDs,
       )
@@ -308,17 +312,57 @@ export function NewTaskSheet({
                   maxLength={120}
                 />
               </label>
-              <div className="check-row check-row--compact">
-                <label className="check-row__toggle">
-                  <input
-                    type="checkbox"
-                    checked={quickShot}
+              <div className="check-row check-row--compact new-task-mode">
+                {!task && (settings?.jobTemplates?.length ?? 0) > 0 ? (
+                  <label className="new-task-mode__field">
+                    <span className="check-row__label">Template</span>
+                    <select
+                      className="select select--small"
+                      aria-label="Job template"
+                      value={templateID}
+                      onChange={(event) => {
+                        const nextID = event.target.value
+                        setTemplateID(nextID)
+                        const template = settings?.jobTemplates?.find(
+                          (entry) => entry.id === nextID,
+                        )
+                        if (template) {
+                          setBrief(template.prompt)
+                          setMode(template.mode)
+                        }
+                      }}
+                    >
+                      <option value="">None</option>
+                      {settings?.jobTemplates?.map((template) => (
+                        <option key={template.id} value={template.id}>
+                          {template.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                <label className="new-task-mode__field">
+                  <span className="check-row__label">Mode</span>
+                  <select
+                    className="select select--small"
+                    aria-label="Job mode"
                     aria-keyshortcuts="Control+Shift+N"
-                    onChange={(event) => setQuickShot(event.target.checked)}
-                  />
-                  <span className="check-row__label">Quick shot</span>
+                    value={mode}
+                    onChange={(event) => setMode(event.target.value as TaskMode)}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="planned">Planned</option>
+                    <option value="ask">Ask</option>
+                  </select>
                 </label>
                 <DocsButton docs="new-job" className="mini-button" />
+                <span className="new-task-mode__hint">
+                  {mode === "auto"
+                    ? "One direct session, then verification and the landing policy."
+                    : mode === "ask"
+                      ? "Direct conversation; edits stay on the job branch and are not merged."
+                      : "Recon, planner, subagents, pre-verification, and verifier."}
+                </span>
               </div>
             </div>
             <label className="field">
@@ -342,7 +386,7 @@ export function NewTaskSheet({
                 }}
                 onKeyDown={handleNewJobEnterKeyDown}
                 placeholder={
-                  quickShot
+                  mode === "ask"
                     ? "Example: Why does a fresh login bounce between /login and /dashboard? Point to the exact code path."
                     : "Example: Users are bounced between /login and /dashboard after signing in.\n\n- Reproduce the loop\n- Fix the cookie/session handling\n- Add a regression test\n\nDone when a fresh login reaches the dashboard and the suite passes."
                 }
@@ -367,7 +411,7 @@ export function NewTaskSheet({
                 className="select"
                 value={harnessEffort}
                 onChange={(event) => setHarnessEffort(event.target.value)}
-                disabled={quickShot || !settings?.harnessModel}
+                disabled={mode === "ask" || !settings?.harnessModel}
               >
                 <option value={INHERIT}>
                   Use settings{settings?.harnessEffort ? ` (${settings.harnessEffort})` : ""}
@@ -381,8 +425,8 @@ export function NewTaskSheet({
                 ))}
               </select>
               <span className="field__hint">
-                {quickShot
-                  ? "Not used for quick shots — there is no harness step."
+                {mode === "ask"
+                  ? "Not used for Ask jobs — there is no harness step."
                   : !settings?.harnessModel
                   ? "Choose a harness model in Settings to override effort."
                   : catalogLoading
@@ -431,7 +475,7 @@ export function NewTaskSheet({
                 className="select"
                 value={verifierEffort}
                 onChange={(event) => setVerifierEffort(event.target.value)}
-                disabled={quickShot || (!settings?.verifierModel && !settings?.subagentModel)}
+                disabled={mode === "ask" || (!settings?.verifierModel && !settings?.subagentModel)}
               >
                 <option value={INHERIT}>
                   Use settings{verifierInheritEffort ? ` (${verifierInheritEffort})` : ""}
@@ -445,8 +489,8 @@ export function NewTaskSheet({
                 ))}
               </select>
               <span className="field__hint">
-                {quickShot
-                  ? "Not used for quick shots — there is no verifier step."
+                {mode === "ask"
+                  ? "Not used for Ask jobs — there is no verifier step."
                   : !settings?.verifierModel && !settings?.subagentModel
                   ? "Choose a verifier or subagent model in Settings to override effort."
                   : catalogLoading
@@ -461,7 +505,7 @@ export function NewTaskSheet({
           </div>
         </div>
         {error ? (
-          <div className="inline-error">
+          <div className="inline-error" role="alert">
             <Icon name="alert" size={15} />
             {error}
           </div>

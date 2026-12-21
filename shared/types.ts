@@ -3,9 +3,13 @@ export type TaskStatus =
   | "planning"
   | "running"
   | "reviewing"
+  | "review"
   | "done"
   | "failed"
   | "cancelled"
+
+export type TaskMode = "auto" | "planned" | "ask"
+export type LandingPolicy = "review" | "auto"
 
 export type SubtaskStatus =
   | "pending"
@@ -58,6 +62,13 @@ export interface ResolvedAgentProfile {
 
 export type UpdateFeedType = "local" | "remote"
 
+export interface JobTemplate {
+  id: string
+  name: string
+  prompt: string
+  mode: TaskMode
+}
+
 export interface Settings {
   updateFeedType: UpdateFeedType
   updateFeedDir: string
@@ -84,6 +95,13 @@ export interface Settings {
   allowQuestions: boolean
   verify: boolean
   stopOnFailure: boolean
+  landingPolicy: LandingPolicy
+  maxJobCost: number | null
+  maxJobTokens: number | null
+  maxJobMinutes: number | null
+  maxDailyCost: number | null
+  stallMinutes: number | null
+  jobTemplates: JobTemplate[]
   telegramToken: string | null
   telegramChatIDs: string[]
   telegramNotify: boolean
@@ -260,6 +278,28 @@ export type WorktreeStatus = "active" | "ready" | "merged" | "failed" | "expired
 
 export type WorktreeMode = "new" | "continue"
 
+export interface PullRequestCheck {
+  name: string
+  state: string
+  link: string | null
+}
+
+export interface TaskPullRequest {
+  number: number
+  url: string
+  state: string
+  checks: PullRequestCheck[]
+  lastSyncedAt: number | null
+  lastFeedbackKey: string | null
+}
+
+export interface GithubStatus {
+  available: boolean
+  authenticated: boolean
+  login: string | null
+  error: string | null
+}
+
 export interface TaskWorktree {
   repoRoot: string
   path: string
@@ -271,6 +311,9 @@ export interface TaskWorktree {
   warning: string | null
   baseCommit?: string | null
   headCommit?: string | null
+  mergedCommit?: string | null
+  revertedCommit?: string | null
+  revertedAt?: number | null
   diffFiles?: number | null
   diffAdditions?: number | null
   diffDeletions?: number | null
@@ -339,6 +382,15 @@ export interface GitStatus {
   checkedAt: number
 }
 
+export interface GitInitPreview {
+  needed: boolean
+  files: string[]
+  totalFiles: number
+  truncated: boolean
+  existingRepo: boolean
+  branch: string | null
+}
+
 export interface GitPushResult {
   branch: string
   upstream: string
@@ -359,6 +411,7 @@ export interface Task {
   attachments: TaskAttachment[]
   effort: TaskEffort
   quickShot?: boolean
+  mode?: TaskMode
   forkedFrom?: TaskFork | null
   status: TaskStatus
   createdAt: number
@@ -374,11 +427,24 @@ export interface Task {
   verification: Verification
   summary: string | null
   error: string | null
+  landingPolicy?: LandingPolicy
+  reviewState?: "pending" | "approved" | "rejected" | null
+  mergedAt?: number | null
+  revertedAt?: number | null
+  revertedCommit?: string | null
+  pullRequest?: TaskPullRequest | null
   logs: LogEntry[]
   cost: number
   tokens: TokenUsage
   harnessUsage?: SessionUsage
   reconUsage?: SessionUsage
+}
+
+export function taskMode(task: Pick<Task, "mode" | "quickShot">): TaskMode {
+  if (task.mode === "auto" || task.mode === "planned" || task.mode === "ask") {
+    return task.mode
+  }
+  return task.quickShot === true ? "ask" : "planned"
 }
 
 export interface ProjectContext {
@@ -577,6 +643,7 @@ export interface CreateTaskInput {
   startNow?: boolean
   effort?: TaskEffort
   quickShot?: boolean
+  mode?: TaskMode
 }
 
 export interface ForkTaskInput {
@@ -607,6 +674,7 @@ export interface UpdateTaskInput {
   removeAttachmentIDs?: string[]
   effort?: TaskEffort
   quickShot?: boolean
+  mode?: TaskMode
 }
 
 export type TerminalShellId = "powershell" | "cmd" | "gitbash" | "wsl"
@@ -662,6 +730,13 @@ export interface UpdateSettingsInput {
   allowQuestions?: boolean
   verify?: boolean
   stopOnFailure?: boolean
+  landingPolicy?: LandingPolicy
+  maxJobCost?: number | null
+  maxJobTokens?: number | null
+  maxJobMinutes?: number | null
+  maxDailyCost?: number | null
+  stallMinutes?: number | null
+  jobTemplates?: JobTemplate[]
   telegramToken?: string | null
   telegramChatIDs?: string[]
   telegramNotify?: boolean

@@ -12,7 +12,7 @@ import { DocsButton } from "./DocsButton"
 import { Icon, type IconName } from "./Icon"
 import { ScrambleText } from "./ScrambleText"
 
-const ACTIVE: TaskStatus[] = ["queued", "planning", "running", "reviewing"]
+const ACTIVE: TaskStatus[] = ["queued", "planning", "running", "reviewing", "review"]
 
 function isActive(task: Task): boolean {
   return ACTIVE.includes(task.status)
@@ -21,6 +21,7 @@ function isActive(task: Task): boolean {
 function statusIcon(status: TaskStatus): IconName {
   if (status === "done") return "check"
   if (status === "failed") return "alert"
+  if (status === "review") return "git"
   if (status === "cancelled") return "stop"
   if (status === "planning" || status === "running" || status === "reviewing") {
     return "loader"
@@ -28,18 +29,61 @@ function statusIcon(status: TaskStatus): IconName {
   return "clock"
 }
 
-export function filterQueueTasks(tasks: Task[], query: string): Task[] {
+import { taskMode } from "../../shared/types"
+
+export type QueueFilter = "all" | "needs" | "active" | "done"
+
+export function needsAttention(
+  task: Task,
+  pendingPermissionTaskIDs: readonly string[] = [],
+  pendingInquiryTaskIDs: readonly string[] = [],
+): boolean {
+  return (
+    task.status === "review" ||
+    task.status === "failed" ||
+    pendingPermissionTaskIDs.includes(task.id) ||
+    pendingInquiryTaskIDs.includes(task.id)
+  )
+}
+
+export function filterQueueTasks(
+  tasks: Task[],
+  query: string,
+  pendingPermissionTaskIDs: readonly string[] = [],
+  pendingInquiryTaskIDs: readonly string[] = [],
+  filter: QueueFilter = "all",
+): Task[] {
   const normalized = (query ?? "").trim().toLowerCase()
-  if (!normalized) return [...tasks]
-  return tasks.filter((task) => {
+  const filtered = tasks.filter((task) => {
+    if (filter === "needs") {
+      return needsAttention(task, pendingPermissionTaskIDs, pendingInquiryTaskIDs)
+    }
+    if (filter === "active") {
+      return isActive(task)
+    }
+    if (filter === "done") {
+      return !isActive(task) && task.status !== "review" && task.status !== "failed"
+    }
+    return true
+  })
+  if (!normalized) return filtered
+  return filtered.filter((task) => {
     const seq = String(task.seq ?? "")
-    const paddedSeq = seq.padStart(2, "0")
-    return (
-      (task.title ?? "").toLowerCase().includes(normalized) ||
-      (task.brief ?? "").toLowerCase().includes(normalized) ||
-      seq.includes(normalized) ||
-      paddedSeq.includes(normalized)
-    )
+    const haystack = [
+      seq,
+      seq.padStart(2, "0"),
+      task.title ?? "",
+      task.brief ?? "",
+      task.status,
+      statusLabel(task.status),
+      taskMode(task),
+      task.worktree?.branch ?? "",
+      task.error ?? "",
+      task.summary ?? "",
+    ]
+      .join("\n")
+      .toLowerCase()
+    return haystack.includes(normalized)
   })
 }
 
@@ -72,6 +116,7 @@ export function scrollJobCardIntoView(
 function statusToneClass(status: TaskStatus): string {
   if (status === "done") return "done"
   if (status === "failed") return "failed"
+  if (status === "review") return "review"
   if (status === "cancelled") return "cancelled"
   if (status === "planning" || status === "running" || status === "reviewing") {
     return "live"
@@ -88,6 +133,8 @@ interface QueuePanelProps {
   autoRun: boolean
   pendingPermissions: number
   pendingInquiries: number
+  pendingPermissionTaskIDs?: string[]
+  pendingInquiryTaskIDs?: string[]
   searchOpen: boolean
   onSearchOpenChange: (open: boolean) => void
   now: number
@@ -98,6 +145,7 @@ interface QueuePanelProps {
   onMove: (ids: string[]) => void
   onReviewPermissions: () => void
   onReviewInquiries: () => void
+  onBulkAdd?: () => void
 }
 
 export function QueuePanel({
@@ -109,6 +157,8 @@ export function QueuePanel({
   autoRun,
   pendingPermissions,
   pendingInquiries,
+  pendingPermissionTaskIDs = [],
+  pendingInquiryTaskIDs = [],
   searchOpen,
   onSearchOpenChange,
   now,
@@ -119,9 +169,11 @@ export function QueuePanel({
   onMove,
   onReviewPermissions,
   onReviewInquiries,
+  onBulkAdd,
 }: QueuePanelProps) {
   const [query, setQuery] = useState("")
   const [appliedQuery, setAppliedQuery] = useState("")
+  const [filter, setFilter] = useState<QueueFilter>("all")
   const scrollTargetIDRef = useRef<string | null>(null)
   const cardRefs = useRef(new Map<string, HTMLDivElement | null>())
   const inputRef = useRef<HTMLInputElement>(null)
@@ -135,7 +187,29 @@ export function QueuePanel({
       task.status === "reviewing",
   ).length
   const orderedTasks = [...activeTasks, ...[...historyTasks].reverse()]
-  const visible = filterQueueTasks(orderedTasks, appliedQuery)
+  const needsIDs = new Set(
+    tasks
+      .filter((task) => needsAttention(task, pendingPermissionTaskIDs, pendingInquiryTaskIDs))
+      .map((task) => task.id),
+  )
+  const visible = filterQueueTasks(
+    orderedTasks,
+    appliedQuery,
+    pendingPermissionTaskIDs,
+    pendingInquiryTaskIDs,
+    filter,
+  )
+  const visibleNeeds = visible.filter((task) => needsIDs.has(task.id))
+  const visibleRest = visible.filter((task) => !needsIDs.has(task.id))
+  const keyboardOrder = [...visibleNeeds, ...visibleRest]
+  const filterCounts: Record<QueueFilter, number> = {
+    all: tasks.length,
+    needs: needsIDs.size,
+    active: tasks.filter(isActive).length,
+    done: tasks.filter(
+      (task) => !isActive(task) && task.status !== "review" && task.status !== "failed",
+    ).length,
+  }
   const currentTask = tasks.find((task) => task.id === runner.currentTaskID) ?? null
 
   useEffect(() => {
@@ -179,6 +253,132 @@ export function QueuePanel({
     onMove([...next, ...historyTasks.map((task) => task.id)])
   }
 
+  function renderJobCard(task: Task) {
+    const selected = task.id === selectedID
+    const done = task.subtasks.filter((subtask) => subtask.status === "done").length
+    const total = task.subtasks.length
+    const canMove = task.status === "queued"
+    const tone = statusToneClass(task.status)
+    const diffFiles = task.worktree?.diffFiles ?? null
+    const liveStatus =
+      task.status === "running" ||
+      task.status === "planning" ||
+      task.status === "reviewing"
+    return (
+      <div
+        key={task.id}
+        ref={(element) => {
+          if (element) {
+            cardRefs.current.set(task.id, element)
+          } else {
+            cardRefs.current.delete(task.id)
+          }
+        }}
+        data-job-id={task.id}
+        role="option"
+        aria-selected={selected}
+        tabIndex={selected ? 0 : -1}
+        className={`job-card job-card--${tone}${selected ? " is-selected" : ""}`}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => selectJobCard(task.id, jobCardSelectionActions)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault()
+            selectJobCard(task.id, jobCardSelectionActions)
+            return
+          }
+          const currentIndex = keyboardOrder.findIndex((item) => item.id === task.id)
+          let nextIndex: number | null = null
+          if (event.key === "ArrowDown") {
+            nextIndex = Math.min(keyboardOrder.length - 1, currentIndex + 1)
+          } else if (event.key === "ArrowUp") {
+            nextIndex = Math.max(0, currentIndex - 1)
+          } else if (event.key === "Home") {
+            nextIndex = 0
+          } else if (event.key === "End") {
+            nextIndex = keyboardOrder.length - 1
+          }
+          if (nextIndex === null || currentIndex === -1) return
+          event.preventDefault()
+          const nextTask = keyboardOrder[nextIndex]
+          if (!nextTask) return
+          selectJobCard(nextTask.id, jobCardSelectionActions)
+          window.setTimeout(() => cardRefs.current.get(nextTask.id)?.focus(), 0)
+        }}
+      >
+        <span className={`job-card__avatar job-card__avatar--${tone}`}>
+          <Icon
+            name={statusIcon(task.status)}
+            size={18}
+            className={liveStatus ? "spin-slow" : ""}
+          />
+        </span>
+        <span className="job-card__body">
+          <span className="job-card__top">
+            <span className="job-card__seq">{String(task.seq).padStart(2, "0")}</span>
+            <span className="job-card__title">
+              <ScrambleText text={task.title} />
+            </span>
+          </span>
+          <span className="job-card__meta">
+            <span className={`job-card__status tone-${tone}`}>
+              {statusLabel(task.status)}
+            </span>
+            {taskMode(task) === "ask" ? <span>Ask</span> : null}
+            {taskMode(task) === "auto" ? <span>Auto</span> : null}
+            {total > 0 ? <span>{done}/{total}</span> : null}
+            {task.cost > 0 ? <span>{formatCost(task.cost)}</span> : null}
+            {tokenUsageTotal(task.tokens) > 0 ? (
+              <span>{formatTokens(task.tokens)} tok</span>
+            ) : null}
+            {diffFiles != null && diffFiles > 0 ? (
+              <span>
+                {diffFiles} files +{task.worktree?.diffAdditions ?? 0} −
+                {task.worktree?.diffDeletions ?? 0}
+              </span>
+            ) : null}
+            <span className="job-card__time">
+              {liveStatus
+                ? formatDuration(task.startedAt, now)
+                : task.finishedAt
+                  ? formatRelative(task.finishedAt, now)
+                  : formatRelative(task.createdAt, now)}
+            </span>
+          </span>
+          {task.status === "running" && total > 0 ? (
+            <span className="progress progress--small" aria-hidden="true">
+              <span style={{ width: `${Math.max(6, (done / total) * 100)}%` }} />
+            </span>
+          ) : null}
+        </span>
+        {canMove ? (
+          <span className="job-card__move">
+            <button
+              className="mini-button"
+              aria-label="Move job up"
+              onClick={(event) => {
+                event.stopPropagation()
+                move(task.id, -1)
+              }}
+            >
+              <Icon name="chevron-up" size={14} />
+            </button>
+            <button
+              className="mini-button"
+              aria-label="Move job down"
+              onClick={(event) => {
+                event.stopPropagation()
+                move(task.id, 1)
+              }}
+            >
+              <Icon name="chevron-down" size={14} />
+            </button>
+          </span>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <aside className="queue" aria-label="Job queue">
       <header className="queue__head">
@@ -204,6 +404,16 @@ export function QueuePanel({
               >
                 <Icon name="question" size={16} />
                 {pendingInquiries}
+              </button>
+            ) : null}
+            {onBulkAdd ? (
+              <button
+                className="icon-button queue__bulk"
+                onClick={onBulkAdd}
+                aria-label="Add several jobs"
+                title="Add several jobs"
+              >
+                <Icon name="queue" size={18} />
               </button>
             ) : null}
             <button
@@ -345,7 +555,29 @@ export function QueuePanel({
         </section>
       ) : null}
 
-      <div className="queue__list" role="listbox" aria-label="Jobs">
+      <div className="queue__filters" role="group" aria-label="Filter jobs">
+        {(
+          [
+            ["all", "All"],
+            ["needs", "Needs you"],
+            ["active", "Active"],
+            ["done", "History"],
+          ] as Array<[QueueFilter, string]>
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            className={`queue__filter${filter === value ? " is-selected" : ""}`}
+            aria-pressed={filter === value}
+            onClick={() => setFilter(value)}
+          >
+            {label}
+            <span className="queue__filter-count">{filterCounts[value]}</span>
+          </button>
+        ))}
+      </div>
+
+      <div className="queue__list" role="listbox" aria-label="Jobs" aria-orientation="vertical">
         {visible.length === 0 ? (
           <div className="queue__empty">
             <span className="queue__empty-icon">
@@ -353,14 +585,16 @@ export function QueuePanel({
             </span>
             <p>
               {appliedQuery.trim()
-                ? "No matching jobs. Try a different search."
-                : "No jobs yet."}
+                ? "No matching jobs. Try a different search or filter."
+                : filter === "needs"
+                  ? "No jobs need you right now."
+                  : "No jobs yet."}
             </p>
-            {!appliedQuery.trim() ? (
+            {!appliedQuery.trim() && filter !== "needs" ? (
               <button
                 className="button button--tonal button--small"
                 onClick={onNew}
-                title="New job (Ctrl+N) · Quick shot (Ctrl+Shift+N)"
+                title="New job (Ctrl+N)"
               >
                 <Icon name="plus" size={16} />
                 Add a job
@@ -369,112 +603,20 @@ export function QueuePanel({
           </div>
         ) : null}
 
-        {visible.map((task) => {
-          const selected = task.id === selectedID
-          const done = task.subtasks.filter((subtask) => subtask.status === "done").length
-          const total = task.subtasks.length
-          const canMove = task.status === "queued"
-          const tone = statusToneClass(task.status)
-          const diffFiles = task.worktree?.diffFiles ?? null
-          const liveStatus =
-            task.status === "running" ||
-            task.status === "planning" ||
-            task.status === "reviewing"
-          return (
-            <div
-              key={task.id}
-              ref={(element) => {
-                if (element) {
-                  cardRefs.current.set(task.id, element)
-                } else {
-                  cardRefs.current.delete(task.id)
-                }
-              }}
-              data-job-id={task.id}
-              role="option"
-              aria-selected={selected}
-              tabIndex={0}
-              className={`job-card job-card--${tone}${selected ? " is-selected" : ""}`}
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => selectJobCard(task.id, jobCardSelectionActions)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" || event.key === " ") {
-                  event.preventDefault()
-                  selectJobCard(task.id, jobCardSelectionActions)
-                }
-              }}
-            >
-              <span className={`job-card__avatar job-card__avatar--${tone}`}>
-                <Icon
-                  name={statusIcon(task.status)}
-                  size={18}
-                  className={liveStatus ? "spin-slow" : ""}
-                />
-              </span>
-              <span className="job-card__body">
-                <span className="job-card__top">
-                  <span className="job-card__seq">{String(task.seq).padStart(2, "0")}</span>
-                  <span className="job-card__title">
-                    <ScrambleText text={task.title} />
-                  </span>
-                </span>
-                <span className="job-card__meta">
-                  <span className={`job-card__status tone-${tone}`}>
-                    {statusLabel(task.status)}
-                  </span>
-                  {task.quickShot ? <span>Quick shot</span> : null}
-                  {total > 0 ? <span>{done}/{total}</span> : null}
-                  {task.cost > 0 ? <span>{formatCost(task.cost)}</span> : null}
-                  {tokenUsageTotal(task.tokens) > 0 ? (
-                    <span>{formatTokens(task.tokens)} tok</span>
-                  ) : null}
-                  {diffFiles != null && diffFiles > 0 ? (
-                    <span>
-                      {diffFiles} files +{task.worktree?.diffAdditions ?? 0} −
-                      {task.worktree?.diffDeletions ?? 0}
-                    </span>
-                  ) : null}
-                  <span className="job-card__time">
-                    {liveStatus
-                      ? formatDuration(task.startedAt, now)
-                      : task.finishedAt
-                        ? formatRelative(task.finishedAt, now)
-                        : formatRelative(task.createdAt, now)}
-                  </span>
-                </span>
-                {task.status === "running" && total > 0 ? (
-                  <span className="progress progress--small" aria-hidden="true">
-                    <span style={{ width: `${Math.max(6, (done / total) * 100)}%` }} />
-                  </span>
-                ) : null}
-              </span>
-              {canMove ? (
-                <span className="job-card__move">
-                  <button
-                    className="mini-button"
-                    aria-label="Move job up"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      move(task.id, -1)
-                    }}
-                  >
-                    <Icon name="chevron-up" size={14} />
-                  </button>
-                  <button
-                    className="mini-button"
-                    aria-label="Move job down"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      move(task.id, 1)
-                    }}
-                  >
-                    <Icon name="chevron-down" size={14} />
-                  </button>
-                </span>
-              ) : null}
-            </div>
-          )
-        })}
+        {visibleNeeds.length > 0 ? (
+          <>
+            <div className="queue__group-label">Needs you</div>
+            {visibleNeeds.map(renderJobCard)}
+          </>
+        ) : null}
+        {visibleRest.length > 0 ? (
+          <>
+            {visibleNeeds.length > 0 ? (
+              <div className="queue__group-label">Everything else</div>
+            ) : null}
+            {visibleRest.map(renderJobCard)}
+          </>
+        ) : null}
       </div>
 
       {!live ? (

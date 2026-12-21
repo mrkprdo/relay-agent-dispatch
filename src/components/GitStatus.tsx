@@ -275,7 +275,7 @@ export function GitStatusButton({ projectPath, active }: GitStatusButtonProps) {
       >
         <div className="git-sheet">
           {error ? (
-            <div className="inline-error">
+            <div className="inline-error" role="alert">
               <Icon name="alert" size={15} />
               {error}
             </div>

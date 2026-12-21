@@ -88,7 +88,12 @@ function collectMetrics() {
   const titleElement = document.querySelector(".job-header__title")
   const titleStyle = titleElement ? window.getComputedStyle(titleElement) : null
   const appElement = document.querySelector(".app")
+  const visibleModals = [...document.querySelectorAll(".sheet-backdrop")].filter((element) => {
+    const rect = element.getBoundingClientRect()
+    return rect.width > 0 && rect.height > 0
+  }).length
   return {
+    visibleModals,
     viewport: {
       innerWidth,
       innerHeight: window.innerHeight,
@@ -104,6 +109,8 @@ function collectMetrics() {
       : null,
     rects: selectorRects([
       ".topbar",
+      ".topbar .project-chip",
+      ".topbar .git-chip",
       ".layout",
       ".queue",
       ".detail",
@@ -191,6 +198,9 @@ function parseConfig() {
       if (!validActions) {
         throw new Error(`Invalid actions in capture entry: ${JSON.stringify(capture)}`)
       }
+    }
+    if (capture.expectModal !== undefined && typeof capture.expectModal !== "boolean") {
+      throw new Error(`Invalid expectModal for capture ${capture.name}`)
     }
     if (capture.scroll !== undefined) {
       const scroll = capture.scroll
@@ -434,10 +444,38 @@ async function captureOne(capture) {
       await reloadPromise
     }
     await waitForReady(win, capture.url)
+    try {
+      await win.webContents.insertCSS(
+        "* { animation-duration: 0.001s !important; animation-delay: 0s !important; transition-duration: 0.001s !important; transition-delay: 0s !important; }",
+      )
+    } catch {
+      // Best-effort: captures still work if CSS injection is unavailable.
+    }
     await sleep(800)
     if (Array.isArray(capture.actions) && capture.actions.length > 0) {
       await runActions(win, capture.actions)
       await sleep(300)
+    }
+    const modalCheck = await win.webContents.executeJavaScript(
+      `(() => {
+        const visible = [...document.querySelectorAll(".sheet-backdrop")].filter((element) => {
+          const rect = element.getBoundingClientRect()
+          return rect.width > 0 && rect.height > 0
+        })
+        return {
+          count: visible.length,
+          titles: visible.map((element) => element.querySelector(".sheet__title")?.textContent?.trim() ?? ""),
+        }
+      })()`,
+    )
+    const expectModal = capture.expectModal === true
+    if (!expectModal && modalCheck.count > 0) {
+      throw new Error(
+        `Unexpected modal/sheet is open for ${capture.name}: ${modalCheck.titles.join(", ")}`,
+      )
+    }
+    if (expectModal && modalCheck.count === 0) {
+      throw new Error(`Expected a modal/sheet for ${capture.name}, but none is open`)
     }
     let appliedScroll = null
     const hasScroll = capture.scroll !== undefined && capture.scroll !== false

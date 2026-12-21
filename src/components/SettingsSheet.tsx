@@ -107,6 +107,12 @@ interface FormState {
   allowQuestions: boolean
   verify: boolean
   stopOnFailure: boolean
+  landingPolicy: "review" | "auto"
+  maxJobCost: string
+  maxJobTokens: string
+  maxJobMinutes: string
+  maxDailyCost: string
+  stallMinutes: string
   telegramToken: string
   telegramChatIDs: string
   telegramNotify: boolean
@@ -149,6 +155,12 @@ function fromState(state: AppState): FormState {
     allowQuestions: settings.allowQuestions,
     verify: settings.verify,
     stopOnFailure: settings.stopOnFailure,
+    landingPolicy: settings.landingPolicy ?? "review",
+    maxJobCost: settings.maxJobCost == null ? "" : String(settings.maxJobCost),
+    maxJobTokens: settings.maxJobTokens == null ? "" : String(settings.maxJobTokens),
+    maxJobMinutes: settings.maxJobMinutes == null ? "" : String(settings.maxJobMinutes),
+    maxDailyCost: settings.maxDailyCost == null ? "" : String(settings.maxDailyCost),
+    stallMinutes: settings.stallMinutes == null ? "" : String(settings.stallMinutes),
     telegramToken: "",
     telegramChatIDs: settings.telegramChatIDs.join(", "),
     telegramNotify: settings.telegramNotify,
@@ -218,6 +230,13 @@ export function SettingsSheet({
     dirsRemoved: number
   } | null>(null)
   const [attachmentCleanupError, setAttachmentCleanupError] = useState<string | null>(null)
+  const [relayInstructions, setRelayInstructions] = useState<{
+    present: boolean
+    file: string
+  } | null>(null)
+  const [relayInstructionsError, setRelayInstructionsError] = useState<string | null>(null)
+  const [relayInstructionsBusy, setRelayInstructionsBusy] = useState(false)
+  const [relayInstructionsConfirm, setRelayInstructionsConfirm] = useState(false)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [testResult, setTestResult] = useState<ConnectionStatus | null>(null)
@@ -245,7 +264,36 @@ export function SettingsSheet({
     setAttachmentsCleanupOpen(false)
     setAttachmentCleanupResult(null)
     setAttachmentCleanupError(null)
+    setRelayInstructions(null)
+    setRelayInstructionsError(null)
+    setRelayInstructionsBusy(false)
+    setRelayInstructionsConfirm(false)
   }, [open])
+
+  useEffect(() => {
+    if (!open || !state.settings.projectPath) {
+      setRelayInstructions(null)
+      return
+    }
+    let cancelled = false
+    setRelayInstructionsError(null)
+    api
+      .relayInstructionStatus()
+      .then((status) => {
+        if (!cancelled) setRelayInstructions(status)
+      })
+      .catch((caught: unknown) => {
+        if (!cancelled) {
+          setRelayInstructions(null)
+          setRelayInstructionsError(
+            caught instanceof Error ? caught.message : "Could not inspect project instructions",
+          )
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, state.settings.projectPath])
 
   useEffect(() => {
     if (!updatesApi) return
@@ -411,6 +459,26 @@ export function SettingsSheet({
       setFormError("Update feed URL must start with http:// or https://.")
       return
     }
+    const limitFields: Array<[string, string, string]> = [
+      [form.maxJobCost, "Max job cost", "maxJobCost"],
+      [form.maxJobTokens, "Max job tokens", "maxJobTokens"],
+      [form.maxJobMinutes, "Max job minutes", "maxJobMinutes"],
+      [form.maxDailyCost, "Max daily cost", "maxDailyCost"],
+      [form.stallMinutes, "Stall minutes", "stallMinutes"],
+    ]
+    const limits: Record<string, number | null> = {}
+    for (const [raw, label, key] of limitFields) {
+      if (!raw.trim()) {
+        limits[key] = null
+        continue
+      }
+      const value = Number(raw)
+      if (!Number.isFinite(value) || value <= 0) {
+        setFormError(`${label} must be a positive number, or blank for no limit.`)
+        return
+      }
+      limits[key] = key === "maxJobTokens" ? Math.round(value) : value
+    }
     if (form.useSpecialtySubagents) {
       const seenIDs = new Set<string>()
       for (const profile of form.specialtyAgents) {
@@ -459,6 +527,12 @@ export function SettingsSheet({
       allowQuestions: form.allowQuestions,
       verify: form.verify,
       stopOnFailure: form.stopOnFailure,
+      landingPolicy: form.landingPolicy,
+      maxJobCost: limits.maxJobCost as number | null,
+      maxJobTokens: limits.maxJobTokens as number | null,
+      maxJobMinutes: limits.maxJobMinutes as number | null,
+      maxDailyCost: limits.maxDailyCost as number | null,
+      stallMinutes: limits.stallMinutes as number | null,
       telegramChatIDs: chatIDs,
       telegramNotify: form.telegramNotify,
       updateFeedType: form.updateFeedType,
@@ -550,6 +624,30 @@ export function SettingsSheet({
     }
   }
 
+  async function applyRelayInstructions() {
+    if (relayInstructionsBusy) return
+    setRelayInstructionsConfirm(false)
+    setRelayInstructionsBusy(true)
+    setRelayInstructionsError(null)
+    try {
+      const result = await api.acceptRelayInstructions()
+      setRelayInstructions({ present: true, file: result.file })
+      onError(
+        result.committed || !result.created
+          ? `Relay instructions saved to ${result.file}${result.committed ? " and committed" : ""}.`
+          : `Relay instructions saved to ${result.file}; the commit did not finish${
+              result.commitError ? `: ${result.commitError}` : ""
+            }.`,
+      )
+    } catch (caught) {
+      setRelayInstructionsError(
+        caught instanceof Error ? caught.message : "Could not save Relay instructions",
+      )
+    } finally {
+      setRelayInstructionsBusy(false)
+    }
+  }
+
   function reset() {
     setResetOpen(true)
   }
@@ -632,7 +730,9 @@ export function SettingsSheet({
         title="Settings"
         meta="Agent runtime and queue behavior"
         size="lg"
-        disableEscape={folderOpen || resetOpen || attachmentsCleanupOpen}
+        disableEscape={
+          folderOpen || resetOpen || attachmentsCleanupOpen || relayInstructionsConfirm
+        }
         footer={
           <div className="sheet__actions sheet__actions--spread">
             <button className="text-button text-button--danger" onClick={reset} type="button">
@@ -713,7 +813,7 @@ export function SettingsSheet({
               ) : null}
             </div>
             {testResult?.error ? (
-              <div className="inline-error">
+              <div className="inline-error" role="alert">
                 <Icon name="alert" size={15} />
                 {testResult.error}
               </div>
@@ -834,13 +934,13 @@ export function SettingsSheet({
               </div>
             ) : null}
             {state.telegram.lastError && !telegramTest ? (
-              <div className="inline-error">
+              <div className="inline-error" role="alert">
                 <Icon name="alert" size={15} />
                 {state.telegram.lastError}
               </div>
             ) : null}
             {telegramTest?.error ? (
-              <div className="inline-error">
+              <div className="inline-error" role="alert">
                 <Icon name="alert" size={15} />
                 {telegramTest.error}
               </div>
@@ -1040,6 +1140,44 @@ export function SettingsSheet({
               {" "}Each project keeps its own queue, history, and cached brief. Every job runs in an
               isolated worktree; successful work merges back into the checked-out branch.
             </p>
+            <div className="settings__row">
+              <div>
+                <strong>Relay instructions</strong>
+                <p className="section-note">
+                  Optional. Add a generated Relay block to this project&apos;s AGENTS.md or
+                  CLAUDE.md. When absent, Relay attaches the same instructions to each session
+                  prompt instead.
+                </p>
+              </div>
+              <button
+                className="button button--tonal button--small"
+                type="button"
+                disabled={
+                  !form.projectPath.trim() ||
+                  relayInstructionsBusy ||
+                  relayInstructions === null ||
+                  relayInstructions.present
+                }
+                onClick={() => {
+                  if (relayInstructions) setRelayInstructionsConfirm(true)
+                }}
+              >
+                <Icon
+                  name={relayInstructionsBusy ? "loader" : "book"}
+                  size={14}
+                  className={relayInstructionsBusy ? "spin" : ""}
+                />
+                {relayInstructions?.present
+                  ? `${relayInstructions.file} ready`
+                  : "Add instructions"}
+              </button>
+            </div>
+            {relayInstructionsError ? (
+              <div className="inline-error" role="alert">
+                <Icon name="alert" size={15} />
+                {relayInstructionsError}
+              </div>
+            ) : null}
           </section>
 
           <section className="settings__section">
@@ -1072,7 +1210,7 @@ export function SettingsSheet({
               </button>
             </header>
             {catalogError ? (
-              <div className="inline-error">
+              <div className="inline-error" role="alert">
                 <Icon name="alert" size={15} />
                 {catalogError}
               </div>
@@ -1389,6 +1527,71 @@ export function SettingsSheet({
                 />
                 <span className="field__hint">A hard cap on the harness plan; fewer is usually better.</span>
               </label>
+              <label className="field">
+                <span className="field__label">Max job cost (USD)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  placeholder="No limit"
+                  value={form.maxJobCost}
+                  onChange={(event) => patch({ maxJobCost: event.target.value })}
+                />
+                <span className="field__hint">Stop a job when its cost exceeds this limit. Blank disables it.</span>
+              </label>
+              <label className="field">
+                <span className="field__label">Max job tokens</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="1000"
+                  placeholder="No limit"
+                  value={form.maxJobTokens}
+                  onChange={(event) => patch({ maxJobTokens: event.target.value })}
+                />
+                <span className="field__hint">Stop a job when total tokens exceed this limit.</span>
+              </label>
+              <label className="field">
+                <span className="field__label">Max job minutes</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="1"
+                  placeholder="No limit"
+                  value={form.maxJobMinutes}
+                  onChange={(event) => patch({ maxJobMinutes: event.target.value })}
+                />
+                <span className="field__hint">Stop a job when wall time exceeds this limit.</span>
+              </label>
+              <label className="field">
+                <span className="field__label">Max daily project cost (USD)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  placeholder="No limit"
+                  value={form.maxDailyCost}
+                  onChange={(event) => patch({ maxDailyCost: event.target.value })}
+                />
+                <span className="field__hint">Stop new work when today&apos;s project cost is over this limit.</span>
+              </label>
+              <label className="field">
+                <span className="field__label">Stall timeout (minutes)</span>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  step="1"
+                  placeholder="No timeout"
+                  value={form.stallMinutes}
+                  onChange={(event) => patch({ stallMinutes: event.target.value })}
+                />
+                <span className="field__hint">Stop a run with no activity or pending input for this long.</span>
+              </label>
             </div>
             <div className="switch-list switch-list--spaced">
               <Switch
@@ -1408,6 +1611,23 @@ export function SettingsSheet({
               </div>
             </header>
             <div className="switch-list">
+              <label className="field">
+                <span className="field__label">Landing policy</span>
+                <select
+                  className="select"
+                  value={form.landingPolicy}
+                  onChange={(event) =>
+                    patch({ landingPolicy: event.target.value === "auto" ? "auto" : "review" })
+                  }
+                >
+                  <option value="review">Review before merge</option>
+                  <option value="auto">Auto-merge verified jobs</option>
+                </select>
+                <span className="field__hint">
+                  Review mode commits verified work to the job branch and waits for Approve
+                  merge or Reject branch in the job workspace.
+                </span>
+              </label>
               <Switch
                 label="Auto-approve permissions"
                 description="When on, subagents can read, edit, and run shell commands without asking. When off, edits and shell commands wait for your approval."
@@ -1507,7 +1727,7 @@ export function SettingsSheet({
               </button>
             </div>
             {attachmentCleanupError ? (
-              <div className="inline-error">
+              <div className="inline-error" role="alert">
                 <Icon name="alert" size={15} />
                 {attachmentCleanupError}
               </div>
@@ -1556,7 +1776,7 @@ export function SettingsSheet({
           </section>
 
           {formError ? (
-            <div className="inline-error">
+            <div className="inline-error" role="alert">
               <Icon name="alert" size={15} />
               {formError}
             </div>
@@ -1588,6 +1808,17 @@ export function SettingsSheet({
         confirmLabel="Clear unused files"
         onClose={() => setAttachmentsCleanupOpen(false)}
         onConfirm={() => void confirmCleanupAttachments()}
+      />
+
+      <ConfirmDialog
+        open={relayInstructionsConfirm}
+        title="Add Relay instructions?"
+        message={`Relay will append the generated Relay block to ${
+          relayInstructions?.file ?? "AGENTS.md"
+        } in ${form.projectPath || state.settings.projectPath} and commit only that file. Existing instructions outside the Relay markers are preserved.`}
+        confirmLabel="Append & commit"
+        onClose={() => setRelayInstructionsConfirm(false)}
+        onConfirm={() => void applyRelayInstructions()}
       />
     </>
   )

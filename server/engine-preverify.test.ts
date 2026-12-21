@@ -96,6 +96,7 @@ async function setup(verify: boolean): Promise<Harness> {
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = verify
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import test from "node:test"
@@ -37,7 +37,7 @@ async function waitFor(
   }
 }
 
-test("a normal job bootstraps an empty project folder while quick shots get a worktree and missing git stays distinct", async () => {
+test("a non-git project refuses job start until consent initializes Git, and missing git stays distinct", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-empty-project-"))
   const emptyProject = join(dataDir, "empty-project")
   const quickProject = join(dataDir, "quick-project")
@@ -46,7 +46,7 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
   process.env.RELAY_DATA_DIR = dataDir
   const { Store, projectKey } = await import("./store")
   const { Engine } = await import("./engine")
-  const { deleteWorktree } = await import("./git")
+  const { deleteWorktree, ensureRepo, previewRepoInit } = await import("./git")
 
   await mkdir(emptyProject, { recursive: true })
   await mkdir(quickProject, { recursive: true })
@@ -55,12 +55,18 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
   await writeFile(join(emptyProject, "hello.txt"), "hello\n", "utf8")
   await writeFile(join(quickProject, "README.md"), "relay\n", "utf8")
 
+  const preview = await previewRepoInit(emptyProject)
+  assert.equal(preview.needed, true)
+  assert.deepEqual(preview.files, ["hello.txt"])
+  assert.equal(existsSync(join(emptyProject, ".git")), false)
+
   const store = await Store.load()
   for (const path of [emptyProject, quickProject, noGitProject]) {
     store.activateProject(path)
   }
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = false
     state.settings.maxConcurrentJobs = 2
   })
@@ -94,6 +100,15 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
   const noGitEngine = new Engine(store, runtime, projectKey(noGitProject))
   const savedPath = process.env.PATH
   try {
+    await assert.rejects(
+      emptyEngine.createTaskNow("First empty-project job", "Do the work."),
+      /not a git repository\. Initialize Git/,
+    )
+    assert.equal(existsSync(join(emptyProject, ".git")), false)
+    assert.equal(emptyEngine.tasks.length, 0)
+
+    const ensured = await ensureRepo(emptyProject)
+    assert.equal(ensured.initialized, true)
     const first = await emptyEngine.createTaskNow(
       "First empty-project job",
       "Do the work.",
@@ -110,24 +125,6 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
       "hello",
     )
     assert.ok(first.worktree)
-    assert.equal(
-      await readFile(join(first.worktree.workspace, "hello.txt"), "utf8"),
-      "hello\n",
-    )
-    const firstLog = first.logs.map((entry) => entry.message).join("\n")
-    assert.match(firstLog, /Initialized a git repository in .* with an initial commit/)
-
-    const second = await emptyEngine.createTaskNow(
-      "Second empty-project job",
-      "Do more work.",
-    )
-    await waitFor(() => second.status === "failed", "Second empty-project job did not fail offline")
-    assert.equal(
-      (await git(emptyProject, "rev-list", "--count", "HEAD")).trim(),
-      "1",
-    )
-    const secondLog = second.logs.map((entry) => entry.message).join("\n")
-    assert.doesNotMatch(secondLog, /Initialized a git repository/)
 
     process.env.PATH = emptyBin
     try {
@@ -142,6 +139,7 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
     assert.equal(noGitEngine.tasks.length, 0)
     assert.equal(existsSync(join(noGitProject, ".git")), false)
 
+    await ensureRepo(quickProject)
     online = true
     const quick = await quickEngine.createTaskNow(
       "Quick question",
@@ -151,7 +149,6 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
     )
     await waitFor(() => quick.status === "done", "Quick shot did not finish")
     assert.ok(quick.worktree)
-    assert.equal(existsSync(join(quickProject, ".git")), true)
   } finally {
     if (savedPath === undefined) delete process.env.PATH
     else process.env.PATH = savedPath
@@ -160,6 +157,9 @@ test("a normal job bootstraps an empty project folder while quick shots get a wo
     await noGitEngine.shutdown()
     await new Promise((resolve) => setTimeout(resolve, 300))
     for (const task of emptyEngine.tasks) {
+      if (task.worktree) await deleteWorktree(task.worktree).catch(() => undefined)
+    }
+    for (const task of quickEngine.tasks) {
       if (task.worktree) await deleteWorktree(task.worktree).catch(() => undefined)
     }
     await store.flush()

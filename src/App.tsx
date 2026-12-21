@@ -4,9 +4,12 @@ import type {
   AppState,
   AttachmentInput,
   ForkTaskInput,
+  GitInitPreview,
+  GithubStatus,
   InquiryAnswer,
   Task,
   TaskEffort,
+  TaskMode,
   WorktreeMode,
 } from "../shared/types"
 import { api } from "./api"
@@ -17,6 +20,7 @@ import {
   type ProjectCycleDirection,
 } from "./lib/shortcuts"
 import { useNow } from "./lib/useNow"
+import { attentionNotification, taskTransitionNotification } from "./lib/notifications"
 import {
   browserManualStorage,
   manualShowOnStartup,
@@ -29,6 +33,7 @@ import { AnalyticsSheet } from "./components/AnalyticsSheet"
 import { FollowUpSheet } from "./components/FollowUpSheet"
 import { ManualSheet } from "./components/ManualSheet"
 import { NewTaskSheet } from "./components/NewTaskSheet"
+import { BulkAddSheet } from "./components/BulkAddSheet"
 import { ConfirmDialog } from "./components/ConfirmDialog"
 import { ProjectSwitcher } from "./components/ProjectSwitcher"
 import { QueuePanel } from "./components/QueuePanel"
@@ -77,6 +82,7 @@ export default function App() {
   const [live, setLive] = useState(false)
   const [selectedID, setSelectedID] = useState<string | null>(null)
   const [newOpen, setNewOpen] = useState(false)
+  const [bulkAddOpen, setBulkAddOpen] = useState(false)
   const [editingTask, setEditingTask] = useState<Task | null>(null)
   const [quickShotPreset, setQuickShotPreset] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -89,7 +95,10 @@ export default function App() {
     manualShowOnStartup(browserManualStorage()),
   )
   const [deleteTarget, setDeleteTarget] = useState<Task | null>(null)
-  const [relayPromptFile, setRelayPromptFile] = useState<string | null>(null)
+  const [gitInitPreview, setGitInitPreview] = useState<GitInitPreview | null>(null)
+  const [gitInitConfirmOpen, setGitInitConfirmOpen] = useState(false)
+  const [gitInitBusy, setGitInitBusy] = useState(false)
+  const [githubStatus, setGithubStatus] = useState<GithubStatus | null>(null)
   const [transcript, setTranscript] = useState<{ sessionID: string; title: string } | null>(null)
   const [followUpOpen, setFollowUpOpen] = useState(false)
   const [followUpSessionID, setFollowUpSessionID] = useState<string | null>(null)
@@ -97,6 +106,8 @@ export default function App() {
   const [terminalOpen, setTerminalOpen] = useState(storedTerminalOpen)
   const [terminalHeight, setTerminalHeight] = useState(storedTerminalHeight)
   const seenWarnings = useRef(new Set<string>())
+  const previousTasks = useRef(new Map<string, { status: Task["status"] }>())
+  const previousAttention = useRef<{ permissions: number; inquiries: number } | null>(null)
   const projectCycleRef = useRef<string[] | null>(null)
   const manualAutoOpenRef = useRef(false)
   const manualOpenRef = useRef(false)
@@ -223,6 +234,73 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const controls = window.relayWindow
+    if (!controls) return
+    return controls.onFocusTask((payload) => {
+      if (payload.projectPath && payload.projectPath !== state?.settings.projectPath) {
+        void api.updateSettings({ projectPath: payload.projectPath }).then((next) => {
+          setState(next)
+          if (payload.jobID) setSelectedID(payload.jobID)
+        }).catch(() => undefined)
+        return
+      }
+      if (payload.jobID) setSelectedID(payload.jobID)
+    })
+  }, [state?.settings.projectPath])
+
+  useEffect(() => {
+    if (!state) return
+    const controls = window.relayWindow
+    const activeCount = state.tasks.filter((task) =>
+      ["planning", "running", "reviewing"].includes(task.status),
+    ).length
+    const attentionCount =
+      state.pendingPermissions.length +
+      state.pendingInquiries.length +
+      state.tasks.filter((task) => task.status === "review" || task.status === "failed").length
+    const running = state.tasks.find((task) =>
+      ["planning", "running", "reviewing"].includes(task.status),
+    )
+    const review = state.tasks.find((task) => task.status === "review")
+    controls?.setTrayState({
+      active: activeCount,
+      attention: attentionCount,
+      label: running
+        ? `Running #${String(running.seq).padStart(2, "0")} ${running.title}`
+        : review
+          ? `#${String(review.seq).padStart(2, "0")} is ready for review`
+          : "Ready",
+    })
+
+    const previous = previousTasks.current
+    if (previousAttention.current === null) {
+      previousAttention.current = {
+        permissions: state.pendingPermissions.length,
+        inquiries: state.pendingInquiries.length,
+      }
+    } else {
+      const blocker = attentionNotification(
+        previousAttention.current.permissions,
+        previousAttention.current.inquiries,
+        state.pendingPermissions.length,
+        state.pendingInquiries.length,
+      )
+      if (blocker) controls?.notify({ ...blocker, projectPath: state.settings.projectPath })
+      previousAttention.current = {
+        permissions: state.pendingPermissions.length,
+        inquiries: state.pendingInquiries.length,
+      }
+    }
+    for (const task of state.tasks) {
+      const change = taskTransitionNotification(previous.get(task.id), task)
+      if (change) {
+        controls?.notify({ ...change, projectPath: state.settings.projectPath })
+      }
+    }
+    previousTasks.current = new Map(state.tasks.map((task) => [task.id, { status: task.status }]))
+  }, [state])
+
+  useEffect(() => {
     if (!state) return
     if (selectedID && state.tasks.some((task) => task.id === selectedID)) return
     const active = state.tasks.find((task) => ACTIVE_STATUSES.includes(task.status))
@@ -257,7 +335,7 @@ export default function App() {
     brief: string,
     startNow: boolean,
     effort: TaskEffort,
-    quickShot: boolean,
+    mode: TaskMode,
     attachments: AttachmentInput[],
     removedAttachmentIDs: string[],
   ) {
@@ -268,13 +346,22 @@ export default function App() {
         attachments,
         removeAttachmentIDs: removedAttachmentIDs,
         effort,
-        quickShot,
+        mode,
+        quickShot: mode === "ask",
       })
       setState(next)
       notify("success", "Job updated")
       return
     }
-    const result = await api.createTask({ title, brief, startNow, effort, quickShot, attachments })
+    const result = await api.createTask({
+      title,
+      brief,
+      startNow,
+      effort,
+      mode,
+      quickShot: mode === "ask",
+      attachments,
+    })
     setState(result.state)
     setSelectedID(result.taskID)
     const created = result.state.tasks.find((task) => task.id === result.taskID)
@@ -326,6 +413,23 @@ export default function App() {
     notify("success", "Follow-up sent")
   }
 
+  async function addBulkJobs(prompts: string[]) {
+    let nextState: AppState | null = null
+    for (const prompt of prompts) {
+      const result = await api.createTask({
+        brief: prompt,
+        mode: "auto",
+        quickShot: false,
+      })
+      nextState = result.state
+    }
+    if (nextState) setState(nextState)
+    notify(
+      "success",
+      prompts.length === 1 ? "Added 1 job to the queue" : `Added ${prompts.length} jobs to the queue`,
+    )
+  }
+
   async function forkTask(task: Task, input: ForkTaskInput) {
     const result = await api.forkTask(task.id, input)
     setState(result.state)
@@ -373,40 +477,54 @@ export default function App() {
     }
   }
 
-  const relayCheckedPath = useRef<string | null>(null)
+  async function removeProject(path: string) {
+    const next = await run(() => api.removeProject(path), "Project removed")
+    if (next) setState(next)
+  }
+
   const projectPath = state?.settings.projectPath ?? ""
   useEffect(() => {
-    if (!projectPath || relayCheckedPath.current === projectPath) return
-    relayCheckedPath.current = projectPath
+    setGitInitPreview(null)
+    setGitInitConfirmOpen(false)
+    if (!projectPath) return
     let cancelled = false
-    void (async () => {
-      try {
-        const status = await api.relayInstructionStatus()
-        if (!cancelled && !status.present) setRelayPromptFile(status.file)
-      } catch {
-        relayCheckedPath.current = null
-      }
-    })()
+    void api
+      .gitInitPreview()
+      .then((preview) => {
+        if (!cancelled) setGitInitPreview(preview)
+      })
+      .catch(() => {
+        if (!cancelled) setGitInitPreview(null)
+      })
+    void api
+      .githubStatus()
+      .then((status) => {
+        if (!cancelled) setGithubStatus(status)
+      })
+      .catch(() => {
+        if (!cancelled) setGithubStatus(null)
+      })
     return () => {
       cancelled = true
     }
   }, [projectPath])
 
-  async function acceptRelayInstructions() {
-    setRelayPromptFile(null)
-    const result = await run(() => api.acceptRelayInstructions())
+  async function initGitRepo() {
+    if (gitInitBusy) return
+    setGitInitBusy(true)
+    const result = await run(() => api.initGitRepo(), "Git repository initialized")
+    setGitInitBusy(false)
     if (!result) return
-    notify(
-      result.committed ? "success" : "error",
-      result.committed
-        ? `Relay instructions committed to ${result.file}`
-        : `Relay instructions added to ${result.file} but not committed${result.commitError ? `: ${result.commitError}` : ""}`,
-    )
-  }
-
-  async function removeProject(path: string) {
-    const next = await run(() => api.removeProject(path), "Project removed")
-    if (next) setState(next)
+    setGitInitConfirmOpen(false)
+    setState(result.state)
+    setGitInitPreview({
+      needed: false,
+      files: [],
+      totalFiles: 0,
+      truncated: false,
+      existingRepo: true,
+      branch: null,
+    })
   }
 
   function cycleProject(direction: ProjectCycleDirection) {
@@ -571,6 +689,14 @@ export default function App() {
           autoRun={state.settings.autoRun}
           pendingPermissions={activePermissions.length}
           pendingInquiries={activeInquiries.length}
+          pendingPermissionTaskIDs={[
+            ...new Set(
+              activePermissions
+                .map((item) => item.taskID)
+                .filter((id): id is string => Boolean(id)),
+            ),
+          ]}
+          pendingInquiryTaskIDs={[...new Set(activeInquiries.map((item) => item.taskID))]}
           searchOpen={jobSearchOpen}
           onSearchOpenChange={setJobSearchOpen}
           now={now}
@@ -583,6 +709,7 @@ export default function App() {
             const pendingTask = state.pendingInquiries.find((item) => item.taskID)
             if (pendingTask?.taskID) selectTask(pendingTask.taskID)
           }}
+          onBulkAdd={() => setBulkAddOpen(true)}
           onNew={() => {
             setEditingTask(null)
             setQuickShotPreset(false)
@@ -638,6 +765,55 @@ export default function App() {
           onInquiry={(inquiryID, sessionID, answer) =>
             void replyInquiry(inquiryID, sessionID, answer)
           }
+          gitInitPreview={gitInitPreview?.needed ? gitInitPreview : null}
+          onInitGit={() => setGitInitConfirmOpen(true)}
+          onApprove={() =>
+            selectedTask &&
+            void run(
+              () => api.landTask(selectedTask.id, "approve"),
+              "Job approved and merged",
+            ).then((next) => next && setState(next))
+          }
+          onReject={() =>
+            selectedTask &&
+            void run(
+              () => api.landTask(selectedTask.id, "reject"),
+              "Job rejected; branch kept for inspection",
+            ).then((next) => next && setState(next))
+          }
+          githubStatus={githubStatus}
+          onOpenPr={() =>
+            selectedTask &&
+            void run(
+              () => api.openPullRequest(selectedTask.id),
+              "Draft pull request opened",
+            ).then((next) => next && setState(next))
+          }
+          onRefreshPr={() =>
+            selectedTask &&
+            void run(() => api.refreshPullRequestChecks(selectedTask.id)).then(
+              (next) => next && setState(next),
+            )
+          }
+          onSyncPr={() =>
+            selectedTask &&
+            void run(() => api.syncPullRequestFeedback(selectedTask.id)).then((result) => {
+              if (!result) return
+              setState(result.state)
+              notify(
+                result.sent ? "success" : "info",
+                result.sent
+                  ? "Sent pull request feedback to the job"
+                  : result.message ?? "No new pull request feedback",
+              )
+            })
+          }
+          onRevert={() =>
+            selectedTask &&
+            void run(() => api.revertTask(selectedTask.id), "Merge reverted").then(
+              (next) => next && setState(next),
+            )
+          }
           onBack={() => window.scrollTo({ top: 0, behavior: "smooth" })}
         />
       </main>
@@ -665,6 +841,12 @@ export default function App() {
           <span className="fab__label">New job</span>
         </button>
       ) : null}
+
+      <BulkAddSheet
+        open={bulkAddOpen}
+        onClose={() => setBulkAddOpen(false)}
+        onSubmit={addBulkJobs}
+      />
 
       <NewTaskSheet
         open={newOpen}
@@ -720,13 +902,26 @@ export default function App() {
       />
 
       <ConfirmDialog
-        open={relayPromptFile !== null}
-        title="Add Relay harness instructions?"
-        message={`This project has no Relay Agent Dispatch instructions in ${relayPromptFile ?? "AGENTS.md"}. Accept to append the auto-generated Relay block and commit it. Decline and Relay will attach the same instructions to every session prompt instead, which uses more tokens on each run. You will be asked again the next time you open this project.`}
-        confirmLabel="Append & commit"
-        cancelLabel="Not now"
-        onClose={() => setRelayPromptFile(null)}
-        onConfirm={() => void acceptRelayInstructions()}
+        open={gitInitConfirmOpen}
+        title="Initialize Git for this project?"
+        message={
+          gitInitPreview
+            ? `Relay will run git init on main and create one initial commit with ${
+                gitInitPreview.totalFiles === 1
+                  ? "1 file"
+                  : `${gitInitPreview.totalFiles} files`
+              } from this folder${
+                gitInitPreview.files.length > 0
+                  ? `, including: ${gitInitPreview.files.slice(0, 12).join(", ")}${
+                      gitInitPreview.totalFiles > 12 ? ", ..." : ""
+                    }`
+                  : ""
+              }. Files ignored by .gitignore are excluded, but unignored secrets or large files would be committed.`
+            : "Relay will initialize a Git repository in this project folder."
+        }
+        confirmLabel={gitInitBusy ? "Initializing…" : "Initialize Git"}
+        onClose={() => setGitInitConfirmOpen(false)}
+        onConfirm={() => void initGitRepo()}
       />
 
       <FollowUpSheet

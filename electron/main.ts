@@ -3,11 +3,16 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
   shell,
+  Tray,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
 } from "electron"
 import { spawn, type ChildProcess } from "node:child_process"
+import { randomBytes } from "node:crypto"
 import {
   createWriteStream,
   mkdirSync,
@@ -21,7 +26,10 @@ import { join } from "node:path"
 import { parseRememberedPort, selectServerPort } from "./server-port"
 import { restartDelayForAttempt } from "./restart-backoff"
 import { autoUpdater } from "electron-updater"
-import { WINDOW_CONTROL_CHANNELS } from "../shared/window-controls"
+import {
+  WINDOW_CONTROL_CHANNELS,
+  type RelayTrayState,
+} from "../shared/window-controls"
 import {
   UPDATE_CHANNELS,
   friendlyUpdateError,
@@ -40,7 +48,10 @@ let serverRestartTimer: NodeJS.Timeout | null = null
 let serverRestartAttempts = 0
 let serverLogStreamInstance: WriteStream | null = null
 let mainWindow: BrowserWindow | null = null
+let tray: Tray | null = null
+let trayState: RelayTrayState = { active: 0, attention: 0, label: "Relay is idle" }
 let lastURL: string | null = null
+const API_TOKEN = randomBytes(24).toString("hex")
 
 const APP_ROOT = app.getAppPath()
 const SERVER_ENTRY = join(APP_ROOT, "dist-electron", "server.mjs")
@@ -175,6 +186,7 @@ async function startServer(): Promise<string> {
       HOST: "127.0.0.1",
       RELAY_CLIENT_DIR: CLIENT_DIR,
       RELAY_UPDATE_DIR: updatesDir(),
+      RELAY_API_TOKEN: API_TOKEN,
     }
     if (app.isPackaged && !env.RELAY_DATA_DIR) {
       env.RELAY_DATA_DIR = dataDir()
@@ -309,20 +321,24 @@ interface FeedSettings {
 
 function fetchFeedSettings(port: number): Promise<FeedSettings> {
   return new Promise((resolvePromise) => {
-    const request = get(`http://127.0.0.1:${port}/api/state`, (response) => {
-      const chunks: Buffer[] = []
-      response.on("data", (chunk: Buffer) => chunks.push(chunk))
-      response.on("end", () => {
-        try {
-          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
-            settings?: FeedSettings
+    const request = get(
+      `http://127.0.0.1:${port}/api/state`,
+      { headers: { "x-relay-token": API_TOKEN } },
+      (response) => {
+        const chunks: Buffer[] = []
+        response.on("data", (chunk: Buffer) => chunks.push(chunk))
+        response.on("end", () => {
+          try {
+            const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as {
+              settings?: FeedSettings
+            }
+            resolvePromise(parsed.settings ?? {})
+          } catch {
+            resolvePromise({})
           }
-          resolvePromise(parsed.settings ?? {})
-        } catch {
-          resolvePromise({})
-        }
-      })
-    })
+        })
+      },
+    )
     request.on("error", () => resolvePromise({}))
     request.setTimeout(3000, () => {
       request.destroy()
@@ -544,7 +560,97 @@ function lockDownProductionFeatures(): void {
   })
 }
 
+function focusMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function trayMenu(): Menu {
+  const header =
+    trayState.active > 0
+      ? `${trayState.active} active job${trayState.active === 1 ? "" : "s"}`
+      : "No active jobs"
+  const attention =
+    trayState.attention > 0
+      ? `${trayState.attention} need${trayState.attention === 1 ? "s" : ""} attention`
+      : "Nothing needs attention"
+  return Menu.buildFromTemplate([
+    { label: "Open Relay", click: () => focusMainWindow() },
+    { type: "separator" },
+    { label: header, enabled: false },
+    { label: attention, enabled: false },
+    { label: trayState.label || "Ready", enabled: false },
+    { type: "separator" },
+    {
+      label: "Quit Relay",
+      click: () => {
+        app.quit()
+      },
+    },
+  ])
+}
+
+function updateTray(): void {
+  if (!tray) return
+  const tooltip =
+    trayState.active > 0 || trayState.attention > 0
+      ? `Relay — ${trayState.active} active, ${trayState.attention} need attention`
+      : "Relay — idle"
+  tray.setToolTip(tooltip)
+  tray.setContextMenu(trayMenu())
+}
+
+function createTray(): void {
+  if (tray) return
+  try {
+    const iconPath = join(APP_ROOT, "build", "icon.png")
+    const image = nativeImage.createFromPath(iconPath)
+    tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }))
+    tray.on("click", () => focusMainWindow())
+    updateTray()
+  } catch (error) {
+    console.error("[tray]", error)
+  }
+}
+
 function registerWindowControlHandlers(): void {
+  ipcMain.on(WINDOW_CONTROL_CHANNELS.notify, (event, payload: unknown) => {
+    if (!windowFromSender(event)) return
+    if (!Notification.isSupported()) return
+    const record =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : {}
+    const title = typeof record.title === "string" ? record.title.slice(0, 120) : "Relay"
+    const body = typeof record.body === "string" ? record.body.slice(0, 500) : ""
+    const jobID = typeof record.jobID === "string" ? record.jobID : null
+    const projectPath = typeof record.projectPath === "string" ? record.projectPath : null
+    const notification = new Notification({ title, body })
+    notification.on("click", () => {
+      focusMainWindow()
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(WINDOW_CONTROL_CHANNELS.focusTask, { jobID, projectPath })
+      }
+    })
+    notification.show()
+  })
+  ipcMain.on(WINDOW_CONTROL_CHANNELS.trayState, (event, payload: unknown) => {
+    if (!windowFromSender(event)) return
+    const record =
+      payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>)
+        : {}
+    const active = Number(record.active)
+    const attention = Number(record.attention)
+    trayState = {
+      active: Number.isFinite(active) ? Math.max(0, Math.round(active)) : 0,
+      attention: Number.isFinite(attention) ? Math.max(0, Math.round(attention)) : 0,
+      label: typeof record.label === "string" ? record.label.slice(0, 160) : "",
+    }
+    updateTray()
+  })
   ipcMain.on(WINDOW_CONTROL_CHANNELS.minimize, (event) => {
     windowFromSender(event)?.minimize()
   })
@@ -573,6 +679,7 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.focus()
   })
   void app.whenReady().then(async () => {
+    createTray()
     try {
       await bootstrap()
     } catch (error) {
@@ -624,6 +731,7 @@ if (!app.requestSingleInstanceLock()) {
       abortTimer.unref()
       void fetch(`http://127.0.0.1:${serverPort}/api/shutdown`, {
         method: "POST",
+        headers: { "x-relay-token": API_TOKEN },
         signal: controller.signal,
       })
         .catch(() => {

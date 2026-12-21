@@ -557,6 +557,7 @@ async function startChatHarness(respond: (prompt: string) => string): Promise<Ch
     state.settings.telegramToken = TOKEN
     state.settings.telegramChatIDs = [String(CHAT_ID)]
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.telegramNotify = false
   })
   const engines = new Engines(store, runtime)

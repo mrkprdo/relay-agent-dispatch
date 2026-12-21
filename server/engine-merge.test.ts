@@ -46,6 +46,7 @@ test("a successful verified job merges over a dirty checkout and keeps local wor
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = true
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1
@@ -179,6 +180,7 @@ test("a merge conflict fails the job instead of marking it done", async () => {
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = true
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1
@@ -331,6 +333,7 @@ test("retry can continue previous sessions or start from scratch", async () => {
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = true
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1
@@ -504,6 +507,7 @@ test("a job merges after the base branch advances with a clean file", async () =
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.verify = true
     state.settings.maxParallel = 1
     state.settings.maxSubtasks = 1

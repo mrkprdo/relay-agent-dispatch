@@ -279,10 +279,35 @@ function TokenMix({ tokens }: { tokens: TokenUsage }) {
   )
 }
 
+function formatSpan(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "-"
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 1) return "<1m"
+  if (minutes < 60) return `${minutes}m`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest > 0 ? `${hours}h ${rest}m` : `${hours}h`
+}
+
+const RANGE_OPTIONS: Array<{ value: "all" | "7" | "30"; label: string; days: number | null }> = [
+  { value: "all", label: "All time", days: null },
+  { value: "7", label: "Last 7 days", days: 7 },
+  { value: "30", label: "Last 30 days", days: 30 },
+]
+
 export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheetBodyProps) {
-  const analytics = buildAnalytics(tasks)
-  const { totals, insights, perDay, perJob, perModel } = analytics
-  const empty = tasks.length === 0
+  const [range, setRange] = useState<"all" | "7" | "30">("all")
+  const rangeDays = RANGE_OPTIONS.find((option) => option.value === range)?.days ?? null
+  const scopedTasks =
+    rangeDays === null
+      ? tasks
+      : tasks.filter((task) => {
+          const stamp = task.finishedAt ?? task.startedAt ?? task.createdAt
+          return stamp >= Date.now() - rangeDays * 24 * 60 * 60 * 1000
+        })
+  const analytics = buildAnalytics(scopedTasks)
+  const { totals, insights, outcomes, perDay, perJob, perModel } = analytics
+  const empty = scopedTasks.length === 0
   const activeJobCount = perJob.filter((row) => row.eventCount > 0).length
   const topModel = perModel[0] ?? null
   const busiestDay = insights.busiestDate
@@ -322,6 +347,20 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
             </button>
           ))}
         </div>
+        <label className="analytics__range-control">
+          <select
+            className="select select--small"
+            aria-label="Analytics time range"
+            value={range}
+            onChange={(event) => setRange(event.target.value as "all" | "7" | "30")}
+          >
+            {RANGE_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
         {rangeLabel ? <span className="analytics__range">{rangeLabel}</span> : null}
       </div>
 
@@ -371,13 +410,45 @@ export function AnalyticsSheetBody({ tasks, view, onViewChange }: AnalyticsSheet
           <h3 className="analytics__empty-title">No analytics yet</h3>
           <p className="analytics__empty-copy">Analytics appear after the first job runs.</p>
           <p className="analytics__empty-hint">
-            You will see token and cost totals, cache hit rate, a token mix, per-day charts, and
-            per-job and per-model tables.
+            You will see token and cost totals, merge rate, cost per merged job, verification
+            pass rate, and per-day, per-job, and per-model breakdowns.
           </p>
         </div>
       ) : (
         <>
           <TokenMix tokens={totals.tokens} />
+          <div className="analytics__outcomes" aria-label="Outcome insights">
+            <AnalyticsInsight
+              label="Merge rate"
+              value={formatPercent(outcomes.mergeRate)}
+              hint={`${outcomes.mergedJobs} merged, ${outcomes.failedJobs} failed, ${outcomes.cancelledJobs} cancelled`}
+            />
+            <AnalyticsInsight
+              label="Cost per merged job"
+              value={outcomes.mergedJobs > 0 ? formatCost(outcomes.costPerMergedJob) : "-"}
+              hint={outcomes.reviewJobs > 0 ? `${outcomes.reviewJobs} waiting for review` : undefined}
+            />
+            <AnalyticsInsight
+              label="Verification pass rate"
+              value={formatPercent(outcomes.verificationPassRate)}
+              hint="Passed among decided verifications"
+            />
+            <AnalyticsInsight
+              label="Human touches per job"
+              value={outcomes.interventionsPerJob.toFixed(2)}
+              hint={`${outcomes.totalInterventions} follow-ups, reviews, and reverts`}
+            />
+            <AnalyticsInsight
+              label="Test files touched"
+              value={String(outcomes.testFilesTouched)}
+              hint="Unique test paths referenced by job plans"
+            />
+            <AnalyticsInsight
+              label="Avg time to land"
+              value={formatSpan(outcomes.averageTimeToLandMs)}
+              hint="Created to merged, for landed jobs"
+            />
+          </div>
           <div className="analytics__insights" aria-label="Usage insights">
             <AnalyticsInsight
               label="Avg tokens per job"

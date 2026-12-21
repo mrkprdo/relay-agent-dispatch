@@ -89,6 +89,7 @@ async function setupRepo(prefix: string) {
   store.activateProject(root)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
   })
   return { mods, root, repo, store, runtime: fakeRuntime() }
 }

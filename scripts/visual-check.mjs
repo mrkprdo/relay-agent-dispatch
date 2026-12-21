@@ -72,6 +72,7 @@ async function stopServer(server) {
     try {
       await fetch(`http://127.0.0.1:${port}/api/shutdown`, {
         method: "POST",
+        headers: { "x-relay-token": "relay-visual-token" },
         signal: AbortSignal.timeout(3000),
       })
     } catch {
@@ -106,6 +107,7 @@ async function startServer(dataDir, updateDir) {
     RELAY_DATA_DIR: dataDir,
     RELAY_UPDATE_DIR: updateDir,
     RELAY_CLIENT_DIR: clientDir,
+    RELAY_API_TOKEN: "relay-visual-token",
   }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(process.execPath, [serverEntry], {
@@ -128,6 +130,7 @@ async function startServer(dataDir, updateDir) {
     }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/state`, {
+        headers: { "x-relay-token": "relay-visual-token" },
         signal: AbortSignal.timeout(2000),
       })
       if (response.status === 200) {
@@ -178,6 +181,7 @@ function makeCaptures(baseUrl, specs) {
     url: `${baseUrl}${spec.path}${spec.path.includes("?") ? "&" : "?"}theme=light`,
     width: spec.width,
     height: spec.height,
+    expectModal: Boolean(spec.expectModal || spec.path.includes("sheet=")),
     png: join(outDir, `${spec.name}.png`),
     metrics: join(outDir, `${spec.name}.json`),
     ...(spec.scroll !== undefined ? { scroll: spec.scroll } : {}),
@@ -656,11 +660,33 @@ function verdictFor(capture) {
       )
     }
   }
+  const topbar = metrics.rects?.[".topbar"] ?? null
+  const projectChip = metrics.rects?.[".topbar .project-chip"] ?? null
+  const gitChip = metrics.rects?.[".topbar .git-chip"] ?? null
+  const topbarChipIssues = []
+  const chipsInsideTopbar = (chip, label) => {
+    if (!chip || chip.width <= 0 || chip.height <= 0) {
+      topbarChipIssues.push(`${label} is not visible`)
+      return
+    }
+    if (topbar && (chip.top < topbar.top - 1 || chip.bottom > topbar.bottom + 1)) {
+      topbarChipIssues.push(
+        `${label} is outside the topbar: chip=${JSON.stringify(chip)} topbar=${JSON.stringify(topbar)}`,
+      )
+    }
+    if (chip.left < -1 || chip.right > metrics.viewport.innerWidth + 1) {
+      topbarChipIssues.push(`${label} is clipped horizontally: ${JSON.stringify(chip)}`)
+    }
+  }
+  chipsInsideTopbar(projectChip, "project chip")
+  if (populated) chipsInsideTopbar(gitChip, "git chip")
+  headerIssues.push(...topbarChipIssues)
   return {
     capture,
     metrics,
     pageOverflow,
     unfiltered,
+    topbarChipIssues,
     headerMain,
     headerTitle,
     headerActions,

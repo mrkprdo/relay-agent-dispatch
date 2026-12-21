@@ -13,7 +13,7 @@ import { tokenUsageTotal } from "../shared/usage"
 
 type InquiryValue = string | number | boolean | string[]
 
-const STATUS_ICON: Record<TaskStatus, string> = {
+const STATUS_ICON: Record<string, string> = {
   queued: "⏳",
   planning: "🧠",
   running: "⚙️",

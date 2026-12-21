@@ -107,6 +107,7 @@ function configureSettings(
 function specialtySettings(overrides: Partial<Settings> = {}): Partial<Settings> {
   return {
     autoRun: false,
+    landingPolicy: "auto",
     verify: true,
     maxParallel: 2,
     maxSubtasks: 10,

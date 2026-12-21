@@ -47,6 +47,7 @@ test("forkTask starts a fresh job from a finished job's context", async () => {
   store.activateProject(dataDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.maxConcurrentJobs = 2
   })
 

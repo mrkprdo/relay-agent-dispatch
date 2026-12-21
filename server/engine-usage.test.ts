@@ -35,14 +35,17 @@ test("token usage is captured live and per session without double counting", asy
   process.env.RELAY_DATA_DIR = dataDir
   const { Store, projectKey } = await import("./store")
   const { Engine } = await import("./engine")
+  const { ensureRepo } = await import("./git")
 
   await mkdir(repoDir, { recursive: true })
   await writeFile(join(repoDir, "README.md"), "relay\n", "utf8")
+  await ensureRepo(repoDir)
 
   const store = await Store.load()
   store.activateProject(repoDir)
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.subagentModel = { providerID: "test-provider", id: "test-model" }
   })
 

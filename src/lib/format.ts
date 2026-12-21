@@ -92,6 +92,8 @@ export function statusLabel(
       return "Planning"
     case "reviewing":
       return "Verifying"
+    case "review":
+      return "Needs review"
     case "running":
       return "Running"
     case "queued":
@@ -129,6 +131,7 @@ export function statusTone(
       return "good"
     case "failed":
       return "bad"
+    case "review":
     case "blocked":
     case "cancelled":
       return "warn"

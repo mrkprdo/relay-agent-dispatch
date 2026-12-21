@@ -836,6 +836,26 @@ function fallbackSubtask(planId: string, title: string, brief: string): PlanSubt
   }
 }
 
+export function autoPlan(task: Pick<Task, "title" | "brief">): TaskPlan {
+  return {
+    task: task.title,
+    context: "Auto mode: inspect the repository directly, make the smallest complete change, and run the relevant checks.",
+    subtasks: [
+      {
+        id: "s1",
+        title: summarize(task.title || "Complete the job", SUBTASK_TITLE_MAX_CHARS),
+        instructions: jobText(task),
+        acceptance:
+          "The job brief is satisfied, the relevant checks pass, and the change is safe to hand off.",
+        files: [],
+        dependsOn: [],
+        agentId: null,
+      },
+    ],
+    verify: null,
+  }
+}
+
 export function fallbackPlan(limits: PlanLimits): TaskPlan {
   const plan: TaskPlan = {
     task: limits.title,

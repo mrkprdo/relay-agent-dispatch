@@ -350,6 +350,27 @@ test("D4: project and git chips share the second topbar row at 860px", () => {
   )
 })
 
+test("D4b: the desktop density topbar height does not override the wrapped mobile topbar", () => {
+  const base = css.slice(0, css.indexOf("@media"))
+  assert.ok(
+    !ruleBodies([base], ".topbar").some((body) => hasDecl(body, "height", "44px")),
+    "base topbar density must not fix height on mobile",
+  )
+  const desktopDensity = css.slice(css.indexOf("/* Density pass:"))
+  const scopedAt = desktopDensity.indexOf("@media (min-width: 861px)")
+  const unscopedDensity = scopedAt === -1 ? desktopDensity : desktopDensity.slice(0, scopedAt)
+  const topbarRules = ruleBodies([unscopedDensity], ".topbar")
+  assert.ok(
+    topbarRules.every((body) => !hasDecl(body, "height", "44px")),
+    "unscoped density topbar rule must not set height",
+  )
+  assert.match(
+    css,
+    /@media \(min-width: 861px\) \{\s*\.topbar \{ height: 44px; \}\s*\}/,
+    "desktop topbar height must be scoped above the mobile breakpoint",
+  )
+})
+
 test("D5: terminal dock stays pinned to the viewport bottom at 860px and toasts clear the wrapped topbar at 860px and 560px", () => {
   const mobile = mediaBlocks(860)
   const dock = ruleBodies(mobile, ".terminal-dock")
@@ -491,26 +512,16 @@ test("sticky job actions bar sticks to the top of the detail scroller", () => {
   )
 })
 
-test("860px and 560px rules keep the sticky job actions to a single swipeable row", () => {
+test("860px and 560px rules let sticky job actions wrap so every button stays visible", () => {
   const mobile = mediaBlocks(860)
   const actions = ruleBodies(mobile, ".job-header__actions")
   assert.ok(
-    actions.some((body) => hasDecl(body, "flex-wrap", "nowrap")),
-    "job actions must stay on one row at 860px",
+    actions.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "job actions must wrap at 860px instead of hiding buttons off-screen",
   )
   assert.ok(
-    actions.some((body) => hasDecl(body, "overflow-x", "auto")),
-    "job actions must swipe horizontally at 860px",
-  )
-  const buttons = ruleBodies(mobile, ".job-header__actions .button")
-  assert.ok(
-    buttons.some((body) => hasDecl(body, "flex", "0 0 auto")),
-    "job action buttons must keep their natural width at 860px",
-  )
-  const iconButtons = ruleBodies(mobile, ".job-header__actions .icon-button")
-  assert.ok(
-    iconButtons.some((body) => hasDecl(body, "flex", "0 0 auto")),
-    "delete icon-button must keep its natural width in the swipeable row at 860px",
+    actions.some((body) => hasDecl(body, "overflow-x", "visible")),
+    "job actions must not clip or hide wrapped buttons at 860px",
   )
   const stuck = ruleBodies(mobile, ".job-actions")
   assert.ok(
@@ -525,8 +536,8 @@ test("860px and 560px rules keep the sticky job actions to a single swipeable ro
     "job actions must stay a flex row at 560px instead of a stacked grid",
   )
   assert.ok(
-    smallActions.some((body) => hasDecl(body, "flex-wrap", "nowrap")),
-    "job actions must stay on one row at 560px",
+    smallActions.some((body) => hasDecl(body, "flex-wrap", "wrap")),
+    "job actions must wrap at 560px",
   )
   assert.ok(
     smallActions.every((body) => !body.includes("grid-template-columns")),
@@ -1098,7 +1109,7 @@ test("new job form is xl wide with a prompt-first column and a three-up effort r
   assert.ok(harnessIndex !== -1, "Harness effort field must exist in the new job form")
   assert.ok(titleIndex < harnessIndex, "Title field must precede the effort fields in DOM order")
   const mainSlice = source.slice(mainIndex, effortsIndex)
-  for (const label of ["Title (optional)", "Prompt", "AttachmentInput", "Quick shot"]) {
+  for (const label of ["Title (optional)", "Prompt", "AttachmentInput", "Job mode"]) {
     assert.ok(mainSlice.includes(label), `main area must contain ${label}`)
   }
   const effortsSlice = source.slice(effortsIndex, source.indexOf("</form>", effortsIndex))

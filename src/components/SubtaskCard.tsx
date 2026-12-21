@@ -124,7 +124,7 @@ export function SubtaskCard({
               {subtask.status === "failed" ? "failed" : "open"}
             </span>
           </summary>
-          {subtask.error ? <div className="inline-error">{subtask.error}</div> : null}
+          {subtask.error ? <div className="inline-error" role="alert">{subtask.error}</div> : null}
           {subtask.result ? (
             <div className="subtask__result">
               <MarkdownText text={subtask.result} />

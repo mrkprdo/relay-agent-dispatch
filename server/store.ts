@@ -5,6 +5,7 @@ import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import type {
   AppState,
+  JobTemplate,
   LogEntry,
   LogLevel,
   ProjectContext,
@@ -17,6 +18,7 @@ import type {
   TaskAttachment,
   TaskEffort,
   TaskFork,
+  TaskMode,
   TaskWorktree,
   TelegramChatSession,
   TelegramResumeAction,
@@ -164,6 +166,13 @@ export const DEFAULT_SETTINGS: Settings = {
   allowQuestions: false,
   verify: true,
   stopOnFailure: false,
+  landingPolicy: "review",
+  maxJobCost: 5,
+  maxJobTokens: 2_000_000,
+  maxJobMinutes: 60,
+  maxDailyCost: 20,
+  stallMinutes: 10,
+  jobTemplates: [],
   telegramToken: null,
   telegramChatIDs: [],
   telegramNotify: true,
@@ -306,7 +315,9 @@ export function createTask(
   effort: TaskEffort = {},
   quickShot = false,
   attachments: TaskAttachment[] = [],
+  mode?: TaskMode,
 ): Task {
+  const effectiveMode: TaskMode = mode ?? (quickShot ? "ask" : "planned")
   return {
     id: newID("tsk"),
     seq,
@@ -314,7 +325,8 @@ export function createTask(
     brief,
     attachments,
     effort: normalizeEffort(effort),
-    quickShot: quickShot === true,
+    quickShot: effectiveMode === "ask",
+    mode: effectiveMode,
     status: "queued",
     createdAt: Date.now(),
     startedAt: null,
@@ -375,8 +387,52 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
   return Math.min(max, Math.max(min, Math.round(n)))
 }
 
-function normalizeSettings(raw: Partial<Settings> | undefined): Settings {
+export function normalizeJobTemplates(value: unknown): JobTemplate[] {
+  if (!Array.isArray(value)) return []
+  const templates: JobTemplate[] = []
+  const seen = new Set<string>()
+  for (const entry of value.slice(0, 50)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue
+    const record = entry as Partial<JobTemplate>
+    const name = typeof record.name === "string" ? record.name.trim().slice(0, 80) : ""
+    const prompt = typeof record.prompt === "string" ? record.prompt.trim().slice(0, 20000) : ""
+    if (!name || !prompt) continue
+    const rawId = typeof record.id === "string" ? record.id.trim().toLowerCase() : ""
+    let id = rawId.replace(/[^a-z0-9_-]/g, "") || `template-${templates.length + 1}`
+    while (seen.has(id)) id = `${id}-${templates.length + 1}`
+    seen.add(id)
+    templates.push({
+      id,
+      name,
+      prompt,
+      mode:
+        record.mode === "auto" || record.mode === "planned" || record.mode === "ask"
+          ? record.mode
+          : "auto",
+    })
+  }
+  return templates
+}
+
+function optionalLimit(value: unknown, max: number, fallback: number | null): number | null {
+  if (value === null || value === "") return null
+  if (value === undefined) return fallback
+  const n = typeof value === "number" ? value : Number(value)
+  if (!Number.isFinite(n) || n < 0) return fallback
+  return Math.min(max, n)
+}
+
+function normalizeSettings(
+  raw: Partial<Settings> | undefined,
+  hasSavedSettings = false,
+): Settings {
   const base = { ...DEFAULT_SETTINGS, ...raw }
+  const landingPolicy =
+    base.landingPolicy === "auto" || base.landingPolicy === "review"
+      ? base.landingPolicy
+      : hasSavedSettings
+        ? "auto"
+        : "review"
   const harnessEffort =
     typeof base.harnessEffort === "string" && base.harnessEffort.trim()
       ? base.harnessEffort.trim().slice(0, 40)
@@ -416,6 +472,13 @@ function normalizeSettings(raw: Partial<Settings> | undefined): Settings {
     allowQuestions: base.allowQuestions === true,
     verify: base.verify !== false,
     stopOnFailure: base.stopOnFailure === true,
+    landingPolicy,
+    maxJobCost: optionalLimit(base.maxJobCost, 10_000, DEFAULT_SETTINGS.maxJobCost),
+    maxJobTokens: optionalLimit(base.maxJobTokens, 1_000_000_000, DEFAULT_SETTINGS.maxJobTokens),
+    maxJobMinutes: optionalLimit(base.maxJobMinutes, 7 * 24 * 60, DEFAULT_SETTINGS.maxJobMinutes),
+    maxDailyCost: optionalLimit(base.maxDailyCost, 100_000, DEFAULT_SETTINGS.maxDailyCost),
+    stallMinutes: optionalLimit(base.stallMinutes, 7 * 24 * 60, DEFAULT_SETTINGS.stallMinutes),
+    jobTemplates: normalizeJobTemplates(base.jobTemplates),
     harnessModel: base.harnessModel ?? null,
     subagentModel: base.subagentModel ?? null,
     harnessEffort: base.harnessModel ? harnessEffort : null,
@@ -476,7 +539,20 @@ function recoverTasks(tasks: Task[]): {
     if (!Array.isArray(task.followUps)) task.followUps = []
     task.attachments = normalizeAttachments(task.attachments)
     task.effort = normalizeEffort(task.effort)
-    task.quickShot = task.quickShot === true
+    if (task.mode !== "auto" && task.mode !== "planned" && task.mode !== "ask") {
+      task.mode = task.quickShot === true ? "ask" : "planned"
+    }
+    task.quickShot = task.mode === "ask"
+    if (task.landingPolicy !== "auto" && task.landingPolicy !== "review") {
+      delete task.landingPolicy
+    }
+    if (
+      task.reviewState !== "pending" &&
+      task.reviewState !== "approved" &&
+      task.reviewState !== "rejected"
+    ) {
+      delete task.reviewState
+    }
     const forkedFrom = normalizeTaskFork(task.forkedFrom)
     if (forkedFrom) task.forkedFrom = forkedFrom
     else delete task.forkedFrom
@@ -607,7 +683,7 @@ export class Store {
     } catch {
       parsed = {}
     }
-    const settings = normalizeSettings(parsed.settings)
+    const settings = normalizeSettings(parsed.settings, Boolean(parsed.settings))
     const projects: Record<string, ProjectRecord> = {}
     const orphaned = new Set<string>()
     const savedProjects =

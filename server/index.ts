@@ -2,8 +2,19 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { readdir, stat } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { homedir } from "node:os"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
+import {
+  createApiToken,
+  injectClientToken,
+  isAllowedFetchSite,
+  isAllowedOrigin,
+  isAuthorizedToken,
+  isLoopbackHostHeader,
+  parseAllowedHosts,
+  parseAllowedOrigins,
+  relayCookie,
+} from "./security"
 import type {
   CreateTaskInput,
   DirectoryEntry,
@@ -20,7 +31,9 @@ import { Engines, stableProjectPath } from "./engine"
 import {
   DiffFileNotFoundError,
   DiffUnavailableError,
+  ensureRepo,
   fetchProject,
+  previewRepoInit,
   projectGitStatus,
   pushCurrentBranch,
   taskDiffSummary,
@@ -28,10 +41,20 @@ import {
   commitInstructionFile,
 } from "./git"
 import { formatError, Runtime } from "./opencode"
+import {
+  buildPullRequestDraft,
+  failedChecks,
+  fetchPullRequestChecks,
+  fetchPullRequestFeedback,
+  githubStatus,
+  mergePullRequestState,
+  openDraftPullRequest,
+  pullRequestFeedbackPrompt,
+} from "./github"
 import { provisionalTitle } from "./prompts"
 import { ensureRelayInstructions, relayInstructionsStatus } from "./relay-instructions"
 import { listTerminalShells, TerminalSessions } from "./terminal"
-import { addLog, DATA_DIR, DEFAULT_SETTINGS, projectKey, Store } from "./store"
+import { addLog, DATA_DIR, DEFAULT_SETTINGS, normalizeJobTemplates, projectKey, Store } from "./store"
 import { TelegramBot } from "./telegram"
 import { isTelegramToken } from "../shared/telegram"
 import { MAX_ATTACHMENTS, MAX_TOTAL_ATTACHMENT_BYTES } from "../shared/types"
@@ -56,12 +79,31 @@ import {
 const PORT = Number(process.env.PORT ?? 4310)
 const HOST = process.env.HOST ?? "127.0.0.1"
 const ROOT = fileURLToPath(new URL("..", import.meta.url))
+const API_TOKEN = createApiToken()
+const ALLOWED_HOSTS = [
+  ...(HOST && HOST !== "0.0.0.0" && HOST !== "::" ? [HOST] : []),
+  ...parseAllowedHosts(process.env.RELAY_ALLOWED_HOSTS),
+]
+const DEFAULT_DEV_ORIGINS = ["http://localhost:4311", "http://127.0.0.1:4311"]
+const ALLOWED_ORIGINS = [
+  ...(process.env.NODE_ENV === "production" ? [] : DEFAULT_DEV_ORIGINS),
+  ...parseAllowedOrigins(process.env.RELAY_ALLOWED_ORIGINS),
+]
 
 const store = await Store.load()
 const runtime = new Runtime(() => store.settings)
 const engines = new Engines(store, runtime)
 const telegram = new TelegramBot(store, engines)
 const terminals = new TerminalSessions()
+
+try {
+  writeFileSync(join(DATA_DIR, "relay-token"), `${API_TOKEN}\n`, {
+    encoding: "utf8",
+    mode: 0o600,
+  })
+} catch (error) {
+  console.warn(`Could not write the local API token file: ${formatError(error)}`)
+}
 
 function terminalCwd(): string {
   return store.settings.projectPath || homedir()
@@ -207,11 +249,48 @@ function validateSettings(input: UpdateSettingsInput): void {
       fail("Update feed URL must start with http:// or https://")
     }
   }
+  if (input.stopOnFailure !== undefined && typeof input.stopOnFailure !== "boolean") {
+    fail("Stop on failure must be true or false")
+  }
   if (
-    input.useSpecialtySubagents !== undefined &&
-    typeof input.useSpecialtySubagents !== "boolean"
+    input.landingPolicy !== undefined &&
+    input.landingPolicy !== "review" &&
+    input.landingPolicy !== "auto"
   ) {
-    fail("Use specialty subagents must be true or false")
+    fail("Landing policy must be review or auto")
+  }
+  const limits: Array<[keyof UpdateSettingsInput, string, number]> = [
+    ["maxJobCost", "Max job cost", 10_000],
+    ["maxJobTokens", "Max job tokens", 1_000_000_000],
+    ["maxJobMinutes", "Max job minutes", 7 * 24 * 60],
+    ["maxDailyCost", "Max daily cost", 100_000],
+    ["stallMinutes", "Stall minutes", 7 * 24 * 60],
+  ]
+  for (const [key, label, max] of limits) {
+    const value = input[key]
+    if (value === undefined || value === null) continue
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0 || value > max) {
+      fail(`${label} must be a positive number up to ${max}`)
+    }
+  }
+  if (input.jobTemplates !== undefined) {
+    if (!Array.isArray(input.jobTemplates) || input.jobTemplates.length > 50) {
+      fail("Job templates must be an array of at most 50 entries")
+    }
+    for (const [index, entry] of input.jobTemplates.entries()) {
+      if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+        fail(`Job template ${index + 1} must be an object`)
+      }
+      if (typeof entry.name !== "string" || !entry.name.trim()) {
+        fail(`Job template ${index + 1} needs a name`)
+      }
+      if (typeof entry.prompt !== "string" || !entry.prompt.trim()) {
+        fail(`Job template ${index + 1} needs a prompt`)
+      }
+      if (entry.mode !== undefined && !["auto", "planned", "ask"].includes(entry.mode)) {
+        fail(`Job template ${index + 1} mode must be auto, planned, or ask`)
+      }
+    }
   }
   if (input.verifierAgent !== undefined && typeof input.verifierAgent !== "string") {
     fail("Verifier agent must be a string")
@@ -373,6 +452,20 @@ async function applySettings(input: UpdateSettingsInput): Promise<void> {
     if (input.stopOnFailure !== undefined) {
       settings.stopOnFailure = input.stopOnFailure === true
     }
+    if (input.landingPolicy !== undefined) {
+      settings.landingPolicy = input.landingPolicy === "auto" ? "auto" : "review"
+    }
+    if (input.maxJobCost !== undefined) settings.maxJobCost = input.maxJobCost
+    if (input.maxJobTokens !== undefined) {
+      settings.maxJobTokens =
+        input.maxJobTokens === null ? null : Math.round(input.maxJobTokens)
+    }
+    if (input.maxJobMinutes !== undefined) settings.maxJobMinutes = input.maxJobMinutes
+    if (input.maxDailyCost !== undefined) settings.maxDailyCost = input.maxDailyCost
+    if (input.stallMinutes !== undefined) settings.stallMinutes = input.stallMinutes
+    if (input.jobTemplates !== undefined) {
+      settings.jobTemplates = normalizeJobTemplates(input.jobTemplates)
+    }
     if (input.telegramToken !== undefined) {
       settings.telegramToken = input.telegramToken?.trim() || null
     }
@@ -411,6 +504,48 @@ async function applySettings(input: UpdateSettingsInput): Promise<void> {
 }
 
 const app = express()
+app.disable("x-powered-by")
+
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff")
+  res.setHeader("X-Frame-Options", "DENY")
+  res.setHeader("Referrer-Policy", "no-referrer")
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin")
+  if (!req.path.startsWith("/api") && req.method === "GET") {
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+    )
+  }
+  next()
+})
+
+app.use((req, res, next) => {
+  if (!isLoopbackHostHeader(req.headers.host, ALLOWED_HOSTS)) {
+    res.status(403).json({ error: "Relay only accepts loopback Host headers" })
+    return
+  }
+  if (!isAllowedFetchSite(req.headers["sec-fetch-site"])) {
+    res.status(403).json({ error: "Cross-site requests are not allowed" })
+    return
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") {
+    if (!isAllowedOrigin(req.headers.origin, req.headers.host, ALLOWED_ORIGINS)) {
+      res.status(403).json({ error: "Origin is not allowed" })
+      return
+    }
+  }
+  next()
+})
+
+app.use("/api", (req, res, next) => {
+  if (!isAuthorizedToken(req.headers, API_TOKEN)) {
+    res.status(401).json({ error: "Missing or invalid Relay API token" })
+    return
+  }
+  next()
+})
+
 app.use(express.json({ limit: "32mb" }))
 
 app.get("/api/state", (_req, res) => {
@@ -694,10 +829,30 @@ app.post("/api/tasks", async (req, res) => {
   const engine = engines.requireActive()
   const provisional = title || provisionalTitle(brief)
   const effort = normalizeEffort(body.effort)
+  const mode =
+    body.mode === "auto" || body.mode === "planned" || body.mode === "ask"
+      ? body.mode
+      : body.quickShot === true
+        ? "ask"
+        : "auto"
   const task =
     body.startNow === true
-      ? await engine.createTaskNow(provisional, brief, effort, body.quickShot === true, attachments)
-      : await engine.createQueuedTask(provisional, brief, effort, body.quickShot === true, attachments)
+      ? await engine.createTaskNow(
+          provisional,
+          brief,
+          effort,
+          body.quickShot === true,
+          attachments,
+          mode,
+        )
+      : await engine.createQueuedTask(
+          provisional,
+          brief,
+          effort,
+          body.quickShot === true,
+          attachments,
+          mode,
+        )
   if (!title) void engine.fillTitle(task, brief)
   res.status(201).json({ state: store.toPublic(), taskID: task.id })
 })
@@ -761,6 +916,14 @@ app.patch("/api/tasks/:taskID", async (req, res) => {
   }
   if (body.quickShot !== undefined) {
     task.quickShot = body.quickShot === true
+    task.mode = task.quickShot ? "ask" : "planned"
+  }
+  if (body.mode !== undefined) {
+    if (body.mode !== "auto" && body.mode !== "planned" && body.mode !== "ask") {
+      fail("Job mode must be auto, planned, or ask")
+    }
+    task.mode = body.mode
+    task.quickShot = body.mode === "ask"
   }
   addLog(task, "info", "Job edited")
   store.update(() => undefined)
@@ -860,6 +1023,124 @@ app.post("/api/tasks/:taskID/cancel", (req, res) => {
   if (!found) fail("Job not found", 404)
   found.engine.cancelTask(req.params.taskID)
   res.json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/land", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const body = (req.body ?? {}) as { action?: unknown; removeWorktree?: unknown }
+  if (body.action === "approve") {
+    await found.engine.approveTask(req.params.taskID)
+  } else if (body.action === "reject") {
+    await found.engine.rejectTask(req.params.taskID, body.removeWorktree === true)
+  } else {
+    fail("Landing action must be approve or reject")
+  }
+  res.json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/revert", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  await found.engine.revertTask(req.params.taskID)
+  res.json(store.toPublic())
+})
+
+app.get("/api/github/status", async (_req, res) => {
+  res.json(await githubStatus(activeProjectPath()))
+})
+
+app.post("/api/tasks/:taskID/pr", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (["planning", "running", "reviewing"].includes(task.status)) {
+    fail("Wait for this job to finish before opening a pull request", 409)
+  }
+  const worktree = task.worktree
+  if (!worktree) fail("This job has no worktree branch", 409)
+  if (worktree.status === "merged" || worktree.status === "expired") {
+    fail("This job branch is no longer available", 409)
+  }
+  const draft = buildPullRequestDraft(task)
+  const pr = await openDraftPullRequest({
+    repoRoot: worktree.repoRoot,
+    branch: worktree.branch,
+    baseBranch: worktree.baseBranch,
+    title: draft.title,
+    body: draft.body,
+  })
+  const checks = await fetchPullRequestChecks(worktree.repoRoot, pr.number)
+  task.pullRequest = mergePullRequestState(task.pullRequest, { ...pr, checks })
+  addLog(task, "success", `Draft pull request #${pr.number} ready: ${pr.url}`)
+  store.update(() => undefined)
+  res.status(201).json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/pr/checks", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (!task.pullRequest || !task.worktree) fail("This job has no pull request yet", 409)
+  const checks = await fetchPullRequestChecks(task.worktree.repoRoot, task.pullRequest.number)
+  task.pullRequest = mergePullRequestState(task.pullRequest, {
+    number: task.pullRequest.number,
+    url: task.pullRequest.url,
+    state: task.pullRequest.state,
+    checks,
+  })
+  store.update(() => undefined)
+  res.json(store.toPublic())
+})
+
+app.post("/api/tasks/:taskID/pr/sync", async (req, res) => {
+  const found = engines.findTask(req.params.taskID)
+  if (!found) fail("Job not found", 404)
+  const { task } = found
+  if (!task.pullRequest || !task.worktree) fail("This job has no pull request yet", 409)
+  if (["planning", "running", "reviewing"].includes(task.status)) {
+    fail("Wait for this job to finish before syncing pull request feedback", 409)
+  }
+  const checks = await fetchPullRequestChecks(task.worktree.repoRoot, task.pullRequest.number)
+  const failed = failedChecks(checks)
+  const feedback = await fetchPullRequestFeedback(task.worktree.repoRoot, task.pullRequest.number)
+  const syncKey = `${feedback.key}:${failed.map((check) => `${check.name}:${check.state}`).join(",")}`
+  task.pullRequest = mergePullRequestState(task.pullRequest, {
+    number: task.pullRequest.number,
+    url: task.pullRequest.url,
+    state: task.pullRequest.state,
+    checks,
+  })
+  const newComments = feedback.items.length > 0 && feedback.key !== task.pullRequest.lastFeedbackKey
+  if (failed.length === 0 && !newComments) {
+    store.update(() => undefined)
+    res.json({
+      state: store.toPublic(),
+      sent: false,
+      message: "No new failing checks or review comments.",
+    })
+    return
+  }
+  if (task.pullRequest.lastFeedbackKey === syncKey) {
+    store.update(() => undefined)
+    res.json({
+      state: store.toPublic(),
+      sent: false,
+      message: "This pull request feedback was already sent to the job.",
+    })
+    return
+  }
+  const target = [...task.subtasks].reverse().find((subtask) => subtask.sessionID)
+  if (!target?.sessionID) fail("This job has no session to continue", 409)
+  const prompt = pullRequestFeedbackPrompt(
+    newComments ? feedback.items : [],
+    failed,
+  )
+  await found.engine.followUpTask(task.id, target.sessionID, prompt, {})
+  task.pullRequest.lastFeedbackKey = syncKey
+  addLog(task, "info", "Sent pull request checks and comments to the job session")
+  store.update(() => undefined)
+  res.status(202).json(store.toPublic())
 })
 
 app.get("/api/tasks/:taskID/transcript.txt", async (req, res) => {
@@ -1003,6 +1284,20 @@ app.post("/api/project/relay-instructions", async (_req, res) => {
 app.post("/api/project/rescan", async (_req, res) => {
   await engines.requireActive().rescanProject()
   res.status(202).json(store.toPublic())
+})
+
+app.get("/api/project/git-init", async (_req, res) => {
+  const target = activeProjectPath()
+  res.json(await previewRepoInit(target))
+})
+
+app.post("/api/project/git-init", async (_req, res) => {
+  const target = activeProjectPath()
+  if (isBusy()) fail("Wait for running jobs before initializing Git", 409)
+  const ensured = await ensureRepo(target)
+  await store.ensureProjectAt(target)
+  engines.active?.invalidateRepo()
+  res.json({ state: store.toPublic(), initialized: ensured.initialized })
 })
 
 app.post("/api/projects/reattach", async (req, res) => {
@@ -1149,10 +1444,20 @@ const clientDist = process.env.RELAY_CLIENT_DIR
   ? resolve(process.env.RELAY_CLIENT_DIR)
   : join(ROOT, "dist", "client")
 if (existsSync(clientDist)) {
-  app.use(express.static(clientDist))
+  const clientIndex = join(clientDist, "index.html")
+  app.use(express.static(clientDist, { index: false }))
   app.use((req, res, next) => {
     if (req.method !== "GET") return next()
-    res.sendFile(join(clientDist, "index.html"))
+    if (!existsSync(clientIndex)) return next()
+    try {
+      const html = injectClientToken(readFileSync(clientIndex, "utf8"), API_TOKEN)
+      res.setHeader("Set-Cookie", relayCookie(API_TOKEN))
+      res.setHeader("Content-Type", "text/html; charset=utf-8")
+      res.setHeader("Cache-Control", "no-store")
+      res.send(html)
+    } catch (error) {
+      next(error)
+    }
   })
 }
 

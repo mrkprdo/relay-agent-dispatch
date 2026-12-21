@@ -44,6 +44,7 @@ async function makeHarness(behavior: TitleBehavior) {
   const smallModel: ModelChoice = { providerID: "test-provider", id: "small-model" }
   store.update((state) => {
     state.settings.autoRun = false
+    state.settings.landingPolicy = 'auto'
     state.settings.subagentModel = smallModel
   })
 
