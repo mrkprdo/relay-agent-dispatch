@@ -1139,8 +1139,18 @@ test("new job form is xl wide with a prompt-first column and a three-up effort r
     "title and quick shot must share a compact row",
   )
   assert.ok(
-    top.some((body) => hasDecl(body, "align-items", "end")),
-    "the quick shot row must align with the title input",
+    top.some((body) => hasDecl(body, "align-items", "start")),
+    "the top row fields must align from the top so labels and controls line up",
+  )
+  const topLabels = ruleBodies([base], ".new-task-form__top .field__label")
+  assert.ok(
+    topLabels.some((body) => hasDecl(body, "align-items", "center")),
+    "the top row field labels must align center beside the mode help button",
+  )
+  const mode = ruleBodies([base], ".new-task-mode")
+  assert.ok(
+    mode.some((body) => hasDecl(body, "flex-direction", "column")),
+    "template and mode fields must stack as standard form fields",
   )
   const quickRow = ruleBodies([base], ".check-row--compact")
   assert.ok(

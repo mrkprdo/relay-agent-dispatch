@@ -77,6 +77,12 @@ test("mode row shows a help button and current-mode description", () => {
   assert.ok(row.includes("<DocsButton"), "the mode row must show a help button")
   assert.ok(row.includes("<select"), "the mode row must show a mode selector")
   assert.ok(!row.includes("<kbd"), "the mode row must not show shortcut keys")
+  assert.ok(row.includes('className="field"'), "the mode row must use standard field labels")
+  assert.ok(row.includes('className="field__label"'), "the mode label must match other fields")
+  assert.ok(row.includes('className="select"'), "the mode picker must match other dropdowns")
+  assert.ok(row.includes('className="field__hint"'), "the mode hint must match other field hints")
+  assert.ok(!row.includes("select--small"), "the mode picker must not use the compact select")
+  assert.ok(!row.includes("check-row--compact"), "the mode picker must not sit in a compact pill")
 })
 
 test("shows Ctrl Enter and Alt Enter hints in the footer", () => {

@@ -2724,8 +2724,25 @@ button.runner__now:hover {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(220px, 300px);
   gap: 14px;
-  align-items: end;
+  align-items: start;
   min-width: 0;
+}
+
+.new-task-form__top .field__label {
+  align-items: center;
+  min-height: 1.625rem;
+}
+
+.new-task-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.new-task-mode .mini-button {
+  width: 26px;
+  height: 26px;
 }
 
 .new-task-form .field {
@@ -7311,9 +7328,6 @@ html[data-theme="dark"] .terminal-panel {
 .button--small { height: 28px; padding: 0 10px; font-size: 0.75rem; }
 .icon-button { width: 40px; height: 40px; }
 .fab, .new-job-fab { padding: 0 16px; min-height: 44px; }
-.new-task-mode { flex-wrap: wrap; align-items: center; gap: 8px; justify-content: flex-end; }
-.new-task-mode__field { display: flex; align-items: center; gap: 8px; }
-.new-task-mode__hint { flex: 1 1 100%; margin-top: -2px; color: var(--md-sys-color-on-surface-variant); font-size: 0.6875rem; line-height: 1.1rem; text-align: left; }
 .pr-panel { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--md-sys-color-outline-variant); }
 .pr-panel__status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .pr-panel__checks { color: var(--md-sys-color-on-surface-variant); font-size: 0.75rem; }
