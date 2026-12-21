@@ -25,6 +25,7 @@ import { get } from "node:http"
 import { join } from "node:path"
 import { parseRememberedPort, selectServerPort } from "./server-port"
 import { restartDelayForAttempt } from "./restart-backoff"
+import { permissionGranted } from "./permissions"
 import { autoUpdater } from "electron-updater"
 import {
   WINDOW_CONTROL_CHANNELS,
@@ -282,8 +283,8 @@ function createWindow(url: string, lockDownCsp: boolean): BrowserWindow {
   win.webContents.on("will-navigate", (event, target) => {
     if (new URL(target).origin !== origin) event.preventDefault()
   })
-  win.webContents.session.setPermissionRequestHandler((_wc, _permission, callback) => {
-    callback(false)
+  win.webContents.session.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(permissionGranted(permission, details, origin))
   })
   if (lockDownCsp) {
     win.webContents.session.webRequest.onHeadersReceived((details, callback) => {

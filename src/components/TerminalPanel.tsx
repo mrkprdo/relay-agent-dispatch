@@ -9,6 +9,7 @@ import type {
   TerminalShellInfo,
 } from "../../shared/types"
 import { TERMINAL_ANSI_DARK, TERMINAL_ANSI_LIGHT } from "../lib/terminal-theme"
+import { terminalCopyAction } from "../lib/terminal-keys"
 import { api } from "../api"
 import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
@@ -197,25 +198,21 @@ export function TerminalPanel({
     })
 
     const copySelection = (): void => {
-      void navigator.clipboard.writeText(term.getSelection()).catch(() => undefined)
+      const selection = term.getSelection()
+      if (!selection) return
+      void navigator.clipboard.writeText(selection).catch(() => undefined)
     }
 
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown") return true
       const plainCtrl = event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey
       if (plainCtrl && (event.key === "j" || event.key === "`")) return false
-      if (plainCtrl && event.key.toLowerCase() === "c" && term.hasSelection()) {
+      const copy = terminalCopyAction(event, term.hasSelection())
+      if (copy) {
+        event.preventDefault()
+        event.stopPropagation()
         copySelection()
-        term.clearSelection()
-        return false
-      }
-      if (
-        event.ctrlKey &&
-        event.shiftKey &&
-        event.key.toLowerCase() === "c" &&
-        term.hasSelection()
-      ) {
-        copySelection()
+        if (copy === "copy") term.clearSelection()
         return false
       }
       return true

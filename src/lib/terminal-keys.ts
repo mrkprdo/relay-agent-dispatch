@@ -3,6 +3,27 @@ export interface TerminalShortcutHelpEntry {
   label: string
 }
 
+export interface TerminalCopyKeyEvent {
+  type: string
+  key: string
+  ctrlKey: boolean
+  altKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+}
+
+export type TerminalCopyAction = "copy" | "copy-keep-selection"
+
+export function terminalCopyAction(
+  event: TerminalCopyKeyEvent,
+  hasSelection: boolean,
+): TerminalCopyAction | null {
+  if (event.type !== "keydown" || !hasSelection) return null
+  if (!event.ctrlKey || event.altKey || event.metaKey) return null
+  if (event.key.toLowerCase() !== "c") return null
+  return event.shiftKey ? "copy-keep-selection" : "copy"
+}
+
 export const TERMINAL_SHORTCUT_HELP: TerminalShortcutHelpEntry[] = [
   {
     keys: "Ctrl+C",

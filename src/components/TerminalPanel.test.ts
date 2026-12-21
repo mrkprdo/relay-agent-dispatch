@@ -32,3 +32,14 @@ test("Terminal header stays compact", () => {
   const headBody = styles.slice(headStart, styles.indexOf("}", headStart))
   assert.ok(headBody.includes("height: 32px;"), "terminal head must be 32px tall")
 })
+
+test("terminal copy shortcuts cancel the browser's default copy", () => {
+  assert.ok(panel.includes("terminalCopyAction(event, term.hasSelection())"))
+  const copyBranch = panel.slice(
+    panel.indexOf("const copy = terminalCopyAction"),
+    panel.indexOf("if (copy === \"copy\")"),
+  )
+  assert.ok(copyBranch.includes("event.preventDefault()"), "copy handler must prevent default copy")
+  assert.ok(copyBranch.includes("event.stopPropagation()"), "copy handler must stop propagation")
+  assert.ok(copyBranch.includes("copySelection()"), "copy handler must write the selection")
+})
