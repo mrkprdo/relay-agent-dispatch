@@ -3905,7 +3905,8 @@ button.runner__now:hover {
 }
 
 .job-diff-hunk {
-  min-width: 680px;
+  width: max-content;
+  min-width: max(680px, 100%);
   border-bottom: 1px solid var(--md-sys-color-outline-variant);
 }
 
@@ -3922,7 +3923,7 @@ button.runner__now:hover {
 
 .job-diff-split .job-diff-row:not(.job-diff-row--header) {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(max-content, 1fr));
 }
 
 .job-diff-row--header {

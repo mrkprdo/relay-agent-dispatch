@@ -1040,6 +1040,20 @@ test("job diff popup lays out the file list beside a scrolling pane", () => {
     split.some((body) => hasDecl(body, "overflow-y", "auto")),
     "job diff split view must scroll vertically",
   )
+  const hunk = ruleBodies([base], ".job-diff-hunk")
+  assert.ok(
+    hunk.some((body) => hasDecl(body, "width", "max-content")),
+    "job diff hunks must grow to fit their longest line",
+  )
+  assert.ok(
+    hunk.some((body) => hasDecl(body, "min-width", "max(680px, 100%)")),
+    "job diff hunks must fill the viewport and keep the 680px minimum",
+  )
+  const splitRow = ruleBodies([base], ".job-diff-split .job-diff-row:not(.job-diff-row--header)")
+  assert.ok(
+    splitRow.some((body) => hasDecl(body, "grid-template-columns", "repeat(2, minmax(max-content, 1fr))")),
+    "split diff columns must be wide enough for their text so long lines do not overlap",
+  )
   const add = ruleBodies([base], ".job-diff-line-add")
   assert.ok(
     add.some((body) => body.includes("var(--md-sys-color-success-container)")),
