@@ -8,6 +8,7 @@ import type {
   TerminalShellId,
   TerminalShellInfo,
 } from "../../shared/types"
+import { TERMINAL_ANSI_DARK, TERMINAL_ANSI_LIGHT } from "../lib/terminal-theme"
 import { api } from "../api"
 import { DocsButton } from "./DocsButton"
 import { Icon } from "./Icon"
@@ -61,22 +62,30 @@ function terminalTheme(): ITheme {
   const read = (name: string, fallback: string): string =>
     styles.getPropertyValue(name).trim() || fallback
   const dark = document.documentElement.dataset.theme === "dark"
-  const foreground = read("--md-sys-color-on-surface", "#e6e6e6")
+  const foreground = read(
+    "--md-sys-color-on-surface",
+    dark ? "#d7e5e4" : "#111e1e",
+  )
   const background = read(
     dark
       ? "--md-sys-color-surface-container-lowest"
       : "--md-sys-color-surface-container-low",
-    dark ? "#0b0f14" : "#f4f2f9",
+    dark ? "#041010" : "#e8f7f6",
   )
   return {
     background,
     foreground,
-    cursor: read("--md-sys-color-primary", foreground),
+    cursor: read("--md-sys-color-primary", dark ? "#00dddd" : "#006a6a"),
     cursorAccent: background,
     selectionBackground: read(
       "--md-sys-color-primary-container",
-      "rgba(128, 128, 128, 0.4)",
+      dark ? "#004f4f" : "#00fbfc",
     ),
+    selectionForeground: read(
+      "--md-sys-color-on-primary-container",
+      dark ? "#00fbfc" : "#004f4f",
+    ),
+    ...(dark ? TERMINAL_ANSI_DARK : TERMINAL_ANSI_LIGHT),
   }
 }
 
@@ -161,6 +170,7 @@ export function TerminalPanel({
       fontFamily: monoFontFamily(),
       fontSize: 13,
       lineHeight: 1.2,
+      minimumContrastRatio: 4.5,
       scrollback: 5000,
       theme: terminalTheme(),
       windowsPty: navigator.userAgent.includes("Windows")
