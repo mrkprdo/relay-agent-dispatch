@@ -312,12 +312,12 @@ export function NewTaskSheet({
                   maxLength={120}
                 />
               </label>
-              <div className="check-row check-row--compact new-task-mode">
+              <div className="new-task-mode">
                 {!task && (settings?.jobTemplates?.length ?? 0) > 0 ? (
-                  <label className="new-task-mode__field">
-                    <span className="check-row__label">Template</span>
+                  <label className="field">
+                    <span className="field__label">Template</span>
                     <select
-                      className="select select--small"
+                      className="select"
                       aria-label="Job template"
                       value={templateID}
                       onChange={(event) => {
@@ -341,10 +341,13 @@ export function NewTaskSheet({
                     </select>
                   </label>
                 ) : null}
-                <label className="new-task-mode__field">
-                  <span className="check-row__label">Mode</span>
+                <label className="field">
+                  <span className="field__label">
+                    Mode
+                    <DocsButton docs="new-job" className="mini-button" />
+                  </span>
                   <select
-                    className="select select--small"
+                    className="select"
                     aria-label="Job mode"
                     aria-keyshortcuts="Control+Shift+N"
                     value={mode}
@@ -354,15 +357,14 @@ export function NewTaskSheet({
                     <option value="planned">Planned</option>
                     <option value="ask">Ask</option>
                   </select>
+                  <span className="field__hint">
+                    {mode === "auto"
+                      ? "One direct session, then verification and the landing policy."
+                      : mode === "ask"
+                        ? "Direct conversation; edits stay on the job branch and are not merged."
+                        : "Recon, planner, subagents, pre-verification, and verifier."}
+                  </span>
                 </label>
-                <DocsButton docs="new-job" className="mini-button" />
-                <span className="new-task-mode__hint">
-                  {mode === "auto"
-                    ? "One direct session, then verification and the landing policy."
-                    : mode === "ask"
-                      ? "Direct conversation; edits stay on the job branch and are not merged."
-                      : "Recon, planner, subagents, pre-verification, and verifier."}
-                </span>
               </div>
             </div>
             <label className="field">
