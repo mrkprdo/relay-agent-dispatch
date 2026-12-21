@@ -583,6 +583,87 @@ test("reports merge conflicts and aborts the base advance merge in the job workt
   }
 })
 
+test("resolves a base advance conflict through the resolver callback and merges", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-resolve-conflict-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_resolve_conflict")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      await writeFile(join(root, "a.txt"), "base branch\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "base change")
+
+      let seenFiles: string[] = []
+      const result = await mergeWorktree(worktree, "merge task", {
+        resolveBaseConflict: async (conflict) => {
+          seenFiles = conflict.conflictFiles
+          await writeFile(join(worktree.workspace, "a.txt"), "resolved\n", "utf8")
+          return true
+        },
+      })
+      assert.deepEqual(seenFiles, ["a.txt"])
+      assert.equal(result.merged, true)
+      assert.equal(result.baseAheadBy, 1)
+      assert.equal(result.resolutionError, null)
+      assert.equal(await isMerged(worktree), true)
+      assert.equal((await git(root, "show", "HEAD:a.txt")).trim(), "resolved")
+      assert.equal((await git(root, "status", "--porcelain")).trim(), "")
+      assert.equal((await git(worktree.workspace, "status", "--porcelain")).trim(), "")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test("aborts a base advance conflict when the resolver leaves markers", async () => {
+  const root = await mkdtemp(join(tmpdir(), "relay-git-resolve-markers-"))
+  try {
+    await git(root, "init", "-b", "main")
+    await git(root, "config", "user.email", "relay@example.test")
+    await git(root, "config", "user.name", "Relay Test")
+    await writeFile(join(root, "a.txt"), "base\n", "utf8")
+    await git(root, "add", "-A")
+    await git(root, "commit", "-m", "base")
+
+    const repo = await inspectRepo(root)
+    assert.ok(repo)
+    const worktree = await createWorktree(repo, "tsk_resolve_markers")
+    try {
+      await writeFile(join(worktree.workspace, "a.txt"), "task\n", "utf8")
+      assert.equal(await commitWorktree(worktree, "task work"), true)
+      await writeFile(join(root, "a.txt"), "base branch\n", "utf8")
+      await git(root, "add", "-A")
+      await git(root, "commit", "-m", "base change")
+
+      const result = await mergeWorktree(worktree, "merge task", {
+        resolveBaseConflict: async () => true,
+      })
+      assert.equal(result.merged, false)
+      assert.deepEqual(result.conflictFiles, ["a.txt"])
+      assert.match(result.resolutionError ?? "", /Conflicts remain in a\.txt/)
+      assert.equal(await isMerged(worktree), false)
+      assert.equal((await git(worktree.workspace, "show", "HEAD:a.txt")).trim(), "task")
+      assert.equal((await git(worktree.workspace, "status", "--porcelain")).trim(), "")
+    } finally {
+      await deleteWorktree(worktree)
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test("merges a clean base advance into the job branch before the final merge", async () => {
   const root = await mkdtemp(join(tmpdir(), "relay-git-ahead-clean-"))
   try {

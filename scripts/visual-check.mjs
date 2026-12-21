@@ -154,6 +154,7 @@ function runCaptures(captures) {
       ...process.env,
       VISUAL_CAPTURE_CONFIG: JSON.stringify({ captures }),
     }
+    delete env.ELECTRON_RUN_AS_NODE
     const child = spawn(electronExecutable(), [captureScript], {
       env,
       stdio: ["ignore", "pipe", "pipe"],

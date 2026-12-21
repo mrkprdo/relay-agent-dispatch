@@ -2,6 +2,7 @@ import test from "node:test"
 import assert from "node:assert/strict"
 import type { ProjectContext, Subtask, Task, TaskPlan } from "../shared/types"
 import {
+  conflictResolutionPrompt,
   fallbackPlan,
   followUpPrompt,
   ISSUE_MAX_CHARS,
@@ -390,6 +391,32 @@ test("speed rules: size-based split, targeted checks, verifier spot-checks preve
   assert.doesNotMatch(verifyText, /Inspect the working tree\. Run the relevant checks\./)
 })
 
+test("conflict resolution prompt lists the conflicts and keeps both sides", () => {
+  const { project, task, plan, subtask } = jobFixtures()
+  const prompt = conflictResolutionPrompt(task, plan, "dev", ["package.json", "src/a.ts"], 4)
+  assert.match(prompt, /JOB #31: Add the thing/)
+  assert.match(prompt, /integrating dev into this job branch/)
+  assert.match(prompt, /dev is 4 commit\(s\) ahead/)
+  assert.match(prompt, /conflicts in: package\.json, src\/a\.ts/)
+  assert.match(prompt, /Keep both the job changes and the incoming base branch changes/)
+  assert.match(prompt, /Do not stage or commit\. Relay stages and commits the merge after your checks\./)
+  assert.match(prompt, /Do not read image or binary files/)
+  assert.match(prompt, /Run the smallest relevant checks that prove the resolved files work/)
+  assert.match(prompt, /Plan verification focus: Run the suite\./)
+  assert.match(prompt, /SUMMARY: what you changed/)
+  assert.doesNotMatch(prompt, /<<<VERIFY_JSON>>>/)
+  const baseVerify = verifyPrompt(task, project, plan, [subtask], false, "C:/tmp/relay/tsk_31")
+  assert.match(baseVerify, /Do not read image or binary files/)
+  assert.match(baseVerify, /Do not repeat a check that already passed/)
+  const subPrompt = subtaskPrompt(task, project, plan, subtask, [], false, "C:/tmp/relay/tsk_31")
+  assert.match(subPrompt, /Do not read image or binary files/)
+  assert.match(subPrompt, /Do not repeat a check that already passed/)
+  assert.match(subPrompt, /Do not write temporary debug scripts or debug unrelated tooling/)
+  const planText = planPrompt(task, project, 3, "C:/tmp/relay/tsk_31")
+  assert.match(planText, /Keep plans small: use 1 subtask for a small change/)
+  assert.match(planText, /Do not request visual or e2e checks unless the brief changes UI layout or behavior/)
+})
+
 test("promoted follow-up prompt carries the quick-shot Q&A and prior follow-ups", () => {
   const prompt = promotedFollowUpPrompt(
     { seq: 5, title: "Explain the loop", brief: "Why does login bounce?" },
@@ -769,6 +796,10 @@ test("preverify prompt demands real checks, applicable tests, and a structured r
   assert.match(prompt, /Never weaken, skip, delete, or loosen an existing test/)
   assert.match(prompt, /<<<PREVERIFY_JSON>>>/)
   assert.match(prompt, /"tests":"tests added or updated/)
+  assert.match(prompt, /Do not read image or binary files/)
+  assert.match(prompt, /Do not repeat a check that already passed/)
+  assert.match(prompt, /Do not write temporary debug scripts or debug unrelated tooling/)
+  assert.match(prompt, /Do not extend unrelated harnesses/)
   assert.doesNotMatch(prompt, /<<<VERIFY_JSON>>>/)
 
   const retry = preverifyPrompt(

@@ -12,6 +12,10 @@ import type {
 import { normalizeAgentID } from "../shared/agents"
 import { formatBytes } from "./attachments"
 import { CHAT_ACTION_END, CHAT_ACTION_START } from "./telegram-format"
+import {
+  verificationScopeLines,
+  type VerificationScope,
+} from "./verification-scope"
 
 export type SubtaskAgentInfo = Pick<ResolvedAgentProfile, "id" | "label" | "role" | "readOnly">
 
@@ -29,6 +33,11 @@ export const RESULT_MAX_CHARS = 6000
 export const TASK_TITLE_MAX_CHARS = 120
 export const TITLE_PROMPT_BRIEF_MAX_CHARS = 4000
 const REPORT_MAX_CHARS = 500
+const CONTEXT_RULES = [
+  "Use the Read tool for targeted file reads. Do not read image or binary files.",
+  "Do not repeat a check that already passed.",
+  "Do not write temporary debug scripts or debug unrelated tooling.",
+]
 
 export function jobText(task: Pick<Task, "title" | "brief">): string {
   return task.brief.trim() ? task.brief : task.title
@@ -311,6 +320,8 @@ export function planPrompt(
     "",
     ...attachmentLines(task.attachments),
     `Return 1 to ${maxSubtasks} subtasks.`,
+    "Keep plans small: use 1 subtask for a small change, and set verify to the narrowest checks that prove it.",
+    "Do not request visual or e2e checks unless the brief changes UI layout or behavior.",
     ...(catalog ? availableSubagentsLines(catalog) : []),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
@@ -392,6 +403,7 @@ export function subtaskPrompt(
     "",
     "Operating rules:",
     questionRule(allowQuestions),
+    ...CONTEXT_RULES,
     "",
     ...reportLines(),
   ].join("\n")
@@ -425,6 +437,7 @@ export function retrySubtaskPrompt(
     `Acceptance: ${subtask.acceptance || "The subtask is complete and the repository is consistent."}`,
     "",
     questionRule(allowQuestions),
+    ...CONTEXT_RULES,
     "",
     ...reportLines(),
   ].join("\n")
@@ -513,6 +526,7 @@ export function followUpPrompt(
   allowQuestions = false,
   attachments?: TaskAttachment[],
 ): string {
+
   return [
     `This is a follow-up on JOB #${task.seq}: ${task.title}, subtask ${subtask.id} — ${subtask.title}.`,
     "The job is finished. The user checked the result.",
@@ -539,6 +553,33 @@ export function followUpPrompt(
           PREVERIFY_END,
         ]
       : ["", ...reportLines("When finished, reply with the same short report shape:")]),
+  ].join("\n")
+}
+
+export function conflictResolutionPrompt(
+  task: Pick<Task, "seq" | "title" | "brief">,
+  plan: TaskPlan | null,
+  baseBranch: string,
+  conflictFiles: string[],
+  baseAheadBy: number,
+  allowQuestions = false,
+): string {
+  return [
+    `JOB #${task.seq}: ${task.title}`,
+    `Relay is integrating ${baseBranch} into this job branch before merge. ${baseBranch} is ${baseAheadBy} commit(s) ahead.`,
+    `Git merge stopped with conflicts in: ${conflictFiles.join(", ")}.`,
+    "",
+    "Resolve all conflict markers in the working tree now.",
+    "Keep both the job changes and the incoming base branch changes. Do not discard either side.",
+    "Do not stage or commit. Relay stages and commits the merge after your checks.",
+    ...CONTEXT_RULES,
+    "Run the smallest relevant checks that prove the resolved files work.",
+    ...(plan?.verify
+      ? [`Plan verification focus: ${summarize(plan.verify, PLAN_VERIFY_MAX_CHARS)}`]
+      : []),
+    questionRule(allowQuestions),
+    "",
+    ...reportLines("When finished, reply with a short report in this shape:"),
   ].join("\n")
 }
 
@@ -593,14 +634,13 @@ export function preverifyPrompt(
   allowQuestions = false,
   workspacePath = project.path,
   previousError?: string,
+  scope?: VerificationScope,
 ): string {
   const results = formatReportsBlock(subtasks, true)
 
   return [
     `You are subagent ${PREVERIFY_SUBTASK_ID} for JOB #${task.seq}: ${task.title}.`,
-    "You are the pre-verification pass for Relay.",
-    "Implementation subtasks are finished. Prove the result works.",
-    "Close test gaps before the final verifier runs.",
+    "Pre-verification pass: prove the finished implementation works and close test gaps before the final verifier.",
     `Repository: ${workspacePath}`,
     "",
     ...(previousError
@@ -619,36 +659,18 @@ export function preverifyPrompt(
     ...sharedContextLines(project, plan),
     `Plan verification focus: ${summarize(plan.verify || "Check the job brief against the actual working tree.", PLAN_VERIFY_MAX_CHARS)}`,
     "",
+    ...verificationScopeLines(scope),
     "Implementation subagent reports:",
     results || "No implementation subtask reports.",
     "",
     "Do this work, in order:",
-    "1. Inspect the real changes in this worktree. Run git status. Run git diff.",
-    "Check each change against the brief. Check each change against each acceptance criterion.",
-    "Do not trust subagent reports alone.",
-    "2. Run the relevant existing checks yourself. Run unit tests for changed areas.",
-    "Run typecheck if the repository defines typecheck. Run lint if the repository defines lint.",
-    "Run build if the repository defines build. Run e2e or visual checks if the repository defines the checks.",
-    "A check counts only if you run the check.",
-    "3. If a test case applies, you must add or update colocated unit tests for new behavior.",
-    "Add tests for edge cases. Add tests for error cases. Add tests for old bugs.",
-    "Add e2e or visual coverage only where this repository already has such a harness.",
-    "Add coverage only for behavior that crosses a user boundary or an API boundary.",
-    "Use the test style of this repository. Use the test fixtures of this repository.",
-    "You must register new test files wherever this repository registers tests.",
-    "New tests must run in the test suite.",
-    "4. If no test case applies, you must state exactly why in the tests field.",
-    "Give a clear reason. Do not give a vague reason.",
-    "Examples: docs-only change, generated output, or coverage from a named existing test that you ran.",
-    "5. Fix only small in-scope gaps. Fix a bug in the changed code if a new test exposes the bug.",
-    "Do not undo complete work. Do not start unrelated refactors.",
-    "Never weaken, skip, delete, or loosen an existing test. Never loosen an existing assertion.",
-    "Never claim a check that you did not run. Never claim coverage that you did not run.",
-    "If a relevant check fails and the fix is in scope, fix the failure.",
-    "If the fix is not in scope, report pre-verification as failed.",
-    "Give the exact failing command and case in issues.",
-    "Take enough steps to be confident.",
-    "Return a structured pass only if the checks pass.",
+    "1. Inspect the real changes with git status and git diff. Check each change against the brief and acceptance criteria. Do not trust subagent reports alone.",
+    "2. Run the relevant existing checks yourself, following the verification scope when given: targeted tests for changed areas, plus typecheck, lint, or build when the repository defines them. A check counts only if you run it. Run a check once; do not repeat a passing check.",
+    "3. If a test case applies, you must add or update colocated unit tests for new behavior, edge cases, and error cases in the repository style. Add e2e or visual coverage only where this repository already has such a harness and the brief requires it. Do not extend unrelated harnesses. You must register new test files wherever this repository registers tests. New tests must run in the test suite.",
+    "4. If no test case applies, you must state exactly why in the tests field. Give a clear reason.",
+    "5. Fix only small in-scope gaps. Do not undo complete work or start unrelated refactors. If a check fails and the fix is in scope, fix the failure. Otherwise report pre-verification as failed with the exact failing command and case in issues.",
+    "Never weaken, skip, delete, or loosen an existing test or assertion. Never claim a check or coverage that you did not run.",
+    ...CONTEXT_RULES,
     questionRule(allowQuestions),
     "",
     "Return only this delimited JSON, with no prose outside the delimiters:",
@@ -690,6 +712,7 @@ export function verifyPrompt(
   subtasks: Subtask[],
   allowQuestions = false,
   workspacePath = project.path,
+  scope?: VerificationScope,
 ): string {
   const results = formatReportsBlock(subtasks)
 
@@ -705,10 +728,12 @@ export function verifyPrompt(
     ...sharedContextLines(project, plan),
     `Verification focus: ${summarize(plan.verify || "Check the job brief against the actual working tree.", PLAN_VERIFY_MAX_CHARS)}`,
     "",
+    ...verificationScopeLines(scope),
     "Subagent reports:",
     results,
     "",
-    "Inspect the working tree and compare the real diff against the brief, the plan, and each acceptance criterion. Do not trust subagent reports alone.",
+    "Inspect the working tree and compare the real diff against the brief, the plan, and each acceptance criterion. Do not trust subagent reports alone. Follow the verification scope below when given.",
+    ...CONTEXT_RULES,
     "The pre-verification report above (when attached) already ran the checks on this same working tree and passed. Do not re-run a passed check unless your diff inspection finds a gap those checks cannot catch, or you fix something yourself. Then run the check that proves your fix.",
     "Fix only small in-scope gaps that you find.",
     "Do not undo complete work. Do not start unrelated refactors.",

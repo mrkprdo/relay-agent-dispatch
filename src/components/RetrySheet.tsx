@@ -3,6 +3,14 @@ import type { Task, WorktreeMode } from "../../shared/types"
 import { Icon } from "./Icon"
 import { Sheet } from "./Sheet"
 
+export function retryContinueSessions(
+  mode: WorktreeMode,
+  continueSessions: boolean,
+  canResumeSessions: boolean,
+): boolean {
+  return mode === "continue" && continueSessions && canResumeSessions
+}
+
 interface RetrySheetProps {
   open: boolean
   task: Task | null
@@ -43,7 +51,7 @@ export function RetrySheet({
     setBusy(mode)
     setError(null)
     try {
-      await onSubmit(mode, continueSessions && canResumeSessions)
+      await onSubmit(mode, retryContinueSessions(mode, continueSessions, canResumeSessions))
       onClose()
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not retry the job")
@@ -95,7 +103,8 @@ export function RetrySheet({
             <span className="retry-option__title">Start a new worktree</span>
             <span className="retry-option__copy">
               Discard the old temporary worktree and branch, then start again from
-              the current HEAD. Locked files are left behind and Relay warns you.
+              scratch from the current HEAD. This resets the plan and sessions.
+              Locked files are left behind and Relay warns you.
             </span>
           </span>
         </button>
@@ -137,7 +146,7 @@ export function RetrySheet({
           <span className="check-row__label">Continue previous sessions</span>
           <span className="check-row__desc">
             {canResumeSessions
-              ? "Finished subtasks stay done; unfinished ones resume in their original sessions with their full history, then the job is re-verified and merged. Uncheck to start from scratch with a fresh plan and new sessions."
+              ? "Applies only when continuing from the same worktree. Finished subtasks stay done; unfinished ones resume in their original sessions with their full history, then the job is re-verified and merged. Starting a new worktree always resets the plan and sessions."
               : "This job has no previous plan or sessions to continue, so it starts from scratch either way."}
           </span>
         </span>

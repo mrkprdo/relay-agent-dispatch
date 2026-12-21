@@ -160,7 +160,7 @@ test("a successful verified job merges over a dirty checkout and keeps local wor
   }
 })
 
-test("a merge conflict fails the job instead of marking it done", async () => {
+test("a merge conflict keeps the job in review and a later approval resolves it automatically", async () => {
   const dataDir = await mkdtemp(join(tmpdir(), "relay-engine-merge-conflict-"))
   const repoDir = join(dataDir, "repo")
   process.env.RELAY_DATA_DIR = dataDir
@@ -199,6 +199,8 @@ test("a merge conflict fails the job instead of marking it done", async () => {
   })
 
   let session = 0
+  let resolveAttempts = 0
+  const conflictSessions: string[] = []
   const plan = {
     task: "Write the artifact",
     context: "",
@@ -224,17 +226,33 @@ test("a merge conflict fails the job instead of marking it done", async () => {
     }),
     interrupt: async () => undefined,
     createSession: async () => ({ id: `ses_engine_merge_conflict_${++session}` }),
-    runPrompt: async (options: { text: string }) => {
+    runPrompt: async (options: { text: string; sessionID?: string }) => {
       if (options.text.includes("<<<PLAN_JSON>>>")) {
         return result(
           `<<<PLAN_JSON>>>\n${JSON.stringify(plan)}\n<<<END_PLAN_JSON>>>`,
         )
       }
-      if (options.text.includes("This is a follow-up on JOB")) {
+      if (options.text.includes("Resolve all conflict markers")) {
+        conflictSessions.push(options.sessionID ?? "")
+        resolveAttempts += 1
+        if (resolveAttempts === 1) {
+          return {
+            outcome: "failed",
+            error: "could not resolve the conflict",
+            text: "",
+            lastText: "",
+            cost: 0,
+            tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+          } as unknown as RunResult
+        }
         const task = engine.tasks[0]
         assert.ok(task?.worktree)
-        await writeFile(join(task.worktree.workspace, "artifact.txt"), "follow-up\n", "utf8")
-        return result("SUMMARY: revised artifact.txt")
+        await writeFile(
+          join(task.worktree.workspace, "artifact.txt"),
+          "resolved job + main\n",
+          "utf8",
+        )
+        return result("SUMMARY: resolved artifact.txt")
       }
       if (options.text.includes("You are subagent s1")) {
         const task = engine.tasks[0]
@@ -270,36 +288,52 @@ test("a merge conflict fails the job instead of marking it done", async () => {
   try {
     const task = await engine.createTaskNow("Conflict job", "Write artifact.txt.")
     await waitFor(
-      () => ["done", "failed", "cancelled"].includes(task.status),
+      () => task.status === "review" || task.status === "failed",
       "Job did not finish",
     )
 
-    assert.equal(task.status, "failed")
+    assert.equal(task.status, "review")
+    assert.equal(task.reviewState, "pending")
+    assert.equal(task.error, null)
     assert.equal(task.verification.status, "passed")
-    assert.equal(task.worktree?.status, "failed")
+    assert.equal(task.worktree?.status, "ready")
     assert.equal(task.worktree?.error, "Merge conflicts in artifact.txt")
-    assert.match(task.error ?? "", /^Handoff failed: Merge conflicts in artifact\.txt/)
     assert.equal((await git(repoDir, "show", "HEAD:artifact.txt")).trim(), "main version")
     assert.equal(
       (await git(repoDir, "show", `relay/${task.id}:artifact.txt`)).trim(),
       "job version",
     )
     assert.equal(existsSync(task.worktree?.path ?? ""), true)
-    assert.equal(
-      (await git(repoDir, "rev-parse", "--verify", `relay/${task.id}`)).trim().length,
-      40,
+    assert.equal(conflictSessions.length, 1)
+    assert.equal(conflictSessions[0], task.subtasks.find((item) => item.id === "s1")?.sessionID)
+    assert.ok(
+      task.logs.some((entry) =>
+        entry.message.includes("left unmerged because Merge conflicts in artifact.txt"),
+      ),
+    )
+    assert.ok(
+      task.logs.some((entry) =>
+        entry.message.includes("Automatic conflict resolution did not finish"),
+      ),
     )
 
-    await engine.followUpTask(task.id, task.subtasks[0]!.sessionID!, "Revise the artifact.")
-    await waitFor(() => task.status === "failed", "Follow-up did not finish")
-
-    assert.equal(task.followUps[0]?.status, "done")
-    assert.equal(task.worktree?.status, "failed")
-    assert.match(task.error ?? "", /^Handoff failed: Merge conflicts in artifact\.txt/)
-    assert.equal((await git(repoDir, "show", "HEAD:artifact.txt")).trim(), "main version")
-    assert.equal(
-      (await git(repoDir, "show", `relay/${task.id}:artifact.txt`)).trim(),
-      "follow-up",
+    await engine.approveTask(task.id)
+    assert.equal(task.status, "done")
+    assert.equal(task.reviewState, "approved")
+    assert.equal(task.worktree?.status, "merged")
+    assert.equal(task.verification.status, "passed")
+    assert.equal((await git(repoDir, "show", "HEAD:artifact.txt")).trim(), "resolved job + main")
+    assert.equal(conflictSessions.length, 2)
+    assert.equal(conflictSessions[1], task.subtasks.find((item) => item.id === "s1")?.sessionID)
+    assert.ok(
+      task.logs.some((entry) =>
+        entry.message.includes("Resolved merge conflicts in artifact.txt"),
+      ),
+    )
+    assert.ok(
+      task.logs.some((entry) =>
+        entry.message.includes(`Integrated main into relay/${task.id}`),
+      ),
     )
   } finally {
     await engine.shutdown()

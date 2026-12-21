@@ -1,7 +1,7 @@
 import { createServer, type Server } from "node:http"
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
-import { Runtime } from "./opencode"
+import { countToolCallsSince, Runtime } from "./opencode"
 import { DEFAULT_SETTINGS } from "./store"
 
 let fake: Server
@@ -197,4 +197,75 @@ test("transcript tolerates malformed messages without content instead of crashin
   for (const message of transcript.messages) {
     assert.equal(typeof message.text, "string")
   }
+})
+
+test("countToolCallsSince counts tool parts in new assistant messages only", () => {
+  const messages = [
+    {
+      id: "old",
+      type: "assistant",
+      time: { created: 100 },
+      content: [{ type: "tool", id: "t0", name: "shell" }],
+    },
+    {
+      id: "new",
+      type: "assistant",
+      time: { created: 200 },
+      content: [
+        { type: "text", text: "hi" },
+        { type: "tool", id: "t1", name: "read" },
+        { type: "tool", id: "t2", name: "shell" },
+      ],
+    },
+    { id: "idle", type: "idle", time: { created: 300 } },
+  ]
+  assert.equal(countToolCallsSince(messages as never, 150), 2)
+  assert.equal(countToolCallsSince(messages as never, 50), 3)
+})
+
+test("runPrompt stops and interrupts a session that exceeds its tool-call limit", async () => {
+  const runtime = runtimeFor("http://127.0.0.1:1")
+  const interrupts: string[] = []
+  const now = Date.now()
+  const assistant = {
+    id: "msg_tools",
+    type: "assistant",
+    time: { created: now },
+    content: [
+      { type: "tool", id: "t1", name: "read", state: { status: "completed" } },
+      { type: "tool", id: "t2", name: "shell", state: { status: "completed" } },
+      { type: "tool", id: "t3", name: "shell", state: { status: "completed" } },
+    ],
+  }
+  const client = {
+    message: { list: async () => ({ data: [assistant] }) },
+    permission: { list: async () => [] },
+    session: {
+      get: async () => ({
+        id: "ses_limit",
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+      }),
+      prompt: async () => undefined,
+      interrupt: async () => {
+        interrupts.push("ses_limit")
+      },
+      form: { list: async () => [] },
+    },
+  }
+  ;(runtime as unknown as { clientCache: unknown }).clientCache = {
+    key: "http://127.0.0.1:1|",
+    client,
+    resolved: {
+      url: "http://127.0.0.1:1",
+      headers: {},
+      source: "manual",
+      version: null,
+    },
+  }
+  await assert.rejects(
+    runtime.runPrompt({ sessionID: "ses_limit", text: "hi", maxToolCalls: 2 }),
+    /Run stopped after 3 tool calls \(limit 2\)/,
+  )
+  assert.deepEqual(interrupts, ["ses_limit"])
 })

@@ -88,6 +88,52 @@ test("jobs and retries can start now or join the queue", async () => {
     assert.equal(queued.status, "queued")
     assert.equal(engine.activeCount, 0)
 
+    queued.plan = {
+      task: "Queued job",
+      context: "",
+      subtasks: [
+        {
+          id: "s1",
+          title: "Old work",
+          instructions: "Old work.",
+          acceptance: "Old work done.",
+          files: [],
+          dependsOn: [],
+        },
+      ],
+      verify: null,
+    }
+    queued.subtasks = [
+      {
+        id: "s1",
+        title: "Old work",
+        instructions: "Old work.",
+        acceptance: "Old work done.",
+        files: [],
+        dependsOn: [],
+        agentId: null,
+        status: "done",
+        sessionID: "ses_old_work",
+        result: "SUMMARY: old work",
+        error: null,
+        cost: 0,
+        tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+        startedAt: Date.now(),
+        finishedAt: Date.now(),
+      },
+    ]
+    await engine.retryTask(queued.id, false, "new", true)
+    assert.equal(queued.status, "queued")
+    assert.equal(queued.plan, null)
+    assert.equal(queued.subtasks.length, 0)
+    assert.equal(queued.continueSessions, false)
+    assert.equal(queued.worktreeMode, "new")
+    assert.ok(
+      queued.logs.some((entry) =>
+        entry.message.includes("fresh plan and new sessions"),
+      ),
+    )
+
     await engine.retryTask(queued.id, true)
     assert.equal(engine.activeCount, 1)
     await waitForWorktree(queued)

@@ -123,6 +123,10 @@ test("visual harness sweeps startup, breakpoint and maximized widths", () => {
   }
   assert.ok(harness.includes(".track-card"), "visual harness must measure the pipeline card")
   assert.ok(harness.includes("headerActionButtons"), "visual harness must measure every header action")
+  assert.ok(
+    harness.includes("delete env.ELECTRON_RUN_AS_NODE"),
+    "visual harness must launch the capture app outside Node mode",
+  )
 })
 
 test("narrow desktop breakpoint bounds the job title", () => {

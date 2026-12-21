@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { open, readdir, realpath, rm, stat } from "node:fs/promises"
+import { open, readdir, readFile, realpath, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 import type {
@@ -697,6 +697,18 @@ export async function commitInstructionFile(
   return true
 }
 
+export interface BaseMergeConflict {
+  worktree: TaskWorktree
+  baseBranch: string
+  baseAheadBy: number
+  baseCommit: string | null
+  conflictFiles: string[]
+}
+
+export interface MergeOptions {
+  resolveBaseConflict?: (conflict: BaseMergeConflict) => Promise<boolean>
+}
+
 export interface MergeResult {
   merged: boolean
   conflictFiles: string[]
@@ -705,6 +717,7 @@ export interface MergeResult {
   localChangeError: string | null
   baseAheadBy: number
   baseCommit: string | null
+  resolutionError: string | null
 }
 
 interface StashRestore {
@@ -766,6 +779,7 @@ export async function unmergedFiles(repoRoot: string): Promise<string[]> {
 export async function mergeWorktree(
   worktree: TaskWorktree,
   message: string,
+  options: MergeOptions = {},
 ): Promise<MergeResult> {
   return serializeMerge(worktree.repoRoot, async () => {
     const current = await tryGit(worktree.repoRoot, [
@@ -809,22 +823,92 @@ export async function mergeWorktree(
           "--verify",
           "MERGE_HEAD",
         ])
-        await tryGit(worktree.path, ["merge", "--abort"])
-        if (conflictFiles.length === 0 && !mergeHead?.stdout.trim()) {
-          const detail = (error as GitFailure).stderr?.trim()
-          throw new Error(
-            detail ||
-              `Git merge of ${worktree.baseBranch} into ${worktree.branch} failed without leaving conflicts`,
-          )
-        }
-        return {
-          merged: false,
-          conflictFiles,
-          stashedLocalChanges: false,
-          localChangeConflicts: [],
-          localChangeError: null,
-          baseAheadBy,
-          baseCommit,
+        if (
+          conflictFiles.length > 0 &&
+          mergeHead?.stdout.trim() &&
+          options.resolveBaseConflict
+        ) {
+          let resolutionError: string | null = null
+          let resolved = false
+          try {
+            resolved = await options.resolveBaseConflict({
+              worktree,
+              baseBranch: worktree.baseBranch,
+              baseAheadBy,
+              baseCommit,
+              conflictFiles,
+            })
+          } catch (failure) {
+            resolutionError =
+              failure instanceof Error && failure.message
+                ? failure.message
+                : "Conflict resolution failed"
+          }
+          if (resolved && !resolutionError) {
+            const unresolved: string[] = []
+            for (const file of conflictFiles) {
+              try {
+                const content = await readFile(join(worktree.path, file), "utf8")
+                if (/^(?:<{7}|={7}|>{7})(?:\s|$)/m.test(content)) unresolved.push(file)
+              } catch {
+                unresolved.push(file)
+              }
+            }
+            if (unresolved.length > 0) {
+              resolutionError = `Conflicts remain in ${unresolved.join(", ")}`
+              resolved = false
+            }
+          }
+          if (resolved && !resolutionError) {
+            try {
+              await git(worktree.path, ["add", "-A"])
+              const pendingMerge = await tryGit(worktree.path, [
+                "rev-parse",
+                "-q",
+                "--verify",
+                "MERGE_HEAD",
+              ])
+              if (pendingMerge?.stdout.trim()) {
+                await git(worktree.path, ["commit", "--no-edit"])
+              }
+            } catch (commitError) {
+              resolutionError =
+                failureDetail(commitError) || "Could not commit the resolved merge"
+              resolved = false
+            }
+          }
+          if (!resolved || resolutionError) {
+            await tryGit(worktree.path, ["merge", "--abort"])
+            return {
+              merged: false,
+              conflictFiles,
+              stashedLocalChanges: false,
+              localChangeConflicts: [],
+              localChangeError: null,
+              baseAheadBy,
+              baseCommit,
+              resolutionError: resolutionError ?? "Conflict resolution did not finish",
+            }
+          }
+        } else {
+          await tryGit(worktree.path, ["merge", "--abort"])
+          if (conflictFiles.length === 0 && !mergeHead?.stdout.trim()) {
+            const detail = (error as GitFailure).stderr?.trim()
+            throw new Error(
+              detail ||
+                `Git merge of ${worktree.baseBranch} into ${worktree.branch} failed without leaving conflicts`,
+            )
+          }
+          return {
+            merged: false,
+            conflictFiles,
+            stashedLocalChanges: false,
+            localChangeConflicts: [],
+            localChangeError: null,
+            baseAheadBy,
+            baseCommit,
+            resolutionError: null,
+          }
         }
       }
     }
@@ -870,6 +954,7 @@ export async function mergeWorktree(
         localChangeError: restored.error,
         baseAheadBy,
         baseCommit,
+        resolutionError: null,
       }
     }
     if (stashedLocalChanges) restored = await restoreLocalChanges(worktree.repoRoot)
@@ -881,6 +966,7 @@ export async function mergeWorktree(
       localChangeError: restored.error,
       baseAheadBy,
       baseCommit,
+      resolutionError: null,
     }
   })
 }

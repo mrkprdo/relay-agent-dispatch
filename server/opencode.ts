@@ -37,6 +37,13 @@ export class CancelledError extends Error {
   }
 }
 
+class ToolCallLimitError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = "ToolCallLimitError"
+  }
+}
+
 export function formatError(error: unknown): string {
   if (error instanceof Error) return error.message
   if (typeof error === "string") return error
@@ -121,9 +128,25 @@ export interface RunPromptOptions {
   text: string
   files?: Array<{ uri: string; name?: string }>
   signal?: AbortSignal
+  maxToolCalls?: number
   onPermissions?: (requests: PermissionRequest[]) => void
   onInquiries?: (forms: FormInfo[]) => void
   onUsage?: (usage: SessionUsage) => void
+}
+
+export function countToolCallsSince(
+  messages: readonly SessionMessageInfo[],
+  since: number,
+): number {
+  let count = 0
+  for (const message of messages) {
+    if (message.type !== "assistant") continue
+    if ((message.time?.created ?? 0) < since) continue
+    for (const part of message.content ?? []) {
+      if (part?.type === "tool") count += 1
+    }
+  }
+  return count
 }
 
 export interface RunResult {
@@ -662,6 +685,15 @@ export class Runtime {
           )
         }
         consecutiveErrors = 0
+        if (options.maxToolCalls && options.maxToolCalls > 0) {
+          const toolCalls = countToolCallsSince(messages.data, issuedAt - 1500)
+          if (toolCalls > options.maxToolCalls) {
+            await this.interrupt(options.sessionID)
+            throw new ToolCallLimitError(
+              `Run stopped after ${toolCalls} tool calls (limit ${options.maxToolCalls}) to avoid runaway work. Return a short report or make a smaller change.`,
+            )
+          }
+        }
         const idle = messages.data.find(
           (message) => message.type === "idle" && message.id !== beforeIdle,
         )
@@ -689,8 +721,8 @@ export class Runtime {
         }
       } catch (error) {
         if (
-          error instanceof Error &&
-          error.message.startsWith("The server at ")
+          error instanceof ToolCallLimitError ||
+          (error instanceof Error && error.message.startsWith("The server at "))
         ) {
           throw error
         }

@@ -1,5 +1,5 @@
 ﻿import { existsSync, realpathSync } from "node:fs"
-import { stat } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import type {
   FormInfo,
@@ -79,9 +79,16 @@ import {
   revertMergeCommit,
   taskDiffSummary,
   worktreeHeadCommit,
+  type BaseMergeConflict,
   type RepoInfo,
 } from "./git"
 import { WORKTREE_EXPIRY_MS, selectExpiredWorktrees } from "./worktree-expiry"
+import {
+  buildVerificationScope,
+  colocatedTestCandidates,
+  parseTestScriptFiles,
+  type VerificationScope,
+} from "./verification-scope"
 import {
   addLog,
   createTask,
@@ -92,6 +99,7 @@ import {
 } from "./store"
 import {
   autoPlan,
+  conflictResolutionPrompt,
   fallbackPlan,
   followUpPrompt,
   jobText,
@@ -121,6 +129,16 @@ import {
   type PreverifyResult,
   type VerificationResult,
 } from "./prompts"
+
+const TOOL_CALL_LIMITS = {
+  planner: 30,
+  subtask: 40,
+  preverify: 28,
+  verifier: 20,
+  conflict: 16,
+  followUp: 25,
+  quickShot: 30,
+} as const
 
 function sleep(ms: number): Promise<void> {
   return new Promise((done) => setTimeout(done, ms))
@@ -535,6 +553,7 @@ export class Engine {
         sessionID: session.id,
         text: titlePrompt(brief),
         signal: controller.signal,
+        maxToolCalls: 1,
       })
       if (run.outcome !== "succeeded") return fallback()
       return parseGeneratedTitle(run.lastText || run.text, brief)
@@ -844,6 +863,7 @@ export class Engine {
         text: quickFollowUpPrompt(followUp.text, followUp.attachments),
         files: files.length > 0 ? files : undefined,
         signal,
+        maxToolCalls: TOOL_CALL_LIMITS.followUp,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onInquiries: (forms) =>
           this.handleInquiries(task, followUp.sessionID, forms),
@@ -992,6 +1012,7 @@ export class Engine {
             ),
         files: files.length > 0 ? files : undefined,
         signal,
+        maxToolCalls: TOOL_CALL_LIMITS.followUp,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onInquiries: (forms) =>
           this.handleInquiries(task, followUp.sessionID, forms),
@@ -1171,9 +1192,42 @@ export class Engine {
                 `Ready for review after follow-up: ${task.worktree.branch} is committed and left unmerged until approved`,
               )
             } else {
-              await this.mergeTaskWorktree(task)
-              task.status = "done"
-              task.error = null
+              const mergeProject: ProjectContext = project ?? {
+                path: task.worktree.repoRoot,
+                brief: "",
+                scannedAt: Date.now(),
+                reconSessionID: null,
+                scanning: false,
+                error: null,
+              }
+              await this.mergeTaskWorktree(task, {
+                project: mergeProject,
+                signal,
+                files,
+              })
+              if (
+                task.verification.status !== "failed" &&
+                task.worktree.status === "failed"
+              ) {
+                task.status = "failed"
+                task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
+                addLog(task, "error", task.error)
+              } else if (
+                task.verification.status !== "failed" &&
+                task.worktree.status !== "merged"
+              ) {
+                task.status = "review"
+                task.reviewState = "pending"
+                task.error = null
+                addLog(
+                  task,
+                  "warn",
+                  `Ready for review after follow-up: ${task.worktree.branch} is committed and left unmerged because ${task.worktree.error ?? "the merge did not finish"}`,
+                )
+              } else {
+                task.status = "done"
+                task.error = null
+              }
             }
           } catch (error) {
             if (error instanceof CancelledError || this.cancelled.has(task.id)) {
@@ -1203,9 +1257,14 @@ export class Engine {
         task.worktree &&
         task.worktree.status !== "merged"
       ) {
-        task.status = "failed"
-        task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
-        addLog(task, "error", task.error)
+        task.status = "review"
+        task.reviewState = "pending"
+        task.error = null
+        addLog(
+          task,
+          "warn",
+          `Ready for review after follow-up: ${task.worktree.branch} is committed and left unmerged because ${task.worktree.error ?? "the merge did not finish"}`,
+        )
       }
       if (task.status === "done" && task.mergedAt == null) {
         task.mergedAt = Date.now()
@@ -1267,7 +1326,15 @@ export class Engine {
     const activeRun = this.runs.get(task.id)
     if (activeRun) activeRun.stopReason = null
     const resume =
-      continueSessions && Boolean(task.plan) && task.subtasks.length > 0
+      continueSessions &&
+      worktreeMode === "continue" &&
+      Boolean(task.plan) &&
+      task.subtasks.length > 0
+    const droppedResume =
+      continueSessions &&
+      worktreeMode === "new" &&
+      Boolean(task.plan) &&
+      task.subtasks.length > 0
     task.status = "queued"
     task.startedAt = null
     task.finishedAt = null
@@ -1300,6 +1367,13 @@ export class Engine {
     task.revertedAt = null
     task.revertedCommit = null
     task.landingPolicy = undefined
+    if (droppedResume) {
+      addLog(
+        task,
+        "info",
+        "A new worktree starts with a fresh plan and new sessions; previous subtasks do not carry over",
+      )
+    }
     addLog(
       task,
       "info",
@@ -1458,6 +1532,7 @@ export class Engine {
         text: quickShotPrompt(task, workspacePath),
         files: files.length > 0 ? files : undefined,
         signal,
+        maxToolCalls: TOOL_CALL_LIMITS.quickShot,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
         onUsage: usage.onUsage,
@@ -1543,6 +1618,7 @@ export class Engine {
       const run = await this.runtime.runPrompt({
         sessionID,
         text: prompt,
+        maxToolCalls: 15,
         onPermissions: (requests) => this.handlePermissions(null, requests),
       })
       if (run.outcome !== "succeeded") throw new Error(run.error ?? run.outcome)
@@ -1773,6 +1849,7 @@ export class Engine {
         text: planPrompt(task, project, settings.maxSubtasks, workspacePath, catalog),
         files: files.length > 0 ? files : undefined,
         signal,
+        maxToolCalls: TOOL_CALL_LIMITS.planner,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onUsage: usage.onUsage,
       })
@@ -1877,16 +1954,25 @@ export class Engine {
           `Ready for review: ${task.worktree.branch} is committed and left unmerged until approved`,
         )
       } else {
-        await this.mergeTaskWorktree(task)
+        await this.mergeTaskWorktree(task, { project, signal, files })
         if (task.verification.status === "failed") {
           task.status = "failed"
           task.reviewState = null
           task.error = "Verification failed; the branch is left unmerged for review."
-        } else if (task.worktree.status !== "merged") {
+        } else if (task.worktree.status === "failed") {
           task.status = "failed"
           task.reviewState = null
           task.error = `Handoff failed: ${task.worktree.error ?? `branch was not merged into ${task.worktree.baseBranch}`}; the branch is left unmerged for review.`
           addLog(task, "error", task.error)
+        } else if (task.worktree.status !== "merged") {
+          task.status = "review"
+          task.reviewState = "pending"
+          task.error = null
+          addLog(
+            task,
+            "warn",
+            `Ready for review: ${task.worktree.branch} is committed and left unmerged because ${task.worktree.error ?? "the merge did not finish"}`,
+          )
         } else {
           task.status = "done"
           task.reviewState = "approved"
@@ -2030,6 +2116,7 @@ export class Engine {
         sessionID: session.id,
         text: reconPrompt(projectPath),
         signal,
+        maxToolCalls: 35,
         onPermissions: (requests) => this.handlePermissions(task ?? null, requests),
         ...(usage ? { onUsage: usage.onUsage } : {}),
       })
@@ -2101,6 +2188,7 @@ export class Engine {
         sessionID,
         text: preverifyCorrectivePrompt(),
         signal,
+        maxToolCalls: 2,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onInquiries: (forms) => this.handleInquiries(task, sessionID, forms),
         onUsage: usage.onUsage,
@@ -2247,6 +2335,7 @@ export class Engine {
         addTokenUsage(task.tokens, tokens)
       }
       const usage = this.liveUsage(applyUsage)
+      const scope = await this.verificationScopeFor(task, workspacePath)
       const run = await this.runtime.runPrompt({
         sessionID: activeSessionID,
         text: preverifyPrompt(
@@ -2257,9 +2346,11 @@ export class Engine {
           settings.allowQuestions,
           workspacePath,
           previousError,
+          scope,
         ),
         files: files.length > 0 ? files : undefined,
         signal,
+        maxToolCalls: TOOL_CALL_LIMITS.preverify,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onInquiries: (forms) => this.handleInquiries(task, activeSessionID, forms),
         onUsage: usage.onUsage,
@@ -2326,6 +2417,49 @@ export class Engine {
     }
   }
 
+  private async verificationScopeFor(
+    task: Task,
+    workspacePath: string,
+  ): Promise<VerificationScope | undefined> {
+    try {
+      const worktree = task.worktree
+      if (!worktree) return undefined
+      const diff = await taskDiffSummary(worktree, task.id)
+      const changedFiles = diff.files.map((file) => file.path)
+      if (changedFiles.length === 0) return undefined
+      let scripts: Record<string, string> = {}
+      try {
+        const raw = JSON.parse(
+          await readFile(join(workspacePath, "package.json"), "utf8"),
+        ) as { scripts?: unknown }
+        if (raw.scripts && typeof raw.scripts === "object" && !Array.isArray(raw.scripts)) {
+          scripts = Object.fromEntries(
+            Object.entries(raw.scripts as Record<string, unknown>).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          )
+        }
+      } catch {}
+      const existing = new Set<string>()
+      for (const testFile of parseTestScriptFiles(scripts.test ?? "")) {
+        if (existsSync(join(workspacePath, testFile))) existing.add(testFile)
+      }
+      for (const file of changedFiles) {
+        for (const candidate of colocatedTestCandidates(file)) {
+          if (existsSync(join(workspacePath, candidate))) existing.add(candidate)
+        }
+      }
+      return buildVerificationScope({
+        changedFiles,
+        scripts,
+        existingTests: [...existing],
+        brief: jobText(task),
+      })
+    } catch {
+      return undefined
+    }
+  }
+
   private async runVerification(
     task: Task,
     project: ProjectContext,
@@ -2361,6 +2495,7 @@ export class Engine {
       task.cost += cost
       addTokenUsage(task.tokens, tokens)
     })
+    const scope = await this.verificationScopeFor(task, workspacePath)
     const run = await this.runtime.runPrompt({
       sessionID: session.id,
       text: verifyPrompt(
@@ -2370,9 +2505,11 @@ export class Engine {
         task.subtasks,
         settings.allowQuestions,
         workspacePath,
+        scope,
       ),
       files: files.length > 0 ? files : undefined,
       signal,
+      maxToolCalls: TOOL_CALL_LIMITS.verifier,
       onPermissions: (requests) => this.handlePermissions(task, requests),
       onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
       onUsage: usage.onUsage,
@@ -2544,6 +2681,9 @@ export class Engine {
         .filter((item): item is Subtask => Boolean(item))
       const isPreverify = subtask.id === PREVERIFY_SUBTASK_ID
       const implementationSubtasks = task.subtasks.filter((item) => item.id !== subtask.id)
+      const scope = isPreverify
+        ? await this.verificationScopeFor(task, workspacePath)
+        : undefined
       const text = isPreverify
         ? preverifyPrompt(
             task,
@@ -2553,6 +2693,7 @@ export class Engine {
             settings.allowQuestions,
             workspacePath,
             resumedSessionID ? subtask.error ?? undefined : undefined,
+            scope,
           )
         : resumedSessionID
           ? retrySubtaskPrompt(task, subtask, settings.allowQuestions, profile)
@@ -2579,6 +2720,9 @@ export class Engine {
         text,
         files: !resumedSessionID && files.length > 0 ? files : undefined,
         signal,
+        maxToolCalls: isPreverify
+          ? TOOL_CALL_LIMITS.preverify
+          : TOOL_CALL_LIMITS.subtask,
         onPermissions: (requests) => this.handlePermissions(task, requests),
         onInquiries: (forms) => this.handleInquiries(task, session.id, forms),
         onUsage: usage.onUsage,
@@ -2745,7 +2889,160 @@ export class Engine {
     }
   }
 
-  private async mergeTaskWorktree(task: Task): Promise<void> {
+  private async resolveBaseConflict(
+    task: Task,
+    conflict: BaseMergeConflict,
+    verifyContext?: {
+      project: ProjectContext
+      signal: AbortSignal
+      files: PromptFileArg[]
+    },
+  ): Promise<boolean> {
+    const settings = this.store.settings
+    const worktree = conflict.worktree
+    const workspacePath = worktree.workspace
+    const source =
+      [...task.subtasks]
+        .reverse()
+        .find((subtask) => subtask.id !== PREVERIFY_SUBTASK_ID && subtask.sessionID) ??
+      [...task.subtasks].reverse().find((subtask) => subtask.sessionID)
+    let sessionID = source?.sessionID ?? null
+    if (!sessionID) {
+      const profile = resolveSubagentAgent(settings, null, task.effort)
+      const session = await this.runtime.createSession({
+        title: `Conflicts · #${task.seq} ${task.title}`.slice(0, 120),
+        directory: workspacePath,
+        model: withEffort(profile.model, profile.effort),
+        agent: profile.agent,
+        autoApprove: settings.autoApprove,
+        allowQuestions: settings.allowQuestions,
+        readOnly: false,
+      })
+      sessionID = session.id
+      addLog(task, "info", "Conflict resolution session opened", session.id)
+    } else {
+      addLog(
+        task,
+        "info",
+        `Resuming a session to resolve merge conflicts in ${conflict.conflictFiles.join(", ")}`,
+        sessionID,
+      )
+    }
+    addLog(
+      task,
+      "warn",
+      `Merge conflicts in ${conflict.conflictFiles.join(", ")}; asking the agent to resolve them`,
+      sessionID,
+    )
+    this.touch()
+    const usage = this.liveUsage((cost, tokens) => {
+      task.cost += cost
+      addTokenUsage(task.tokens, tokens)
+    })
+    try {
+      const run = await this.runtime.runPrompt({
+        sessionID,
+        text: conflictResolutionPrompt(
+          task,
+          task.plan ?? null,
+          conflict.baseBranch,
+          conflict.conflictFiles,
+          conflict.baseAheadBy,
+          settings.allowQuestions,
+        ),
+        signal: verifyContext?.signal,
+        maxToolCalls: TOOL_CALL_LIMITS.conflict,
+        onPermissions: (requests) => this.handlePermissions(task, requests),
+        onInquiries: (forms) => this.handleInquiries(task, sessionID!, forms),
+        onUsage: usage.onUsage,
+      })
+      usage.finish(run)
+      if (run.outcome !== "succeeded") {
+        addLog(
+          task,
+          "error",
+          `Conflict resolution failed: ${run.error ?? `Session outcome: ${run.outcome}`}`,
+          sessionID,
+        )
+        return false
+      }
+      const unresolved: string[] = []
+      for (const file of conflict.conflictFiles) {
+        try {
+          const content = await readFile(join(workspacePath, file), "utf8")
+          if (/^(?:<{7}|={7}|>{7})(?:\s|$)/m.test(content)) unresolved.push(file)
+        } catch {
+          unresolved.push(file)
+        }
+      }
+      if (unresolved.length > 0) {
+        addLog(
+          task,
+          "error",
+          `Conflict resolution left unresolved markers in: ${unresolved.join(", ")}`,
+          sessionID,
+        )
+        return false
+      }
+      if (settings.verify && task.plan) {
+        const project: ProjectContext = verifyContext?.project ??
+          this.record.project ?? {
+            path: worktree.repoRoot,
+            brief: "",
+            scannedAt: Date.now(),
+            reconSessionID: null,
+            scanning: false,
+            error: null,
+          }
+        task.verification.status = "running"
+        task.verification.startedAt = Date.now()
+        task.verification.finishedAt = null
+        this.touch()
+        const verification = await this.runVerification(
+          task,
+          project,
+          verifyContext?.signal ?? new AbortController().signal,
+          workspacePath,
+          verifyContext?.files ?? [],
+        )
+        task.verification.status = verification.passed ? "passed" : "failed"
+        task.verification.summary = verification.summary
+        task.verification.error = verification.issues.length
+          ? verification.issues.join("\n")
+          : null
+        task.verification.finishedAt = Date.now()
+        addLog(
+          task,
+          verification.passed ? "success" : "error",
+          verification.passed
+            ? "Verification passed after merge conflict resolution"
+            : `Verification found ${verification.issues.length} issue(s) after merge conflict resolution`,
+        )
+        this.touch()
+        if (!verification.passed) return false
+      }
+      addLog(
+        task,
+        "success",
+        `Resolved merge conflicts in ${conflict.conflictFiles.join(", ")}`,
+        sessionID,
+      )
+      return true
+    } catch (error) {
+      if (error instanceof CancelledError || this.cancelled.has(task.id)) throw error
+      addLog(task, "error", `Conflict resolution failed: ${formatError(error)}`, sessionID)
+      return false
+    }
+  }
+
+  private async mergeTaskWorktree(
+    task: Task,
+    verifyContext?: {
+      project: ProjectContext
+      signal: AbortSignal
+      files: PromptFileArg[]
+    },
+  ): Promise<void> {
     const worktree = task.worktree
     if (!worktree) return
     this.throwIfCancelled(task)
@@ -2765,15 +3062,19 @@ export class Engine {
       const result = await mergeWorktree(
         worktree,
         `Merge Relay #${task.seq}: ${task.title}`.slice(0, 120),
+        {
+          resolveBaseConflict: (conflict) =>
+            this.resolveBaseConflict(task, conflict, verifyContext),
+        },
       )
       if (!result.merged) {
         const files = result.conflictFiles.join(", ") || "unknown files"
-        worktree.status = "failed"
+        worktree.status = "ready"
         worktree.error = `Merge conflicts in ${files}`
         addLog(
           task,
           "warn",
-          `Could not merge ${worktree.branch} into ${worktree.baseBranch}: conflicts in ${files}.${result.baseAheadBy > 0 ? ` ${worktree.baseBranch} was ${result.baseAheadBy} commit(s) ahead of ${worktree.branch}.` : ""} The branch is left for review.`,
+          `Could not merge ${worktree.branch} into ${worktree.baseBranch}: conflicts in ${files}.${result.baseAheadBy > 0 ? ` ${worktree.baseBranch} was ${result.baseAheadBy} commit(s) ahead of ${worktree.branch}.` : ""} The branch is left for review.${result.resolutionError ? ` Automatic conflict resolution did not finish: ${result.resolutionError}` : ""}`,
         )
         if (result.localChangeError) {
           addLog(
@@ -2892,7 +3193,19 @@ export class Engine {
     }
     const worktree = task.worktree
     await ensureWorktree(worktree)
-    await this.mergeTaskWorktree(task)
+    const project: ProjectContext = this.record.project ?? {
+      path: worktree.repoRoot,
+      brief: "",
+      scannedAt: Date.now(),
+      reconSessionID: null,
+      scanning: false,
+      error: null,
+    }
+    await this.mergeTaskWorktree(task, {
+      project,
+      signal: new AbortController().signal,
+      files: [],
+    })
     if (task.worktree?.status === "merged") {
       task.status = "done"
       task.reviewState = "approved"
@@ -2904,11 +3217,28 @@ export class Engine {
       return
     }
     const reason = task.worktree?.error ?? "Merge did not finish"
-    task.status = "failed"
-    task.reviewState = null
-    task.error = `Merge failed: ${reason}; the branch is left unmerged for review.`
-    task.finishedAt = Date.now()
-    addLog(task, "error", task.error)
+    if ((task.verification.status as string) === "failed") {
+      task.status = "failed"
+      task.reviewState = null
+      task.error = `Verification failed; the branch is left unmerged for review.`
+      task.finishedAt = Date.now()
+      addLog(task, "error", task.error)
+      this.touch()
+      throw new Error(reason)
+    }
+    if (task.worktree?.status === "failed") {
+      task.status = "failed"
+      task.reviewState = null
+      task.error = `Handoff failed: ${reason}; the branch is left unmerged for review.`
+      task.finishedAt = Date.now()
+      addLog(task, "error", task.error)
+      this.touch()
+      throw new Error(reason)
+    }
+    task.status = "review"
+    task.reviewState = "pending"
+    task.error = null
+    addLog(task, "warn", `Merge did not finish: ${reason}; the job stays in review for another attempt.`)
     this.touch()
     throw new Error(reason)
   }
