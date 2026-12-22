@@ -358,11 +358,11 @@ export function NewTaskSheet({
                     <option value="ask">Ask</option>
                   </select>
                   <span className="field__hint">
-                    {mode === "auto"
-                      ? "One direct session, then verification and the landing policy."
-                      : mode === "ask"
-                        ? "Direct conversation; edits stay on the job branch and are not merged."
-                        : "Recon, planner, subagents, pre-verification, and verifier."}
+                    {mode === "ask"
+                      ? "Direct conversation; edits stay on the job branch and are not merged."
+                      : mode === "planned"
+                        ? "Recon, planner, subagents, pre-verification, and verifier."
+                        : null}
                   </span>
                 </label>
               </div>

@@ -83,6 +83,9 @@ test("mode row shows a help button and current-mode description", () => {
   assert.ok(row.includes('className="field__hint"'), "the mode hint must match other field hints")
   assert.ok(!row.includes("select--small"), "the mode picker must not use the compact select")
   assert.ok(!row.includes("check-row--compact"), "the mode picker must not sit in a compact pill")
+  assert.ok(!row.includes("One direct session"), "Auto mode must not show a hint")
+  assert.ok(row.includes("Direct conversation"), "Ask mode must show a hint")
+  assert.ok(row.includes("Recon, planner"), "Planned mode must show a hint")
 })
 
 test("shows Ctrl Enter and Alt Enter hints in the footer", () => {
